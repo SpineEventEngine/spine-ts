@@ -519,15 +519,7 @@ describe("PostgreSQL Entity commit", () => {
         R
       >;
     };
-    const commit = new PostgresEntityCommitStorage(
-      entity,
-      open,
-      () => {
-        throw new Error("An Entity commit does not open Agent history.");
-      },
-      () => undefined,
-      () => Promise.resolve(),
-    );
+    const commit = new PostgresEntityCommitStorage(entity, open, () => undefined);
     try {
       await commit.commit({
         context: entity.context,
@@ -720,7 +712,7 @@ describe("PostgreSQL Entity commit", () => {
     ).resolves.toBeUndefined();
 
     expect(driver.durableWrites()).toBe(3);
-    expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO NOTHING"))).toHaveLength(2);
+    expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO UPDATE"))).toHaveLength(3);
     await factory.close();
   });
 
@@ -728,7 +720,7 @@ describe("PostgreSQL Entity commit", () => {
     const factory = await postgresFactory();
     const entity = entityInput(true, true);
     const commit = EntityCommitStorageFactories.create(factory, entity);
-    driver.fail("DO NOTHING", new Error("diagnostic insert failed"), 2);
+    driver.fail("DO UPDATE", new Error("diagnostic insert failed"), 3);
 
     await expect(
       commit.commit({
@@ -750,7 +742,7 @@ describe("PostgreSQL Entity commit", () => {
     const factory = await postgresFactory();
     const entity = entityInput(true, true);
     const commit = EntityCommitStorageFactories.create(factory, entity);
-    driver.fail("DO NOTHING", new Error("state history unavailable"));
+    driver.fail("DO UPDATE", new Error("state history unavailable"), 2);
     try {
       await expect(
         commit.commit({
@@ -763,7 +755,7 @@ describe("PostgreSQL Entity commit", () => {
         }),
       ).rejects.toThrow();
       expect(driver.durableWrites()).toBe(1);
-      expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO NOTHING"))).toHaveLength(1);
+      expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO UPDATE"))).toHaveLength(2);
       expect(driver.query.mock.calls.map(([sql]) => sql)).not.toContain("ROLLBACK");
     } finally {
       await factory.close();

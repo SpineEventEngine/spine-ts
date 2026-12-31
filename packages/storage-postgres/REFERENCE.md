@@ -119,9 +119,9 @@ After preparation succeeds, a PostgreSQL deadlock (`40P01`) or serialization
 failure (`40001`) during the ordered record writes triggers one replay of the
 captured input. A failure during preparation is not retried. Commit does not
 rerun the handler or create new
-versions or Event IDs. An immutable retry accepts an existing row only when its
-wire bytes match; the same ID with different bytes is a collision. A caller
-retry must likewise reuse the original versions and Event IDs. See the
+versions or Event IDs. Each record write replaces the row with the same ID.
+A caller retry must reuse the original versions and Event IDs when it needs
+the same logical result. See the
 [shared storage contract](../storage/REFERENCE.md) for the provider SPI and
 cross-provider limits.
 
@@ -139,9 +139,8 @@ as the first argument does not configure any Agent state type.
 
 The table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`ID`, and the complete serialized entry in `bytes`. RecordStorage writes the
-entry on the transaction connection. A retry compares the original Agent ID,
-kind, record ID, conversation ID, timestamp, and payload. Three per-table
+`ID`, and the complete serialized entry in `bytes`. RecordStorage replaces each entry by ID on the transaction connection.
+When one group repeats an ID, the last entry sets its payload and ordering fields. Three per-table
 B-tree indexes support full, kind-filtered, and conversation pages. Each uses
 `DESC NULLS LAST` on both time columns to match the record query. Their
 selector expressions use digests so wide original identifiers remain available;
@@ -154,11 +153,11 @@ The provider returns a page of entries plus a cursor when more entries exist.
 ## Agent live persistence
 
 Agent history entries use the per-type tenant table above.
-`appendAll()` writes the complete immutable group in one PostgreSQL transaction.
+`appendAll()` writes the complete group in one PostgreSQL transaction.
 An Agent turn writes changed Entity state, replaces active attributes, then
 appends its audit entries. The three operations settle in order and can leave
 a completed prefix after a failure. `writeAgentAttributes()` replaces the
-complete active record; `appendAgentHistory()` writes one immutable audit group
+complete active record. `appendAll()` on Agent history writes the audit group
 in a PostgreSQL transaction. An attributes-only turn need not advance the
 Entity Version. A saved pending call does not replay execution after restart.
 No database transaction remains open while a model request runs. Factory

@@ -226,7 +226,7 @@ export async function checkLargeReply(
       states: [next],
     });
     await commits.writeAgentAttributes(id, agentAttributes(id));
-    await commits.appendAgentHistory(id, [exchange]);
+    await history.appendAll(id, [exchange]);
     const { current } = await commits.readAgentCurrent(id);
     const page = await history.read({ entityId: id, view: { kind: "full" }, count: 1 });
     if (!current || !page.entries[0])

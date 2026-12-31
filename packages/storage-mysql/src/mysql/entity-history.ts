@@ -317,7 +317,7 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
   /**
    * Returns configured Entity history writers for the Agent transaction.
    *
-   * @returns Transaction-bound immutable history appenders.
+   * @returns Transaction-bound history writers.
    */
   commitCapability(): {
     appendStateImmutable(record: EntityRecord): Promise<void>;
@@ -490,7 +490,7 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
 }
 
 /**
- * Provides retained Entity state history through immutable records.
+ * Provides retained Entity state history through records.
  *
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
@@ -500,7 +500,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * Connects the Entity layout to its state-history handle.
    *
    * @param input Defines the Entity ID and state schemas.
-   * @param records Stores immutable state-history records.
+   * @param records Stores state-history records.
    * @param spec Declares the columns for this state history.
    * @param onAdmit Admits complete public state-history operations.
    */
@@ -536,10 +536,10 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
   }
 
   /**
-   * Writes one immutable state record.
+   * Writes one state record.
    *
    * @param record Supplies the retained state.
-   * @returns Completion after insertion or identical retry.
+   * @returns Completion after replacement by ID.
    */
   append(record: EntityRecord): Promise<void> {
     return this.onAdmit(() => this.appendAdmitted(record));
@@ -552,7 +552,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns Stored result.
    */
   appendAdmitted(record: EntityRecord): Promise<void> {
-    return this.records.writeImmutable(record);
+    return this.records.write(record);
   }
 
   /**
@@ -715,7 +715,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
 }
 
 /**
- * Provides retained diagnostic Event history through immutable records.
+ * Provides retained diagnostic Event history through records.
  *
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
@@ -725,7 +725,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    * Connects the Entity layout to its diagnostic-history handle.
    *
    * @param input Defines the Entity ID and state schemas.
-   * @param records Stores immutable diagnostic Events.
+   * @param records Stores diagnostic Events.
    * @param onAdmit Admits complete public Event-history operations.
    */
   constructor(
@@ -759,10 +759,10 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
   }
 
   /**
-   * Writes one immutable diagnostic Event.
+   * Replaces one diagnostic Event by ID.
    *
    * @param record Supplies the retained Event.
-   * @returns Completion after insertion or identical retry.
+   * @returns Completion after replacement by ID.
    */
   append(record: Event): Promise<void> {
     return this.onAdmit(() => this.appendAdmitted(record));
@@ -775,7 +775,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    * @returns Stored result.
    */
   appendAdmitted(record: Event): Promise<void> {
-    return this.records.writeImmutable(record);
+    return this.records.write(record);
   }
 
   /**

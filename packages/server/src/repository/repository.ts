@@ -4095,7 +4095,7 @@ class ProjectionEventExecution {
    */
   async #executeTarget(entityId: unknown, subscribers: RepositoryEventSubscribers): Promise<void> {
     const packedMessage = EntityInvocation.requireSignalMessage(this.#event.message, "event");
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
     const mode: EntityLoadMode = this.#rebuild ? "rebuild" : "stored";
     const loaded = await RepositoryReception.required(() =>
       this.#loadProjection(entityId, tenantOptions, mode),
@@ -4111,7 +4111,6 @@ class ProjectionEventExecution {
     await this.#invokeSubscribers(loaded.entity, subscribers, packedMessage);
     await this.#storeIfChanged(
       loaded,
-      tenantOptions,
       loaded.current === undefined
         ? undefined
         : EntityRecords.unpack(this.#repository.stateSchema, loaded.current).state,
@@ -4132,7 +4131,7 @@ class ProjectionEventExecution {
     state: Message,
     subscribers: RepositoryStateSubscribers,
   ): Promise<void> {
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
     const loaded = await RepositoryReception.required(() =>
       this.#loadProjection(entityId, tenantOptions, "stored"),
     );
@@ -4145,7 +4144,6 @@ class ProjectionEventExecution {
     await this.#invokeStateSubscribers(loaded.entity, subscribers, state);
     await this.#storeIfChanged(
       loaded,
-      tenantOptions,
       loaded.current === undefined
         ? undefined
         : EntityRecords.unpack(this.#repository.stateSchema, loaded.current).state,
@@ -4183,14 +4181,12 @@ class ProjectionEventExecution {
    * Persists changed Projection state and publishes the change.
    *
    * @param loaded Projection and commit storage.
-   * @param tenantOptions Stand tenant selection.
    * @param oldState State before delivery, when present.
    * @param mode Stored or rebuild loading mode.
    * @returns Completion after a changed state is stored and published.
    */
   async #storeIfChanged(
     loaded: LoadedRepositoryEntity,
-    tenantOptions: { readonly tenantId?: TenantId },
     oldState: Message | undefined,
     mode: EntityLoadMode,
   ): Promise<void> {
@@ -4429,7 +4425,7 @@ class ProjectionEventExecution {
    * Restores or creates a Projection and binds its storage history.
    *
    * @param entityId Target Projection identifier.
-   * @param options Stand tenant selection.
+   * @param options Repository tenant selection.
    * @param mode Stored or rebuild loading mode.
    * @returns Loaded Projection, current record, and commit storage.
    */
@@ -4652,7 +4648,7 @@ class ProcessManagerExecutionSupport {
    * Restores or creates a Process Manager and binds its history storage.
    *
    * @param entityId Process Manager identifier to load.
-   * @param options Stand tenant selection.
+   * @param options Repository tenant selection.
    * @returns Loaded instance, current record, and commit storage.
    */
   async load(
@@ -4692,25 +4688,21 @@ class ProcessManagerExecutionSupport {
   }
 
   /**
-   * Stores changed Process Manager state or produced Events under one Version.
+   * Saves changed state and records the Events in the configured histories.
    *
    * @param loaded Process Manager and commit storage.
-   * @param options Stand tenant selection.
-   * @param diagnostics Input and produced Events to retain when configured.
-   * @param producedEvents Delivery Events to save before current state.
+   * @param producedEvents Domain Events emitted during this reception.
    * @returns Prepared record after a changed commit, or `true` for an unchanged state.
    */
   async commit(
     loaded: LoadedRepositoryEntity,
-    options: { readonly tenantId?: TenantId },
-    diagnostics: readonly Event[],
     producedEvents: readonly Event[],
   ): Promise<true | EntityRecord> {
     const version = RepositoryEntities.repositoryVersion(loaded.entity);
     const priorNumber = loaded.current?.version?.number ?? 0;
     if (version.number === priorNumber) {
       await RepositoryReception.required(() =>
-        this.#appendUnchangedDiagnostics(loaded, diagnostics),
+        this.#appendUnchangedDiagnostics(loaded, producedEvents),
       );
       await RepositoryReception.required(() => this.#appendAgentEvents(loaded, producedEvents));
       return true;
@@ -4724,7 +4716,7 @@ class ProcessManagerExecutionSupport {
     );
     await RepositoryReception.required(async () => {
       try {
-        await this.#commitProcessManagerRecord(loaded, entityId, diagnostics, record);
+        await this.#commitProcessManagerRecord(loaded, entityId, producedEvents, record);
       } catch (error) {
         RepositoryHistoryInternals.uncertain(loaded.entity);
         throw error;
@@ -5884,7 +5876,10 @@ class AgentLiveRunner {
       );
       if (expected === undefined || !equals(ActiveAgentRecordSchema, expected, attributes))
         await loaded.commits.writeAgentAttributes(this.entityId, attributes);
-      if (history.length > 0) await loaded.commits.appendAgentHistory(this.entityId, history);
+      if (history.length > 0) {
+        if (!loaded.agentHistory) throw new Error("Agent history storage is required.");
+        await loaded.agentHistory.appendAll(this.entityId, history);
+      }
     } catch (error) {
       RepositoryHistoryInternals.uncertain(loaded.entity);
       throw receptionObservation.recordPostHandlerFailure(error);
@@ -6594,7 +6589,7 @@ class ProcessManagerCommandExecution {
     const intake = await this.#readIntake(deliveredRoute);
     if (intake === undefined) return undefined;
 
-    const tenantOptions = RepositoryTenants.commandStandOptions(
+    const tenantOptions = RepositoryTenants.commandTenantOptions(
       this.#runtime.context,
       this.#command,
     );
@@ -6622,7 +6617,7 @@ class ProcessManagerCommandExecution {
       );
       return undefined;
     }
-    await this.#commitAndPublish(loaded, tenantOptions, intake, produced);
+    await this.#commitAndPublish(loaded, intake, produced);
   }
 
   /**
@@ -6691,14 +6686,12 @@ class ProcessManagerCommandExecution {
    * Commits Process Manager changes and publishes produced Events and Commands.
    *
    * @param loaded Process Manager and commit storage.
-   * @param tenantOptions Stand tenant selection.
    * @param intake Assignee and target route.
    * @param producedSignals Validated handler results.
    * @returns Completion after produced-signal handoff attempts.
    */
   async #commitAndPublish(
     loaded: Awaited<ReturnType<ProcessManagerExecutionSupport["load"]>>,
-    tenantOptions: ReturnType<typeof RepositoryTenants.commandStandOptions>,
     intake: {
       readonly assignee: RepositoryCommandAssignee;
       readonly route: RepositoryCommandRoute;
@@ -6712,7 +6705,7 @@ class ProcessManagerCommandExecution {
       intake.route.entityId,
       RepositoryEntities.priorVersion(loaded.current),
     );
-    const committed = await this.#support.commit(loaded, tenantOptions, events, events);
+    const committed = await this.#support.commit(loaded, events);
     this.#publishChangedState(
       loaded,
       intake.route.entityId,
@@ -7117,7 +7110,7 @@ class ProcessManagerEventExecution {
       readonly commanders: readonly RegisteredHandlerMetadata<CommandReactionHandlerMetadata>[];
     },
   ): Promise<void> {
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
     const loaded = await RepositoryReception.required(() =>
       this.#support.load(entityId, tenantOptions),
     );
@@ -7135,7 +7128,7 @@ class ProcessManagerEventExecution {
       RepositoryEntities.priorVersion(loaded.current),
     );
     const commands = this.#bindProducedCommands(produced.commands);
-    const committed = await this.#support.commit(loaded, tenantOptions, events, events);
+    const committed = await this.#support.commit(loaded, events);
     this.#publishChangedState(loaded, entityId, committed === true ? undefined : committed);
     await withoutDeliveryCommitFence(async () => {
       await this.#postEvents(events);
@@ -9409,13 +9402,13 @@ const RepositoryTenants = {
   },
 
   /**
-   * Reads a tenant for a Stand Event update when available.
+   * Reads a tenant for Event delivery when available.
    *
    * @param context Bounded context storage mode.
    * @param event Source Event.
-   * @returns Stand tenant options.
+   * @returns Repository tenant options.
    */
-  standTenantOptions(context: StorageMode, event: Event): { readonly tenantId?: TenantId } {
+  eventTenantOptions(context: StorageMode, event: Event): { readonly tenantId?: TenantId } {
     if (!context.multitenant) {
       return {};
     }
@@ -9425,13 +9418,13 @@ const RepositoryTenants = {
   },
 
   /**
-   * Reads a tenant for a Stand Command update when available.
+   * Reads a tenant for Command delivery when available.
    *
    * @param context Bounded context storage mode.
    * @param command Source Command.
-   * @returns Stand tenant options.
+   * @returns Repository tenant options.
    */
-  commandStandOptions(context: StorageMode, command: Command): { readonly tenantId?: TenantId } {
+  commandTenantOptions(context: StorageMode, command: Command): { readonly tenantId?: TenantId } {
     if (!context.multitenant) {
       return {};
     }

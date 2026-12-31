@@ -146,15 +146,6 @@ export interface PostgresRecordExecutor<I, R extends Message> {
   read(client: PoolClient, id: I, lock?: "for-update"): Promise<R | undefined>;
 
   /**
-   * Writes an immutable record on the Agent transaction client.
-   *
-   * @param client Active transaction client.
-   * @param record Immutable record to append.
-   * @returns Completion after insertion or identical retry.
-   */
-  appendImmutable(client: PoolClient, record: R): Promise<void>;
-
-  /**
    * Writes a record on the Agent transaction client.
    *
    * @param client Active transaction client.
@@ -337,7 +328,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
       transaction: (work) => this.transaction(work),
       using: (work) => this.using(work),
       read: (client, id, lock) => this.readOn(client, id, lock === "for-update"),
-      appendImmutable: (client, record) => this.appendImmutableOn(client, record),
       write: (client, record) => this.writeOn(client, record),
       query: (client, sql, values) => this.historyEntries(client, sql, values),
       column: (name, value) => this.historyColumn(name, value),
@@ -347,37 +337,16 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Writes a materialized immutable record on an active transaction client.
-   *
+   * Replaces a materialized history row on an active transaction client.
    * @param client Active transaction client.
-   * @param materialized Complete ID, original record, and declared selector values.
-   * @returns Completion after insertion or confirmation of an identical row.
+   * @param row Detached record and selector values.
+   * @returns Completion after replacement.
    */
-  async appendImmutableRow(
+  async writeMaterializedRow(
     client: PoolClient,
-    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+    row: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
-    const values = this.materializedValues(materialized);
-    const fields = names.map(quote).join(", ");
-    const inserted = await client.query(this.immutableInsertSql(names), values);
-    if (inserted.rowCount === 1) return;
-    const prior = await client.query<Record<string, unknown>>(
-      `SELECT ${fields} FROM ${this.qualified()} WHERE "ID"=$1`,
-      [this.id(materialized.id)],
-    );
-    if (
-      prior.rows[0] === undefined ||
-      names.some(
-        (name, index) =>
-          !this.sameNativeValue(
-            prior.rows[0]?.[name],
-            values[index],
-            this.table.columns.find((column) => column.name === name)?.postgresType === "BIGINT",
-          ),
-      )
-    )
-      throw new PostgresStorageOperationError("Immutable record identity or payload conflict.");
+    await client.query(this.upsertSql(), this.materializedValues(row));
   }
 
   /**
@@ -570,32 +539,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   override writeAll(records: Iterable<R>): Promise<void> {
     return this.admit(() => super.writeAll(records));
-  }
-
-  /**
-   * Writes an immutable record or confirms an identical existing payload.
-   *
-   * @param record Provides the immutable record to store.
-   * @returns A promise that resolves when the payload is stored or confirmed.
-   */
-  writeImmutable(record: R): Promise<void> {
-    return this.admit(() => this.using((client) => this.appendImmutableOn(client, record))).catch(
-      (error: unknown) => {
-        throw operationError(error);
-      },
-    );
-  }
-
-  /**
-   * Checks whether an immutable record is absent or byte-identical.
-   *
-   * @param record Provides the immutable record to inspect.
-   * @returns A promise that rejects when the stored payload differs.
-   */
-  async assertImmutable(record: R): Promise<void> {
-    const existing = await this.admit(() => super.read(this.recordSpec.idValueIn(record)));
-    if (existing === undefined || this.same(existing, record)) return;
-    throw new PostgresStorageOperationError("PostgreSQL immutable record collides.");
   }
 
   /**
@@ -1148,35 +1091,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Stores an immutable record or confirms an identical existing record.
-   *
-   * @param client Provides the acquired client.
-   * @param record Supplies the immutable record.
-   * @returns A promise that resolves after insertion or identity confirmation.
-   */
-  private async appendImmutableOn(client: PoolClient, record: R): Promise<void> {
-    const prepared = this.recordSpec.materialize(record);
-    const id = prepared.id;
-    const values = this.materializedValues(prepared);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const inserted = await client.query(
-        this.immutableInsertSql([
-          "ID",
-          "bytes",
-          ...this.recordSpec.columns.map(({ name }) => name),
-        ]),
-        values,
-      );
-      if (inserted.rowCount === 1) return;
-      const existing = await this.readOn(client, id);
-      if (existing === undefined) continue;
-      if (this.same(existing, record)) return;
-      throw new PostgresStorageOperationError("PostgreSQL immutable record collides.");
-    }
-    throw new PostgresStorageOperationError("PostgreSQL immutable record contention exceeded.");
-  }
-
-  /**
    * Executes provider SQL and decodes its record rows.
    *
    * @param client Provides the active client.
@@ -1214,25 +1128,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Compares a selected SQL value with the exact submitted immutable value.
-   * @param actual Selected native value.
-   * @param expected Submitted native value.
-   * @param integer64 Whether this physical column stores a signed 64-bit integer.
-   * @returns Whether both values represent the same original value.
-   */
-  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
-    if (actual === null || expected === null) return actual === expected;
-    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
-      return actual.equals(expected);
-    if (integer64)
-      return (
-        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
-      );
-    return actual === expected;
-  }
-
-  /**
-   * Encodes a detached record through the common immutable column order.
+   * Encodes a detached record through the record column order.
    * @param materialized Detached record ID, Proto, and selector values.
    * @param id Explicit storage slot for a conditional write.
    * @returns Native parameters in record-specification order.
@@ -1461,18 +1357,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private deleteSql(): string {
     return `DELETE FROM ${this.qualified()} WHERE "ID" = $1`;
-  }
-
-  /**
-   * Builds the conflict-tolerant immutable insert statement.
-   *
-   * @param names Physical column names in insertion order.
-   * @returns Parameterized immutable-insert SQL.
-   */
-  private immutableInsertSql(names: readonly string[]): string {
-    const fields = names.map(quote).join(", ");
-    const values = names.map((_, index) => `$${String(index + 1)}`).join(", ");
-    return `INSERT INTO ${this.qualified()} (${fields}) VALUES (${values}) ON CONFLICT ("ID") DO NOTHING`;
   }
 
   /**

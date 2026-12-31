@@ -110,7 +110,7 @@ describe("Agent history provider layout", () => {
     ).toThrow();
   });
 
-  it("retains unknown entry and supplied identity fields while detaching input", () => {
+  it("preserves unknown fields and reuses an entry with its supplied identity", () => {
     const agent = scope.agent("ticket");
     const unknown = Uint8Array.of(0xa0, 0x06, 0x01);
     const supplied = fromBinary(
@@ -124,7 +124,7 @@ describe("Agent history provider layout", () => {
       Uint8Array.of(...toBinary(AgentHistoryEntrySchema, original), ...unknown),
     );
     const stored = AgentHistoryRecords.capture(agent, entry);
-    expect(stored).not.toBe(entry);
+    expect(stored).toBe(entry);
     expect(toBinary(AgentHistoryEntrySchema, stored)).toEqual(
       toBinary(AgentHistoryEntrySchema, entry),
     );

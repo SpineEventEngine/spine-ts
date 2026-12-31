@@ -81,7 +81,7 @@ describe("independent Agent persistence", () => {
     try {
       await commits.commit({ context: layout.context, entity: layout, entityId: id, next });
       expect(await commits.readAgentCurrent(id)).toEqual({ current: next, attributes: undefined });
-      await commits.appendAgentHistory(id, [entry]);
+      await history.appendAll(id, [entry]);
       expect(
         (await history.read({ entityId: id, view: { kind: "full" }, count: 10 })).entries.map(
           (value) => value.item,
@@ -97,13 +97,12 @@ describe("independent Agent persistence", () => {
     }
   });
 
-  it("rejects a conflicting history group without saving any of that group", async () => {
+  it("replaces an existing entry and adds the rest of the group", async () => {
     const factory = new InMemoryStorageFactory();
     const layout = sourceEntityInput();
-    const commits = EntityCommitStorageFactories.create(factory, layout);
     const id = createAgentId();
     const first = conversation("same", "first", create(TimestampSchema, { seconds: 1n }));
-    const conflict = conversation("same", "different", create(TimestampSchema, { seconds: 1n }));
+    const replacement = conversation("same", "different", create(TimestampSchema, { seconds: 1n }));
     const extra = conversation("extra", "second", create(TimestampSchema, { seconds: 2n }));
     const history = AgentHistoryStorageFactories.create(factory, {
       context: layout.context,
@@ -112,16 +111,15 @@ describe("independent Agent persistence", () => {
       agent: (value: SupportReplyAgentId) => AgentAttributes.id(layout, value),
     });
     try {
-      await commits.appendAgentHistory(id, [first]);
-      await expect(commits.appendAgentHistory(id, [extra, conflict])).rejects.toThrow(/conflict/);
+      await history.appendAll(id, [first]);
+      await history.appendAll(id, [extra, replacement]);
       expect(
         (await history.read({ entityId: id, view: { kind: "full" }, count: 10 })).entries.map(
           (value) => value.item,
         ),
-      ).toEqual([first.item]);
+      ).toEqual([extra.item, replacement.item]);
     } finally {
       history.close();
-      await commits.close();
       await factory.close();
     }
   });

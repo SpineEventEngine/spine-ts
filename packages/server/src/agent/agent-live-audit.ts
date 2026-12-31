@@ -53,7 +53,7 @@ export class AgentLiveAudit<Id> {
    * @param invocation Original typed source and recipient.
    * @param stateSchema Generated Agent state descriptor.
    * @param entityId Typed Agent identifier for history writes.
-   * @param history Retained immutable audit storage.
+   * @param history Agent history storage.
    * @param metadata Signal ID, Time, and causal context service.
    * @param onRegisterSchema Registers the System payload type before publication.
    * @param onPublish Publishes the original Event after its audit group commits.

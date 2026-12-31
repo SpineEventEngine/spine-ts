@@ -166,51 +166,16 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Writes a materialized immutable record on the active transaction connection.
-   *
+   * Replaces a prepared Agent history row on the transaction connection.
    * @param connection Active transaction connection.
-   * @param materialized Complete ID, original record, and declared selector values.
-   * @returns Completion after insertion or confirmation of an identical row.
+   * @param materialized Detached record and selector values.
+   * @returns Completion after the replacement.
    */
-  async appendImmutableRow(
+  writeMaterializedRow(
     connection: import("mysql2/promise").PoolConnection,
     materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    return this.appendPreparedImmutableRow(connection, this.prepareImmutableRow(materialized));
-  }
-
-  /**
-   * Encodes an immutable row before a transaction retry callback.
-   * @param materialized Detached record and selector values.
-   * @returns Stable physical columns and bound values.
-   */
-  prepareImmutableRow(materialized: ReturnType<RecordSpec<I, R>["materialize"]>): {
-    readonly id: I;
-    readonly names: readonly string[];
-    readonly values: readonly unknown[];
-  } {
-    return { id: materialized.id, ...this.immutableValues(materialized) };
-  }
-
-  /**
-   * Writes an immutable row using values encoded before the transaction began.
-   * @param connection Active transaction connection.
-   * @param prepared Stable immutable row values.
-   * @returns Completion after insertion or byte-identical confirmation.
-   */
-  async appendPreparedImmutableRow(
-    connection: import("mysql2/promise").PoolConnection,
-    prepared: ReturnType<MysqlRecordStorage<I, R>["prepareImmutableRow"]>,
-  ): Promise<void> {
-    const { names, values } = prepared;
-    this.validateBlobValues(names, values);
-    try {
-      await this.insertValuesOn(connection, names, values);
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
-    }
-    await this.confirmImmutableRow(connection, prepared.id, names, values);
+    return this.writeOn(connection, materialized);
   }
 
   /**
@@ -228,40 +193,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       )
         throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
     }
-  }
-
-  /**
-   * Checks every original physical value after a duplicate immutable key.
-   * @param connection Active transaction connection.
-   * @param id Immutable record identifier.
-   * @param names Bound column names.
-   * @param values Bound column values.
-   * @returns Completion when the existing row is byte-identical.
-   */
-  private async confirmImmutableRow(
-    connection: import("mysql2/promise").PoolConnection,
-    id: I,
-    names: readonly string[],
-    values: readonly unknown[],
-  ): Promise<void> {
-    const fields = names.map((name) => `\`${name}\``).join(", ");
-    const [existing] = await connection.query<RowDataPacket[]>(
-      `SELECT ${fields} FROM \`${this.tableName}\` WHERE ID=? LOCK IN SHARE MODE`,
-      [this.idKey(id)] as never,
-    );
-    const prior = existing[0];
-    if (
-      prior === undefined ||
-      names.some(
-        (name, index) =>
-          !this.sameNativeValue(
-            prior[name],
-            values[index],
-            this.tableSpec.columns.find((column) => column.name === name)?.mysqlType === "BIGINT",
-          ),
-      )
-    )
-      throw new MysqlStorageOperationError("Immutable record identity or payload conflict.");
   }
 
   /**
@@ -513,63 +444,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     return this.admit(() => {
       this.validateId(id);
       return super.compareAndSet(id, expected, next);
-    });
-  }
-
-  /**
-   * Writes an immutable record when an identical record is absent.
-   *
-   * @param record Provides the immutable record.
-   * @returns Resolves after the record is written or confirmed identical.
-   */
-  writeImmutable(record: R): Promise<void> {
-    return this.admit(() => this.writeImmutableAdmitted(record));
-  }
-
-  /**
-   * Writes an immutable record within an admitted complete operation.
-   *
-   * @param record Original record.
-   * @returns Completion after insertion or identical-content confirmation.
-   */
-  private async writeImmutableAdmitted(record: R): Promise<void> {
-    const id = this.recordSpec.idValueIn(record);
-    this.idKey(id);
-    await this.using(async (connection) => {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          await this.insertImmutableOn(connection, record);
-          return;
-        } catch (error) {
-          if (!this.primaryCollision(error)) throw error;
-          if (!(await this.immutableAbsent(connection, id, record))) return;
-        }
-      }
-      throw new MysqlStorageOperationError("MySQL immutable record contention exceeded.");
-    });
-  }
-
-  /**
-   * Checks an immutable record without creating it.
-   *
-   * @param record Provides the immutable record to check.
-   * @returns Resolves when the record is absent or identical.
-   */
-  assertImmutable(record: R): Promise<void> {
-    return this.admit(() => this.assertImmutableAdmitted(record));
-  }
-
-  /**
-   * Checks immutable content within an admitted complete operation.
-   *
-   * @param record Original record.
-   * @returns Completion after absent or identical content is confirmed.
-   */
-  private async assertImmutableAdmitted(record: R): Promise<void> {
-    const id = this.recordSpec.idValueIn(record);
-    this.idKey(id);
-    await this.using(async (connection) => {
-      await this.immutableAbsent(connection, id, record);
     });
   }
 
@@ -1187,25 +1061,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Checks that an immutable slot is absent or stores identical bytes.
-   *
-   * @param connection Provides the connection used for reading.
-   * @param id Identifies the immutable slot.
-   * @param record Provides the proposed immutable record.
-   * @returns Resolves whether the slot is absent.
-   */
-  private async immutableAbsent(
-    connection: import("mysql2/promise").PoolConnection,
-    id: I,
-    record: R,
-  ): Promise<boolean> {
-    const current = await this.readOn(connection, id);
-    if (current === undefined) return true;
-    if (same(this.recordSpec.recordType, current, record)) return false;
-    throw new MysqlStorageOperationError("MySQL immutable record collides.");
-  }
-
-  /**
    * Writes one record on the supplied connection.
    *
    * @param connection Provides the connection used for writing.
@@ -1219,6 +1074,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     const columns = this.recordSpec.columns;
     const names = ["ID", "bytes", ...columns.map((column) => column.name)];
     const values = this.recordValues(record, record.id);
+    this.validateBlobValues(names, values);
     const update = [
       "bytes=VALUES(bytes)",
       ...columns.map((column) => `\`${column.name}\`=VALUES(\`${column.name}\`)`),
@@ -1233,65 +1089,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Stores one immutable record without replacing an existing row.
-   *
-   * @param connection Provides the connection used for writing.
-   * @param record Provides the immutable record.
-   * @returns Resolves to the insertion result.
-   */
-  private async insertImmutableOn(
-    connection: import("mysql2/promise").PoolConnection,
-    record: R,
-  ): Promise<ResultSetHeader> {
-    const { names, values } = this.immutableValues(this.recordSpec.materialize(record));
-    return this.insertValuesOn(connection, names, values);
-  }
-
-  /**
-   * Builds the common immutable ID, serialized Proto, and declared selector values.
-   * @param materialized Detached record values.
-   * @returns Physical columns and bound driver parameters in record order.
-   */
-  private immutableValues(materialized: ReturnType<RecordSpec<I, R>["materialize"]>): {
-    names: string[];
-    values: unknown[];
-  } {
-    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
-    const values = [
-      this.idKey(materialized.id),
-      Buffer.from(toBinary(this.recordSpec.recordType, materialized.record)),
-      ...this.recordSpec.columns.map((column) =>
-        this.nativeProjectionValue(
-          ColumnMappings.value(
-            this.#columnMapping,
-            column.type,
-            materialized.columns.get(column.name),
-          ),
-        ),
-      ),
-    ];
-    return { names, values };
-  }
-
-  /**
-   * Compares a selected SQL value with the exact value submitted for an immutable row.
-   * @param actual Selected native value.
-   * @param expected Submitted native value.
-   * @param integer64 Whether this physical column stores a signed 64-bit integer.
-   * @returns Whether both values represent the same original value.
-   */
-  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
-    if (actual === null || expected === null) return actual === expected;
-    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
-      return actual.equals(expected);
-    if (integer64)
-      return (
-        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
-      );
-    return actual === expected;
-  }
-
-  /**
    * Converts a detached materialized selector to a MySQL driver parameter.
    * @param value Detached record column value.
    * @returns Native binary or scalar parameter.
@@ -1300,27 +1097,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     if (value instanceof Uint8Array) return Buffer.from(value);
     if (typeof value === "bigint") return value.toString();
     return value;
-  }
-
-  /**
-   * Writes one materialized record using the shared record-family statement.
-   * @param connection Active transaction connection.
-   * @param names Physical column names.
-   * @param values Bound column values.
-   * @returns Native insertion result.
-   */
-  private async insertValuesOn(
-    connection: import("mysql2/promise").PoolConnection,
-    names: readonly string[],
-    values: readonly unknown[],
-  ): Promise<ResultSetHeader> {
-    const fields = names.map((name) => `\`${name}\``).join(", ");
-    const placeholders = names.map(() => "?").join(", ");
-    const [result] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO \`${this.table.tableName}\` (${fields}) VALUES (${placeholders})`,
-      values as never,
-    );
-    return result;
   }
 
   /**

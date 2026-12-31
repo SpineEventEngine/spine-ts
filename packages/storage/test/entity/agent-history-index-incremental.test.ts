@@ -37,20 +37,17 @@ describe("incremental in-memory Agent history index", () => {
     const index = new AgentHistoryIndex();
     index.append(conversation("prior", "conversation", occurredAt(1n)));
     counts.decodes = 0;
-    index.withEntries([conversation("new", "conversation", occurredAt(2n))]);
+    index.appendAll([conversation("new", "conversation", occurredAt(2n))]);
     expect(counts.decodes).toBe(0);
   });
 
-  it("pages every indexed category without a byte ceiling and restores only an applied batch", () => {
+  it("pages every indexed category without a byte ceiling", () => {
     const index = new AgentHistoryIndex();
     const first = conversation("first", "thread", occurredAt(1n));
     const second = event("system", occurredAt(2n), true);
     const third = event("domain", occurredAt(3n), false);
     index.append(first);
-    const update = index.withEntries([third, second]);
-    update.restore();
-    update.apply();
-    update.apply();
+    index.appendAll([third, second]);
 
     const newest = index.read({ kind: "full" }, undefined, 1, undefined);
     expect(newest.entries).toEqual([third]);
@@ -68,23 +65,36 @@ describe("incremental in-memory Agent history index", () => {
         undefined,
       ).entries,
     ).toEqual([first]);
-
-    update.restore();
-    update.restore();
-    expect(index.read({ kind: "full" }, undefined, 2, undefined).entries).toEqual([first]);
-    expect(index.read({ kind: "system" }, undefined, 2, undefined).entries).toEqual([]);
   });
 
-  it("deduplicates exact records but rejects a changed record with the same identity", () => {
+  it("uses the last value for an ID and moves that row into timestamp order", () => {
     const index = new AgentHistoryIndex();
     const original = event("same", occurredAt(1n), false);
+    const later = event("later", occurredAt(2n), false);
+    const replacement = event("same", occurredAt(3n), false);
     index.append(original);
-    index.withEntries([original, original]).apply();
-    expect(index.read({ kind: "full" }, undefined, 2, undefined).entries).toEqual([original]);
-    expect(() => index.withEntries([event("same", occurredAt(2n), false)])).toThrow(
-      "conflicts with immutable content",
-    );
-    expect(index.read({ kind: "full" }, undefined, 2, undefined).entries).toEqual([original]);
+    index.appendAll([later, original, replacement]);
+    for (const kind of ["full", "domain"] as const) {
+      expect(index.read({ kind }, undefined, 3, undefined).entries).toEqual([replacement, later]);
+    }
+  });
+
+  it("removes a replaced row from its earlier conversation", () => {
+    const index = new AgentHistoryIndex();
+    const first = conversation("turn", "original", occurredAt(1n));
+    const replacement = conversation("turn", "updated", occurredAt(2n));
+    index.append(first);
+    index.append(replacement);
+    const read = (value: string) =>
+      index.read(
+        { kind: "conversation", conversation: create(ConversationIdSchema, { value }) },
+        undefined,
+        2,
+        undefined,
+      ).entries;
+    expect(read("original")).toEqual([]);
+    expect(read("updated")).toEqual([replacement]);
+    expect(index.read({ kind: "full" }, undefined, 2, undefined).entries).toEqual([replacement]);
   });
 
   it("honors an explicit page byte allowance without losing the next older entry", () => {

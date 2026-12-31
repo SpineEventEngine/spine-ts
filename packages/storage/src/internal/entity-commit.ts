@@ -14,7 +14,6 @@
 
 import { clone, type Message } from "@bufbuild/protobuf";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
-import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 // prettier-ignore
 import type {
@@ -177,14 +176,6 @@ export interface EntityCommitStorage {
    * @returns Completion after the active record is stored.
    */
   writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void>;
-
-  /**
-   * Writes an Agent history group atomically within its one history family.
-   * @param entityId Typed Agent identifier.
-   * @param entries Agent audit entries in their append order.
-   * @returns Completion after the history group is stored.
-   */
-  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void>;
 
   /**
    * Closes retained resources after admitted work settles.

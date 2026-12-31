@@ -1432,102 +1432,15 @@ describe("Postgres record storage", () => {
     expect(driver.connect).toHaveBeenCalledTimes(3);
   });
 
-  it("rejects an immutable record when the existing payload differs", async () => {
-    const storage = (await recordStorage()) as unknown as {
-      write(record: ReturnType<typeof create>): Promise<void>;
-      writeImmutable(record: ReturnType<typeof create>): Promise<void>;
-    };
-    const existing = create(StringValueSchema, { value: "one" });
-    await storage.write(existing);
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) return Promise.resolve({ rowCount: 0, rows: [] });
-      if (sql.startsWith('SELECT "bytes"'))
-        return Promise.resolve({ rows: [{ bytes: toBinary(StringValueSchema, existing) }] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "two" })),
-    ).rejects.toThrow("immutable record collides");
-  });
-
-  it("persists an immutable record when its ID has no conflict", async () => {
-    const storage = await recordStorage();
-
-    await expect(
-      (storage as unknown as { writeImmutable(record: StringValue): Promise<void> }).writeImmutable(
-        create(StringValueSchema, { value: "new" }),
-      ),
-    ).resolves.toBeUndefined();
-
-    expect(driver.calls.some(({ sql }) => sql.includes('ON CONFLICT ("ID") DO NOTHING'))).toBe(
-      true,
-    );
-  });
-
-  it("accepts an immutable record when the conflicting payload is identical", async () => {
+  it("replaces a history row without a prior read", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    const record = create(StringValueSchema, { value: "one" });
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) return Promise.resolve({ rowCount: 0, rows: [] });
-      if (sql.startsWith('SELECT "bytes"'))
-        return Promise.resolve({ rows: [{ bytes: toBinary(StringValueSchema, record) }] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (storage as unknown as { writeImmutable(value: StringValue): Promise<void> }).writeImmutable(
-        record,
-      ),
-    ).resolves.toBeUndefined();
-  });
-
-  it("retries an immutable insert when a conflicting row disappears before inspection", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    let inserts = 0;
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) {
-        inserts += 1;
-        return Promise.resolve({ rowCount: inserts === 1 ? 0 : 1, rows: [] });
-      }
-      if (sql.startsWith('SELECT "bytes"')) return Promise.resolve({ rows: [] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (
-        storage as unknown as { writeImmutable(record: ReturnType<typeof create>): Promise<void> }
-      ).writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).resolves.toBeUndefined();
-
-    expect(inserts).toBe(2);
-  });
-
-  it("bounds immutable insert contention when every collision disappears", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    let inserts = 0;
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) {
-        inserts += 1;
-        return Promise.resolve({ rowCount: 0, rows: [] });
-      }
-      if (sql.startsWith('SELECT "bytes"')) return Promise.resolve({ rows: [] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (storage as unknown as { writeImmutable(record: StringValue): Promise<void> }).writeImmutable(
-        create(StringValueSchema, { value: "one" }),
-      ),
-    ).rejects.toThrow(/contention exceeded/i);
-    expect(inserts).toBe(3);
+    driver.calls.length = 0;
+    await storage.write(create(StringValueSchema, { value: "new" }));
+    expect(driver.calls.filter(({ sql }) => sql.startsWith('SELECT "bytes"'))).toHaveLength(0);
+    expect(
+      driver.calls.filter(({ sql }) => sql.includes('ON CONFLICT ("ID") DO UPDATE')),
+    ).toHaveLength(1);
   });
 
   it("deletes the matching current row through compare-and-set", async () => {

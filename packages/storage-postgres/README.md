@@ -90,7 +90,7 @@ pages independently. Await `factory.close()` when the application stops; it is
 idempotent, drains admitted work and pools, and reports cleanup failures. A
 closed factory cannot create new handles or check a connection.
 
-The provider supports record CRUD, compare-and-set, immutable append, Entity
+The provider supports record CRUD, compare-and-set, history replacement by ID, Entity
 state and event history, declared-column comparisons, logical groups, sorting,
 and limits through the common storage API. Inbox cleanup issues one DELETE for the shard, using the stored delivered
 status and retention deadline. It uses

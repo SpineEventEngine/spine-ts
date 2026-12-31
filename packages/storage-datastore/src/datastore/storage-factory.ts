@@ -602,7 +602,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
 
   /**
    * Tracks a history batch before synchronously capturing caller-supplied values.
-   * @param operation Complete immutable audit group.
+   * @param operation Complete audit group.
    * @returns The admitted group outcome.
    */
   private admitHistory = (operation: () => Promise<void>): Promise<void> => {
@@ -1117,7 +1117,6 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       commit: (work) => bundle.commits.commit(work),
       readAgentCurrent: unsupported,
       writeAgentAttributes: unsupported,
-      appendAgentHistory: unsupported,
       ...this.retainCleanup(bundle, () => this.#commits.delete(adapter)),
     };
     this.#commits.add(adapter);

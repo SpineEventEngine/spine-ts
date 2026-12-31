@@ -46,7 +46,7 @@ export const AgentHistoryHash = {
 };
 
 /**
- * Operates on one Agent state type's native immutable history table.
+ * Operates on one Agent state type's native history table.
  *
  * @typeParam Id - Typed identifier of this Agent state.
  */
@@ -77,14 +77,14 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
    *
    * @param entityId Typed ID of the Agent instance.
    * @param entry Complete Protobuf history entry.
-   * @returns Completion after the entry is written or confirmed as an identical retry.
+   * @returns Completion after the entry is written.
    */
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
     return this.appendAll(entityId, [entry]);
   }
 
   /**
-   * Writes an immutable group within one database transaction.
+   * Replaces a group by ID within one database transaction.
    *
    * @param entityId Typed ID of the Agent instance.
    * @param entries Entries to append to the same Agent history.
@@ -106,7 +106,7 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
       await this.ready();
       const executor = this.records.historyExecutor();
       await executor.transaction(async (client) => {
-        for (const row of rows) await this.records.appendImmutableRow(client, row);
+        for (const row of rows) await this.records.writeMaterializedRow(client, row);
       });
     });
   }
@@ -233,7 +233,7 @@ export const PostgresAgentHistorySql = {
   },
 
   /**
-   * Rejects extra unique keys that would exclude a distinct immutable entry.
+   * Rejects extra unique keys that would exclude a distinct entry.
    * An additional unqualified unique key on ID can also be inferred by
    * ON CONFLICT (ID). PostgreSQL rejects deferrable keys as conflict arbiters.
    *
@@ -308,7 +308,7 @@ export const PostgresAgentHistorySql = {
   },
 
   /**
-   * Checks the unique entry key used for immutable retries.
+   * Checks the unique entry key for replacement writes.
    *
    * @param client PostgreSQL connection for this operation.
    * @param table Physical table selected for this Agent state type.

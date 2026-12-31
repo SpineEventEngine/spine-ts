@@ -48,7 +48,7 @@ describe("Datastore Agent history kind names", () => {
 });
 
 describe("Datastore Agent history provider boundary", () => {
-  it("returns scoped original entries through ordered native views and immutable append", async () => {
+  it("returns scoped original entries through ordered native views and replacement", async () => {
     const stored = new Map<string, AgentHistoryEntry>();
     const save = vi.fn((row: { key: { name: string }; data: { bytes: Uint8Array } }) => {
       stored.set(row.key.name, fromBinary(AgentHistoryEntrySchema, row.data.bytes));
@@ -206,10 +206,9 @@ describe("Datastore Agent history provider boundary", () => {
         }),
       ).rejects.toThrow(/category does not match/i);
       expect(queryProviderPage).toHaveBeenCalledTimes(readsBeforeInvalidView);
-      expect(save).toHaveBeenCalledTimes(3);
-      await expect(
-        history.append("ticket-a", event("domain-a", occurredAt(2n), false)),
-      ).rejects.toThrow(/immutable content/i);
+      expect(save).toHaveBeenCalledTimes(4);
+      await history.append("ticket-a", event("domain-a", occurredAt(2n), false));
+      expect(save).toHaveBeenCalledTimes(5);
     } finally {
       history.close();
     }
@@ -325,7 +324,7 @@ describe("Datastore Agent history provider boundary", () => {
     history.close();
   });
 
-  it("commits a captured audit group atomically and rolls back an immutable conflict", async () => {
+  it("commits a captured audit group atomically and replaces repeated IDs", async () => {
     const stored = new Map<string, { bytes: Uint8Array }>();
     const rollback = vi.fn(() => Promise.resolve());
     const saves: string[] = [];
@@ -378,18 +377,15 @@ describe("Datastore Agent history provider boundary", () => {
     expect(saves).toHaveLength(2);
     expect(stored.size).toBe(2);
     await history.appendAll("ticket-a", [first, second]);
-    expect(saves).toHaveLength(2);
+    expect(saves).toHaveLength(4);
 
     const conflict = event("event-2", occurredAt(13n), false);
-    await expect(history.appendAll("ticket-a", [second, conflict])).rejects.toThrow(
-      /immutable content/i,
-    );
-    await expect(history.appendAll("ticket-a", [first, conflict])).rejects.toThrow(
-      /immutable content/i,
-    );
-    expect(rollback).toHaveBeenCalledOnce();
+    savedEntries.set(AgentHistoryRecords.slot(saved(conflict)), saved(conflict));
+    await history.appendAll("ticket-a", [second, conflict]);
+    expect(saves).toHaveLength(5);
+    expect(rollback).not.toHaveBeenCalled();
     expect(stored.get(AgentHistoryRecords.slot(saved(second)))?.bytes).toEqual(
-      toBinary(AgentHistoryEntrySchema, saved(second)),
+      toBinary(AgentHistoryEntrySchema, saved(conflict)),
     );
     history.close();
     history.close();

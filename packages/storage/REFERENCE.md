@@ -133,7 +133,7 @@ entry kind and record ID. For example, two instances may both record model
 request `call-7`. The two rows have the same `record_id` and different
 primary keys. RecordStorage writes
 the complete entry and its columns. A repeated append with the same key
-checks the original immutable entry. Datastore stores
+replaces that entry and its columns. Datastore stores
 entries in a per-type kind. Its provider reference describes the composite
 indexes to deploy for each kind.
 
@@ -183,22 +183,16 @@ Providers retain indexed Agent history separately from Entity state. Memory
 groups history by the qualified Proto state name, for example
 `example.support.ReplyAssistant`. Within a tenant and group, the history
 index uses the full typed Agent identity, including its state type name and packed ID.
-The configured instance ID text serializes concurrent writes to the same Agent.
+A provider calls `AgentHistoryRecords.capture(agent, entry)` to supply a
+missing identity. When the entry already carries the expected identity, this
+method returns it directly. Serialize the result before yielding control.
+Memory encodes the complete group before updating its indexes synchronously.
 Durable providers select a separate physical history family
-for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
-batch; reads use the same scoped indexes and finite cursors as individual
-appends. A complete System audit group is saved before its original Event is
-published. Its failure remains observable and does not create a replacement
-application Event.
-
-An Agent turn writes a changed Entity through `EntityCommitStorage.commit()`,
-then replaces its complete active attributes through `writeAgentAttributes()`,
-then appends its audit entries through `appendAgentHistory()`. Each operation
-settles before the next begins. An attributes-only turn can leave the Entity
-Version unchanged. A failure can leave completed writes in place, so the
-stored attributes and audit entries may reflect different stages of the turn.
-`appendAgentHistory()` commits its immutable group atomically within one
-history family. Saved pending calls do not replay execution after restart.
+for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` writes one group atomically to the history
+of that Agent. A repeated category and record ID replaces the previous entry.
+For example, saving two conversation records with the same ID leaves the
+second value in history. If the timestamp changes, the entry moves to its
+new position in the next read. Saved pending calls do not replay execution after restart.
 Closing a factory drains admitted work before releasing retained handles.
 
 ## Record storage
@@ -381,11 +375,8 @@ record layouts are unchanged.
 
 The built-in providers capture prepared input before I/O and write current
 state, state history, then diagnostic Entity Events as independent records.
-SQL and Datastore providers retry one classified transient persistence failure
-using the captured input. A caller retry must reuse the same versions and
-Event IDs without rerunning the handler. A later failure leaves completed
-writes in place. A diagnostic Event alone does not prove that the entire Entity
-save completed. Concurrent ordinary saves may interleave, including current
-state writes. Automatic Entity versions, single-record atomic compare-and-set,
-and immutable-record checks remain. EventBus writes delivery Events through
-the separate Event Store path.
+A failed step stops the sequence. Earlier writes remain visible. For
+example, a version can be present in current storage even if its history
+write failed. The repository reports the error through DeliveryMonitor.
+Only EventBus appends domain Events and System Events to Event Store during
+signal processing. A failure at that stage cannot roll back the saved state.

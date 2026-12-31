@@ -278,7 +278,6 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
           return storage.readAgentCurrent(id);
         },
         writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
-        appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
         commit: (work) => storage.commit(work),
         close: () => storage.close(),
         closeIdle: () => {

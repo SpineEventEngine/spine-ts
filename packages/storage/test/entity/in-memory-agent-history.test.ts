@@ -148,7 +148,7 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
 }
 
 describe("in-memory Agent history", () => {
-  it("finds a prepared request exactly and orders equal-time model entries", async () => {
+  it("finds a prepared request by call ID after replacing it", async () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, scope);
     const time = occurredAt(9n, 7);
@@ -171,11 +171,30 @@ describe("in-memory Agent history", () => {
       expect(page.entries).toEqual(
         [request].map((entry) => AgentHistoryRecords.capture(scope.agent("T-history"), entry)),
       );
-      await expect(
-        storage.append("T-history", modelRequest("call-1", occurredAt(10n))),
-      ).rejects.toThrow(/conflict/);
+      const replacement = modelRequest("call-1", occurredAt(10n));
+      await storage.append("T-history", replacement);
+      await expect(storage.readModelRequest("T-history", "call-1")).resolves.toEqual(
+        AgentHistoryRecords.capture(scope.agent("T-history"), replacement),
+      );
     } finally {
       storage.close();
+      await factory.close();
+    }
+  });
+
+  it("captures the original history bytes before the caller can edit a request", async () => {
+    const factory = new InMemoryStorageFactory();
+    const history = AgentHistoryStorageFactories.create(factory, scope);
+    const request = modelRequest("original", occurredAt(42n));
+    try {
+      const saving = history.append("T-history", request);
+      if (request.whenOccurred) request.whenOccurred.seconds = 100n;
+      await saving;
+      const saved = await history.readModelRequest("T-history", "original");
+      expect(saved?.whenOccurred?.seconds).toBe(42n);
+      expect(request.agent).toBeUndefined();
+    } finally {
+      history.close();
       await factory.close();
     }
   });
@@ -185,10 +204,13 @@ describe("in-memory Agent history", () => {
     const storage = AgentHistoryStorageFactories.create(factory, scope);
     const existing = conversation("conflict", "reply", occurredAt(2n));
     const request = conversation("new-request", "reply", occurredAt(1n));
-    const changed = conversation("conflict", "reply", occurredAt(3n));
+    const invalid = conversation("incomplete", "reply", occurredAt(3n));
+    invalid.whenOccurred = undefined;
     try {
       await storage.append("T-history", existing);
-      await expect(storage.appendAll("T-history", [request, changed])).rejects.toThrow(/conflict/);
+      await expect(storage.appendAll("T-history", [request, invalid])).rejects.toThrow(
+        /occurrence time/,
+      );
       const afterFailure = await storage.read({
         entityId: "T-history",
         view: { kind: "full" },

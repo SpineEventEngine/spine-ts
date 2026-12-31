@@ -31,26 +31,6 @@ interface IndexedEntry {
 }
 
 /**
- * A validated batch applied and restored within a fenced mutation.
- */
-export interface AgentHistoryUpdate {
-  /**
-   * The retained index receiving the new rows.
-   */
-  readonly index: AgentHistoryIndex;
-
-  /**
-   * Adds the validated rows once.
-   */
-  apply(): void;
-
-  /**
-   * Removes only rows added by this batch.
-   */
-  restore(): void;
-}
-
-/**
  * Maintains ordered category and conversation indexes for one Agent ID.
  */
 export class AgentHistoryIndex {
@@ -65,60 +45,34 @@ export class AgentHistoryIndex {
   readonly #byIdentity = new Map<string, IndexedEntry>();
 
   /**
-   * Validates and serializes only the new entries before a fenced mutation.
+   * Encodes the group before modifying any view. A replacement can change
+   * the ordering timestamp or the conversation of a retained entry.
    *
-   * @param entries Entries to append after the containing write is accepted.
-   * @returns A reversible batch without copying retained rows.
+   * @param entries Entries to store in order.
    */
-  withEntries(entries: readonly AgentHistoryEntry[]): AgentHistoryUpdate {
-    const additions: IndexedEntry[] = [];
-    const pending = new Map<string, IndexedEntry>();
-    for (const entry of entries) {
-      const indexed = this.#indexed(entry);
-      const existing = pending.get(indexed.identity) ?? this.#byIdentity.get(indexed.identity);
-      if (existing !== undefined) {
-        if (!this.#sameBytes(existing.bytes, indexed.bytes))
-          throw new Error("Agent history record ID conflicts with immutable content.");
-        continue;
-      }
-      pending.set(indexed.identity, indexed);
-      additions.push(indexed);
+  appendAll(entries: readonly AgentHistoryEntry[]): void {
+    const rows = entries.map((entry) => this.#indexed(entry));
+    for (const row of rows) {
+      const previous = this.#byIdentity.get(row.identity);
+      if (previous !== undefined) this.#removeIndexed(previous);
+      this.#appendIndexed(row);
     }
-    let applied = false;
-    return {
-      index: this,
-      apply: () => {
-        if (applied) return;
-        try {
-          for (const indexed of additions) this.#appendIndexed(indexed);
-          applied = true;
-        } catch (error) {
-          for (const indexed of additions) this.#removeIndexed(indexed);
-          throw error;
-        }
-      },
-      restore: () => {
-        if (!applied) return;
-        for (const indexed of additions) this.#removeIndexed(indexed);
-        applied = false;
-      },
-    };
   }
 
   /**
-   * Adds an immutable entry to its indexed views.
+   * Writes one entry to its indexed views.
    *
    * @param entry Complete Proto history record.
    */
   append(entry: AgentHistoryEntry): void {
-    this.withEntries([entry]).apply();
+    this.appendAll([entry]);
   }
 
   /**
    * Returns the prepared model request for its exact call ID.
    *
    * @param callId Logical model call ID.
-   * @returns Detached immutable request entry when present.
+   * @returns Detached request entry when present.
    */
   modelRequest(callId: string): AgentHistoryEntry | undefined {
     const found = this.#byIdentity.get(`request:${callId}`);
@@ -164,13 +118,11 @@ export class AgentHistoryIndex {
   }
 
   /**
-   * Reverses only rows appended by a failed containing mutation.
+   * Removes the previous entry from every view affected by its replacement.
    *
    * @param indexed Serialized row to remove.
    */
   #removeIndexed(indexed: IndexedEntry): void {
-    if (this.#byIdentity.get(indexed.identity) !== indexed) return;
-    this.#byIdentity.delete(indexed.identity);
     this.#remove(this.#all, indexed);
     if (indexed.category === "system") this.#remove(this.#system, indexed);
     if (indexed.category === "domain") this.#remove(this.#domain, indexed);
@@ -253,18 +205,17 @@ export class AgentHistoryIndex {
   }
 
   /**
-   * Removes one exact indexed row when its containing mutation restores.
+   * Removes a replaced row from an ordered view.
    *
    * @param records Ordered view to update.
    * @param entry Exact appended row.
    */
   #remove(records: IndexedEntry[], entry: IndexedEntry): void {
-    const index = records.indexOf(entry);
-    if (index >= 0) records.splice(index, 1);
+    records.splice(this.#firstNotOlder(records, entry.indexKey), 1);
   }
 
   /**
-   * Finds the first record strictly after the complete key.
+   * Finds the first record at or after the complete key in index order.
    */
   #firstNotOlder(records: readonly IndexedEntry[], key: string): number {
     let low = 0;
@@ -277,12 +228,5 @@ export class AgentHistoryIndex {
       else high = middle;
     }
     return low;
-  }
-
-  /**
-   * Compares immutable serialized Proto bytes.
-   */
-  #sameBytes(first: Uint8Array, second: Uint8Array): boolean {
-    return first.length === second.length && first.every((byte, index) => byte === second[index]);
   }
 }

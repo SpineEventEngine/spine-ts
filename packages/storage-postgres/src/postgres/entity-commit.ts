@@ -14,13 +14,11 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { Event, EventId } from "@spine-event-engine/proto";
-import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import type { EntityStateKey } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { type RecordSpec, type StorageGroup } from "@spine-event-engine/storage";
 import {
   TenantBoundary,
-  AgentHistoryRecords,
   AgentAttributes,
   type ActiveAgentRecord,
   EntityCommitSnapshots,
@@ -58,8 +56,6 @@ class PostgresCommitRecords<I, S extends Message> {
   states: PostgresRecordStorage<EntityStateKey, EntityRecord> | undefined;
 
   diagnostics: PostgresRecordStorage<EventId, Event> | undefined;
-
-  history: PostgresRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
 
   attributes: PostgresRecordStorage<string, ActiveAgentRecord> | undefined;
 
@@ -122,17 +118,6 @@ class PostgresCommitRecords<I, S extends Message> {
     );
     this.attributes = attributes;
     this.#handles.push(attributes as never);
-  }
-
-  /**
-   * Acquires only the Agent history table.
-   * @param openHistory Opens the Agent history family.
-   */
-  ensureHistory(openHistory: () => PostgresRecordStorage<Uint8Array, AgentHistoryEntry>): void {
-    if (this.history !== undefined) return;
-    const history = openHistory();
-    this.history = history;
-    this.#handles.push(history as never);
   }
 
   /**
@@ -240,20 +225,16 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
    *
    * @param entity Defines the captured Entity source, state, and tenant scope.
    * @param open Opens current and optional history record-family handles.
-   * @param openHistory Opens the explicit native Agent history layout.
    * @param onClose Removes this handle from the factory's live-handle set.
-   * @param prepareHistory Uses factory readiness for the per-type Agent table.
    */
   constructor(
     private readonly entity: EntityStorageInput<I, S>,
     private readonly open: OpenRecords,
-    private readonly openHistory: () => PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onClose: () => void,
-    private readonly prepareHistory: () => Promise<void>,
   ) {}
 
   /**
-   * Commits one current Entity record and its optional immutable records.
+   * Commits one current Entity record and its optional records.
    *
    * @typeParam Id Entity identifier type supplied by the commit.
    * @typeParam State Entity state message type supplied by the commit.
@@ -307,7 +288,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       return Promise.reject(new PostgresStorageOperationError("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.entity, entityId as I);
-      const records = this.agentRecords("attributes");
+      const records = this.agentRecords();
       const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(key))}`;
       const storage = records.attributes;
       if (storage === undefined) throw new Error("Agent attributes storage is unavailable.");
@@ -333,7 +314,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       const key = AgentAttributes.id(this.entity, entityId as I);
       const next = AgentAttributes.copy(attributes);
       AgentAttributes.requireIdentity(next, key);
-      const records = this.agentRecords("attributes");
+      const records = this.agentRecords();
       const storage = records.attributes;
       if (storage === undefined) throw new Error("Agent attributes storage is unavailable.");
       await storage.prepare();
@@ -342,40 +323,14 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   }
 
   /**
-   * Writes an Agent history group in its one SQL table transaction.
-   * @param entityId Typed Agent identifier.
-   * @param entries Audit entries to append.
-   * @returns Completion after the group commits.
-   */
-  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    if (!this.#open)
-      return Promise.reject(new PostgresStorageOperationError("Entity commit storage is closed."));
-    return this.track(async () => {
-      if (entries.length === 0) return;
-      const key = AgentAttributes.id(this.entity, entityId as I);
-      const records = this.agentRecords("history");
-      const storage = records.history;
-      if (storage === undefined) throw new Error("Agent history storage is unavailable.");
-      const rows = entries.map((entry) =>
-        storage.recordSpec.materialize(AgentHistoryRecords.capture(key, entry)),
-      );
-      await this.prepareHistory();
-      await storage.historyExecutor().transaction(async (client) => {
-        for (const row of rows) await storage.appendImmutableRow(client, row);
-      });
-    });
-  }
-
-  /**
    * Acquires only the requested Agent record family.
    * @param family Selects active attributes or audit history.
    * @returns Retained record handles.
    */
-  private agentRecords(family: "attributes" | "history"): PostgresCommitRecords<I, S> {
+  private agentRecords(): PostgresCommitRecords<I, S> {
     const records = this.#records ?? new PostgresCommitRecords(this.entity, this.open);
     try {
-      if (family === "attributes") records.ensureAttributes(this.open);
-      else records.ensureHistory(this.openHistory);
+      records.ensureAttributes(this.open);
       this.#records ??= records;
       return records;
     } catch (error) {
@@ -387,7 +342,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   /**
    * Persists an admitted captured mutation without replaying a completed prefix.
    *
-   * @param prepared The immutable prepared mutation.
+   * @param prepared The captured mutation.
    * @returns Completion after the captured mutation is persisted.
    * @typeParam Id Entity identifier or record type.
    * @typeParam State Generated Entity state message type.
@@ -502,8 +457,8 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
     records: PostgresCommitRecords<Id, State>,
   ): Promise<void> {
     await records.current.write(input.next);
-    for (const record of input.states ?? []) await records.states?.writeImmutable(record);
-    for (const record of input.diagnostics ?? []) await records.diagnostics?.writeImmutable(record);
+    for (const record of input.states ?? []) await records.states?.write(record);
+    for (const record of input.diagnostics ?? []) await records.diagnostics?.write(record);
   }
 
   /**
@@ -552,7 +507,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   }
 
   /**
-   * Validates event identifiers for one immutable event family.
+   * Validates event identifiers for one event family.
    *
    * @param events Events to validate when the family is enabled.
    * @param family Names the event family in validation errors.

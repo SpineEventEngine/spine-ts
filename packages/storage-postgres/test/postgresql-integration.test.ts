@@ -758,17 +758,13 @@ describe("PostgreSQL live storage acceptance", () => {
       await expect(records.writeAll([event("first"), event("second")])).rejects.toThrow();
       await expect(records.read("first")).resolves.toEqual(event("first"));
       await expect(records.read("second")).resolves.toBeUndefined();
-      const immutable = records as unknown as { writeImmutable(record: Event): Promise<void> };
-      await expect(immutable.writeImmutable(event("first"))).resolves.toBeUndefined();
-      await expect(immutable.writeImmutable(event("first", "conflict"))).rejects.toThrow(
-        /collides/i,
+      await records.write(event("first", "replaced"));
+      const replaced = await records.read("first");
+      expect(replaced && toBinary(EventSchema, replaced)).toEqual(
+        toBinary(EventSchema, event("first", "replaced")),
       );
-      await expect(records.read("first")).resolves.toEqual(event("first"));
       const contenders = [event("race", "left"), event("race", "right")];
-      const results = await Promise.allSettled(
-        contenders.map((candidate) => immutable.writeImmutable(candidate)),
-      );
-      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      await Promise.all(contenders.map((candidate) => records.write(candidate)));
       const winner = await records.read("race");
       expect(contenders.map((candidate) => toBinary(EventSchema, candidate))).toContainEqual(
         winner === undefined ? undefined : toBinary(EventSchema, winner),

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
+import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
@@ -53,8 +53,6 @@ import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provid
 import type {
   AgentHistoryStorage,
   AgentHistoryStorageInput,
-  EntityCommitStorage,
-  EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
 import { afterEach, describe, expect, it } from "vitest";
 import { Agent } from "../../src/entity/entity.js";
@@ -205,25 +203,15 @@ class GatedProtectedAgentHistoryFactory extends CountingAgentHistoryFactory {
     this.#release = resolve;
   });
 
-  /**
-   * Signals the test only after the atomic Agent commit includes its domain Event.
-   */
-  protected override createEntityCommitStorage<I, S extends Message>(
-    input: EntityStorageInput<I, S>,
-  ): EntityCommitStorage {
-    const storage = super.createEntityCommitStorage(input);
-    const appendAgentHistory = storage.appendAgentHistory.bind(storage);
-    storage.appendAgentHistory = async (entityId, entries) => {
-      await appendAgentHistory(entityId, entries);
-      if (entries.some((entry) => entry.item.case === "domainEvent")) this.#domainEventAppended();
-    };
-    return storage;
-  }
-
   protected override createAgentHistoryStorage<Id>(
     input: AgentHistoryStorageInput<Id>,
   ): AgentHistoryStorage<Id> {
     const storage = super.createAgentHistoryStorage(input);
+    const appendAll = storage.appendAll.bind(storage);
+    storage.appendAll = async (id, entries) => {
+      await appendAll(id, entries);
+      if (entries.some((entry) => entry.item.case === "domainEvent")) this.#domainEventAppended();
+    };
     const read = storage.read.bind(storage);
     storage.read = async (request) => {
       if (this.armed) {

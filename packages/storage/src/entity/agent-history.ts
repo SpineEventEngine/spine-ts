@@ -44,7 +44,7 @@ export interface AgentHistoryOrderKey {
 }
 
 /**
- * Selects one indexed view of the Agent's append-only history.
+ * Selects one indexed view of the Agent's history.
  */
 export type AgentHistoryView =
   | AgentHistoryFullView
@@ -196,7 +196,7 @@ export interface AgentHistoryPage {
  */
 export interface AgentHistoryStorage<Id> {
   /**
-   * Adds one immutable history entry. Repeating the append with identical content succeeds.
+   * Stores one entry, replacing any previous value with the same category and ID.
    *
    * @param entityId Typed Agent identifier.
    * @param entry Complete conversation, System, or domain entry.
@@ -205,7 +205,7 @@ export interface AgentHistoryStorage<Id> {
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void>;
 
   /**
-   * Writes atomically adds one immutable group of conversation and System audit rows.
+   * Stores a group atomically. The last entry for each category and ID wins.
    *
    * @param entityId Typed Agent identifier.
    * @param entries Complete rows, or an empty no-op group.

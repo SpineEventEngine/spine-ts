@@ -1192,42 +1192,11 @@ export class PostgresStorageFactory extends StorageFactory {
       input,
       (spec, group) => this.createPostgresRecordStorage(input.context, spec, group, false, false),
       () =>
-        this.createPostgresRecordStorage(
-          input.context,
-          AgentHistoryRecords.sqlSpec(
-            AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
-          ),
-          AgentHistoryRecords.groupFor(input.stateSchema.typeName),
-          false,
-          false,
-          false,
-          (table) => this.nativeAuditTable(table),
-        ),
-      () =>
         this.#commits.delete(registration.handle as PostgresEntityCommitStorage<unknown, Message>),
-      () => this.prepareAgentCommitAudit(input),
     );
     registration.handle = handle;
     if (!admitted) this.#commits.add(handle as PostgresEntityCommitStorage<unknown, Message>);
     return handle;
-  }
-
-  /**
-   * Prepares one atomic Agent audit through the factory's shared readiness cache.
-   *
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
-   * @param input Agent state type and tenant scope.
-   * @returns Completion after native history preparation.
-   */
-  private prepareAgentCommitAudit<I, S extends Message>(
-    input: import("@spine-event-engine/storage/provider").EntityStorageInput<I, S>,
-  ): Promise<void> {
-    const spec = AgentHistoryRecords.sqlSpec(
-      AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
-    );
-    const group = AgentHistoryRecords.groupFor(input.stateSchema.typeName);
-    return this.prepareAudit(input.context, spec, group, "create");
   }
 
   /**

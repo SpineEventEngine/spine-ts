@@ -85,9 +85,8 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
         await expect(reopened.readModelRequest(agent, "missing")).resolves.toBeUndefined();
         const page = await reopened.read({ entityId: agent, view: { kind: "full" }, count: 10 });
         expect(page.entries).toHaveLength(1);
-        await expect(reopened.append(agent, modelRequest(callId, occurredAt(22n)))).rejects.toThrow(
-          /immutable|conflict/i,
-        );
+        await reopened.append(agent, modelRequest(callId, occurredAt(22n)));
+        expect((await reopened.readModelRequest(agent, callId))?.whenOccurred?.seconds).toBe(22n);
       } finally {
         reopened.close();
       }
@@ -97,28 +96,24 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     }
   });
 
-  it("rolls back an immutable audit group when its second row conflicts", async () => {
+  it("replaces a repeated audit ID and its ordering fields within one group", async () => {
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
       .build();
     const history = AgentHistoryStorageFactories.create(factory, scope);
     const agent = `batch-${randomUUID()}`;
-    const existing = conversation("conflict", "reply", occurredAt(2n));
-    const request = conversation("request", "reply", occurredAt(1n));
+    const first = conversation("same", "reply", occurredAt(2n));
+    const last = conversation("same", "reply", occurredAt(3n));
     try {
-      await history.append(agent, existing);
-      await expect(
-        history.appendAll(agent, [request, conversation("conflict", "reply", occurredAt(3n))]),
-      ).rejects.toThrow(/immutable|conflict/i);
+      await history.appendAll(agent, [first, last]);
       const page = await history.read({ entityId: agent, view: { kind: "full" }, count: 5 });
-      expect(page.entries).toEqual([
-        create(AgentHistoryEntrySchema, { ...existing, agent: scope.agent(agent) }),
-      ]);
-      await history.appendAll(agent, [request, event("system", occurredAt(4n), true)]);
-      await history.appendAll(agent, [request, event("system", occurredAt(4n), true)]);
-      expect(
-        (await history.read({ entityId: agent, view: { kind: "full" }, count: 5 })).entries,
-      ).toHaveLength(3);
+      expect(page.entries).toHaveLength(1);
+      expect(page.entries[0] && toBinary(AgentHistoryEntrySchema, page.entries[0])).toEqual(
+        toBinary(
+          AgentHistoryEntrySchema,
+          create(AgentHistoryEntrySchema, { ...last, agent: scope.agent(agent) }),
+        ),
+      );
     } finally {
       history.close();
       await factory.close();
@@ -251,7 +246,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
       await pool.query(`UPDATE "${schema}"."${table}" SET when_nanos = 0 WHERE "ID" = $1`, [
         expectedId,
       ]);
-      await expect(history.append("ticket-pg", entry)).rejects.toThrow();
+      await expect(history.append("ticket-pg", entry)).resolves.toBeUndefined();
       history.close();
     } finally {
       await reopened.close();

@@ -12,11 +12,8 @@
  * the License.
  */
 
-import { clone, toBinary, type Message } from "@bufbuild/protobuf";
-import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
+import { clone, type Message } from "@bufbuild/protobuf";
 import {
-  AgentHistoryKeys,
-  AgentHistoryRecords,
   AgentAttributes,
   type ActiveAgentRecord,
   type AgentCurrentData,
@@ -50,7 +47,6 @@ import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreRecordStorage, type DatastorePageCursor } from "./record-storage.js";
 import { AgentHistoryHash } from "./agent-history.js";
-import { NativeTransactions, type NativeRow } from "./transaction-rows.js";
 import type { Datastore } from "@google-cloud/datastore";
 
 /**
@@ -183,8 +179,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
   #states: CommitStateRecords | undefined;
 
   #diagnostics: CommitEventRecords | undefined;
-
-  #history: DatastoreRecordStorage<string, AgentHistoryEntry> | undefined;
 
   #attributes: DatastoreRecordStorage<string, ActiveAgentRecord> | undefined;
 
@@ -368,22 +362,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Opens only the Agent history record family.
-   * @returns Native Agent history storage.
-   */
-  private historyRows(): DatastoreRecordStorage<string, AgentHistoryEntry> {
-    if (this.#history !== undefined) return this.#history;
-    const storage = this.native(
-      this.openRecords(
-        AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.groupFor(this.input.stateSchema.typeName),
-      ),
-    );
-    this.#history = storage;
-    return storage;
-  }
-
-  /**
    * Checks a record family's native transaction capability.
    * @param port Record family to check.
    * @returns Native record family.
@@ -410,62 +388,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       AgentAttributes.requireIdentity(next, key);
       await this.activeAgentRows().write(next);
     });
-  }
-
-  /**
-   * Writes an Agent audit group in its one Datastore transaction.
-   * @param entityId Typed Agent identifier.
-   * @param entries Audit entries to append.
-   * @returns Completion after the group commits.
-   */
-  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    if (!this.#open) return Promise.reject(new Error("Entity commit storage is closed."));
-    return this.track(async () => {
-      if (entries.length === 0) return;
-      const key = AgentAttributes.id(this.input, entityId);
-      const storage = this.historyRows();
-      const rows = new Map<string, NativeRow>();
-      for (const entry of entries) {
-        if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
-          throw new RangeError("Agent history order exceeds Datastore indexed-value capacity.");
-        const record = AgentHistoryRecords.capture(key, entry);
-        const slot = AgentHistoryRecords.slot(record);
-        const row = storage.comparisonEntity(record);
-        const prior = rows.get(slot);
-        if (prior !== undefined && !NativeTransactions.matchesPayload(prior.data, row))
-          throw new Error("Agent history record ID conflicts with immutable content.");
-        rows.set(slot, row);
-      }
-      await this.writeAgentHistoryRows(storage, rows.values());
-    });
-  }
-
-  /**
-   * Checks and stores one Agent history group in a native transaction.
-   * @param storage Agent history record family.
-   * @param rows Captured records to append.
-   * @returns Completion after the group commits.
-   */
-  private async writeAgentHistoryRows(
-    storage: DatastoreRecordStorage<string, AgentHistoryEntry>,
-    rows: Iterable<NativeRow>,
-  ): Promise<void> {
-    const tx = storage.transaction();
-    try {
-      await tx.run();
-      for (const row of rows) {
-        const raw = NativeTransactions.first(
-          (await tx.get(row.key, { wrapNumbers: true })) as unknown,
-        ) as Record<string | symbol, unknown> | undefined;
-        if (raw === undefined) tx.save(storage.checkedTransactionEntity(row));
-        else if (!NativeTransactions.matchesPayload(raw, row))
-          throw new Error("Agent history record ID conflicts with immutable content.");
-      }
-      await tx.commit();
-    } catch (error) {
-      await tx.rollback().catch(() => undefined);
-      throw error;
-    }
   }
 
   /**
@@ -539,10 +461,9 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     diagnostics: RecordStorage<import("@spine-event-engine/proto").EventId, Event> | undefined,
   ): Promise<void> {
     await current.write(input.next);
-    if (states !== undefined)
-      for (const record of input.states ?? []) await immutable(states, record);
+    if (states !== undefined) for (const record of input.states ?? []) await states.write(record);
     if (diagnostics !== undefined)
-      for (const event of input.diagnostics ?? []) await immutable(diagnostics, event);
+      for (const event of input.diagnostics ?? []) await diagnostics.write(event);
   }
 
   /**
@@ -602,16 +523,11 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @returns A cleanup failure, if any.
    */
   private closeRetained(): Error | undefined {
-    const ports = [
-      this.#diagnostics,
-      this.#states,
-      this.#history,
-      this.#attributes,
-      this.#current,
-    ].filter((port) => port !== undefined);
+    const ports = [this.#diagnostics, this.#states, this.#attributes, this.#current].filter(
+      (port) => port !== undefined,
+    );
     this.#diagnostics = undefined;
     this.#states = undefined;
-    this.#history = undefined;
     this.#attributes = undefined;
     this.#current = undefined;
     const failures = this.closeGroup(ports);
@@ -747,14 +663,14 @@ class StateHistory<I, S extends Message> implements EntityStateHistoryPort<I, S>
   ) {}
 
   /**
-   * Stores one immutable state-history record.
+   * Replaces one state-history record by ID.
    *
    * @param record Supplies the state-history record.
    * @returns Completion after the record is retained.
    */
   append(record: EntityRecord): Promise<void> {
     this.requireOpen();
-    return immutable(this.records, record);
+    return this.records.write(record);
   }
 
   /**
@@ -935,14 +851,14 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
   ) {}
 
   /**
-   * Stores one immutable Entity Event-history record.
+   * Replaces one Entity Event-history record by ID.
    *
    * @param event Supplies the Event-history record.
    * @returns Completion after the Event is retained.
    */
   append(event: Event): Promise<void> {
     this.requireOpen();
-    return immutable(this.records, event);
+    return this.records.write(event);
   }
 
   /**
@@ -1027,39 +943,6 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
   }
 }
 
-/**
- * Stores a history record once and rejects divergent content for its ID.
- *
- * @typeParam I Record identifier type.
- * @typeParam R Stored Protobuf message type.
- * @param records Provides immutable history record storage.
- * @param record Supplies the history record to retain.
- * @returns Completion after the record is present.
- */
-async function immutable<I, R extends Message>(
-  records: RecordStorage<I, R>,
-  record: R,
-): Promise<void> {
-  const id = records.recordSpec.idValueIn(record);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (await records.compareAndSet(id, undefined, record)) return;
-    const existing = await records.read(id);
-    if (existing === undefined) continue;
-    if (
-      !same(
-        toBinary(records.recordSpec.recordType, existing),
-        toBinary(records.recordSpec.recordType, record),
-      )
-    )
-      throw new Error("Immutable history record has divergent content.");
-    return;
-  }
-  throw new Error("Immutable history record was not retained.");
-}
-
-function same(left: Uint8Array, right: Uint8Array): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
 function requireDepth(value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0)
     throw new Error("History depth must be a positive safe integer.");

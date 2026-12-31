@@ -18795,7 +18795,6 @@ class RetainedEntityStorageFactory extends InMemoryStorageFactory {
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
       writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
-      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: (work) => storage.commit(work),
       close: () => {
         if (this.failCommitCloseSynchronously) {
@@ -19102,7 +19101,6 @@ class FailingEntityCommitStorageFactory extends InMemoryStorageFactory {
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
       writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
-      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <I, S extends Message>(unit: EntityCommitInput<I, S>): Promise<void> => {
         if (this.#remainingFailures > 0) {
           this.#remainingFailures -= 1;
@@ -19163,7 +19161,6 @@ class FailingSourceDiagnosticStorageFactory extends InMemoryStorageFactory {
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
       writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
-      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <I, S extends Message>(unit: EntityCommitInput<I, S>): Promise<void> => {
         if (this.#failCommit && (unit.diagnostics?.length ?? 0) > 0) {
           this.#failCommit = false;
@@ -19212,7 +19209,6 @@ class FailingProcessManagerProducedEventFactory extends InMemoryStorageFactory {
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
       writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
-      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <T, R extends Message>(unit: EntityCommitInput<T, R>): Promise<void> => {
         await storage.commit(unit);
       },

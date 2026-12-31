@@ -130,3 +130,18 @@ datastore_tests_pv implementer profiles (gpt-6-sol medium) when available.
 The scope extends to production files and tests only in their respective
 provider packages. Root coordinates the common SPI, memory index, server,
 conformance tests, common reference text and integration.
+
+The second bounded review wave checks the affected contracts after correction.
+Each reviewer starts with no chat history, with the following explicit settings
+and configured role recorded in place of unavailable runtime metadata.
+
+- storage_recheck, performance_reliability_reviewer, gpt-6-sol medium.
+- api_recheck, typescript_api_docs_reviewer, gpt-6-sol medium.
+- prose_recheck, documentation_reviewer, gpt-6-luna medium.
+- style_recheck, style_maintainability_reviewer, gpt-6-sol medium.
+
+Pre-review checks cover the changed APIs, replacement documentation, obsolete
+queue and Stand references, history materialization, release checklist and
+the runtime test slice. All 82 live database and emulator checks and two
+additional SQL Agent checks passed. The isolated generation fixture no longer
+exposes transient Proto files to the concurrent authored-source check.

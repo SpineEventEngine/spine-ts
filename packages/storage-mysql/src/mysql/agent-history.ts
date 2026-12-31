@@ -62,7 +62,7 @@ export const AgentHistoryIndexes = [
 ] as const;
 
 /**
- * Operates on one Agent state type's native immutable history table.
+ * Operates on one Agent state type's native history table.
  *
  * @typeParam Id - Typed identifier of this Agent state.
  */
@@ -95,14 +95,14 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    *
    * @param entityId Typed ID of the Agent instance.
    * @param entry Complete Protobuf history entry.
-   * @returns Completion after the entry is written or confirmed as an identical retry.
+   * @returns Completion after the entry is written.
    */
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
     return this.appendAll(entityId, [entry]);
   }
 
   /**
-   * Writes an immutable group within one database transaction.
+   * Replaces a group by ID within one database transaction.
    *
    * @param entityId Typed ID of the Agent instance.
    * @param entries Entries to append to the same Agent history.
@@ -122,19 +122,17 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
       if (transaction === undefined)
         throw new Error("MySQL Agent history transaction is unavailable.");
       const rows = entries.map((entry) =>
-        this.records.prepareImmutableRow(
-          spec.materialize(AgentHistoryRecords.capture(agent, entry)),
-        ),
+        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
       );
       await this.ready();
       await transaction.commit([this.records.tableName], async (connection) => {
-        for (const row of rows) await this.records.appendPreparedImmutableRow(connection, row);
+        for (const row of rows) await this.records.writeMaterializedRow(connection, row);
       });
     });
   }
 
   /**
-   * Reads one prepared request by its complete immutable identity.
+   * Reads one prepared request by its record identity.
    *
    * @param entityId Typed ID of the Agent instance.
    * @param callId Logical ID of the prepared model request.
@@ -249,7 +247,7 @@ export const MysqlAgentHistorySql = {
   },
 
   /**
-   * Rejects extra unique keys that would exclude a distinct immutable entry.
+   * Rejects extra unique keys that would exclude a distinct entry.
    *
    * @param connection MySQL-family connection for this operation.
    * @param table Physical table selected for this Agent state type.

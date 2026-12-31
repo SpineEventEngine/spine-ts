@@ -12,8 +12,8 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
-import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
+import { create } from "@bufbuild/protobuf";
+import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
   AgentHistoryKeys,
   AgentHistoryPages,
@@ -26,7 +26,6 @@ import {
   occurredAt,
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
-import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import {
   PostgresAgentHistory,
   PostgresAgentHistorySql,
@@ -79,7 +78,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       historyExecutor: () => executor,
       close: vi.fn(),
       read,
-      appendImmutableRow: vi.fn().mockResolvedValue(undefined),
+      writeMaterializedRow: vi.fn().mockResolvedValue(undefined),
     };
     const onPrepare = vi.fn(() => Promise.resolve());
     const history = new PostgresAgentHistory(
@@ -92,7 +91,7 @@ describe("PostgreSQL Agent history native boundary", () => {
     await history.appendAll("ticket-a", [entry]);
     expect(transaction).toHaveBeenCalledOnce();
     const row = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
-    expect(records.appendImmutableRow).toHaveBeenCalledWith(client, row);
+    expect(records.writeMaterializedRow).toHaveBeenCalledWith(client, row);
     expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
     expect(Buffer.from(read.mock.calls[0]?.[0] ?? [])).toEqual(Buffer.from(row.id));
     expect(await history.readModelRequest("ticket-a", "call-a")).toBeUndefined();
@@ -208,57 +207,6 @@ describe("PostgreSQL Agent history native boundary", () => {
     expect(readSql).toHaveBeenCalledWith(historySpec, records, system, scope.agent("ticket-a"));
     readSql.mockRestore();
     history.close();
-  });
-
-  it("checks all projected values on a duplicate and skips the read for a new ID", async () => {
-    const agent = scope.agent("ticket-a");
-    const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
-    const row = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
-    const table = {
-      tableName: "history",
-      columns: ["ID", "bytes", ...row.columns.keys()].map((name) => ({ name })),
-    };
-    const records = new PostgresRecordStorage(
-      scope.context,
-      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a"), scope.idText),
-      table.tableName,
-      () => table as never,
-      {
-        schema: "spine",
-        publicOpen: () => true,
-        track: (work: unknown) => work,
-        resolve: () => Promise.resolve(),
-        prepare: () => Promise.resolve(),
-      } as never,
-      () => undefined,
-    );
-    await records.prepare();
-    const prior = {
-      ...Object.fromEntries(
-        [...row.columns].map(([name, value]) => [
-          name,
-          value instanceof Uint8Array ? Buffer.from(value) : value,
-        ]),
-      ),
-      ID: Buffer.from(row.id),
-      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
-    };
-    const query = vi
-      .fn()
-      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
-      .mockResolvedValueOnce({ rowCount: 0 })
-      .mockResolvedValueOnce({ rows: [prior] })
-      .mockResolvedValueOnce({ rowCount: 0 })
-      .mockResolvedValueOnce({ rows: [{ ...prior, when_nanos: 1 }] })
-      .mockResolvedValueOnce({ rowCount: 0 })
-      .mockResolvedValueOnce({ rows: [] });
-    const append = () => records.appendImmutableRow({ query } as never, row);
-    await append();
-    expect(query).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT ("ID") DO NOTHING');
-    await append();
-    await expect(append()).rejects.toThrow(/immutable.*conflict/i);
-    await expect(append()).rejects.toThrow(/immutable.*conflict/i);
   });
 
   it("rejects an identity column and an unusable primary key", async () => {

@@ -1293,12 +1293,6 @@ describe("MysqlStorageFactory builder contract", () => {
       entered.resolve(undefined);
       await release.promise;
     });
-    const history = vi
-      .spyOn(MysqlRecordStorage.prototype, "writeImmutable")
-      .mockImplementation(async () => {
-        writes += 1;
-        await release.promise;
-      });
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: "mysql://db.example/entity" })
       .build();
@@ -1340,7 +1334,6 @@ describe("MysqlStorageFactory builder contract", () => {
     } finally {
       release.resolve(undefined);
       write.mockRestore();
-      history.mockRestore();
       await factory.close();
     }
   });

@@ -14,7 +14,6 @@
 
 import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
 import type { Message } from "@bufbuild/protobuf";
-import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import {
@@ -1045,7 +1044,6 @@ export class MysqlStorageFactory extends StorageFactory {
     const handle = new MysqlEntityCommitStorage(
       input,
       () => this.createEntityStorage(input, false, true),
-      () => this.createCommitHistory(input, boundary),
       () =>
         this.createMysqlRecordStorage(
           input.context,
@@ -1054,36 +1052,9 @@ export class MysqlStorageFactory extends StorageFactory {
           boundary,
           false,
         ),
-      () => this.prepareNativeAgentHistory(input.context, input.stateSchema.typeName, "create"),
-      new MysqlAgentTransaction(this.connections(boundary)),
       () => this.#commits.delete(handle as MysqlEntityCommitStorage<unknown, Message>),
     );
     return handle;
-  }
-
-  /**
-   * Opens the private native Agent history family for an admitted commit.
-   * @param input Captured Entity ID codec and Agent state type.
-   * @param boundary Captured tenant database.
-   * @returns Retained history record handle.
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
-   */
-  private createCommitHistory<I, S extends Message>(
-    input: EntityStorageInput<I, S>,
-    boundary: TenantBoundary,
-  ): MysqlRecordStorage<Uint8Array, AgentHistoryEntry> {
-    const text = AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack });
-    return this.createMysqlRecordStorage(
-      input.context,
-      AgentHistoryRecords.sqlSpec(text),
-      AgentHistoryRecords.groupFor(input.stateSchema.typeName),
-      boundary,
-      false,
-      false,
-      false,
-      (table) => this.nativeAgentHistoryTable(table),
-    );
   }
 
   /**
@@ -1853,8 +1824,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   #storage: MysqlEntityStorage<I, S> | undefined;
 
-  #history: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
-
   /**
    * Stores the active Agent attributes for this commit handle.
    */
@@ -1874,28 +1843,22 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    *
    * @param entity Defines the captured Entity scope.
    * @param openStorage Opens the current and history families.
-   * @param openHistory Opens the retained Agent audit family.
    * @param openAttributes Opens the inert Agent attributes family.
-   * @param prepareHistory Uses factory readiness for the per-type Agent table.
-   * @param coordinator Coordinates only a single Agent history-table transaction.
    * @param onClose Removes the handle from factory tracking.
    */
   constructor(
     private readonly entity: EntityStorageInput<I, S>,
     private readonly openStorage: () => MysqlEntityStorage<I, S>,
-    private readonly openHistory: () => MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly openAttributes: () => MysqlRecordStorage<string, ActiveAgentRecord>,
-    private readonly prepareHistory: () => Promise<void>,
-    private readonly coordinator: MysqlAgentTransaction,
     private readonly onClose: () => void,
   ) {}
 
   /**
-   * Writes associated immutable records before current state.
+   * Writes current state before its history records.
    *
    * @typeParam Id Committed Entity identifier type.
    * @typeParam State Committed Entity state type.
-   * @param input Supplies the affected Entity and immutable records.
+   * @param input Supplies the affected Entity and records.
    * @returns Completion after the provider commit.
    */
   commit<Id, State extends Message>(
@@ -1982,35 +1945,9 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   }
 
   /**
-   * Writes an Agent history group in its one InnoDB table transaction.
-   * @param entityId Typed Agent identifier.
-   * @param entries Audit entries to append.
-   * @returns Completion after the group commits.
-   */
-  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    if (!this.#open)
-      return Promise.reject(new MysqlStorageOperationError("Entity commit storage is closed."));
-    return this.track(async () => {
-      if (entries.length === 0) return;
-      const key = AgentAttributes.id(this.entity, entityId as I);
-      const audit = this.#history ?? this.openHistory();
-      this.#history ??= audit;
-      const rows = entries.map((entry) =>
-        audit.prepareImmutableRow(
-          audit.recordSpec.materialize(AgentHistoryRecords.capture(key, entry)),
-        ),
-      );
-      await this.prepareHistory();
-      await this.coordinator.commit([audit.tableName], async (connection) => {
-        for (const row of rows) await audit.appendPreparedImmutableRow(connection, row);
-      });
-    });
-  }
-
-  /**
    * Persists an admitted captured mutation without replaying a completed prefix.
    *
-   * @param prepared The immutable prepared mutation.
+   * @param prepared The captured mutation.
    * @returns Completion after the captured mutation is persisted.
    * @typeParam Id Entity identifier or record type.
    * @typeParam State Generated Entity state message type.
@@ -2184,14 +2121,13 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private closeRetained(): Error | undefined {
     const errors: unknown[] = [];
-    for (const port of [this.#history, this.#attributes, this.#storage]) {
+    for (const port of [this.#attributes, this.#storage]) {
       try {
         port?.close();
       } catch (error) {
         errors.push(error);
       }
     }
-    this.#history = undefined;
     this.#attributes = undefined;
     this.#storage = undefined;
     try {

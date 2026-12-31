@@ -148,41 +148,26 @@ function factory(backend: HistoryDatastoreBackend, client = backend.client(), li
 }
 
 describe("Datastore generated Entity records", () => {
-  it.each(["identical", "different"] as const)(
-    "resolves concurrent first Agent appends with %s content",
-    async (content) => {
-      const backend = new HistoryDatastoreBackend();
-      const store = factory(backend);
-      const history = AgentHistoryStorageFactories.create(store, agentScope);
-      const entry = agentEvent("concurrent", occurredAt(1n), false);
-      const other =
-        content === "identical" ? entry : agentEvent("concurrent", occurredAt(2n), false);
-      try {
-        const writes = await Promise.allSettled([
-          history.append("ticket", entry),
-          history.append("ticket", other),
-        ]);
-        const failures = writes.filter((write) => write.status === "rejected");
-        if (content === "identical") expect(failures).toHaveLength(0);
-        else {
-          expect(failures).toHaveLength(1);
-          const conflict: unknown = failures[0]?.reason;
-          expect(conflict).toBeInstanceOf(Error);
-          expect(conflict).toHaveProperty(
-            "message",
-            "Datastore Agent history record ID conflicts with immutable content.",
-          );
-        }
-        expect(backend.entities.size).toBe(1);
-        expect(backend.rollbacks).toBeGreaterThan(0);
-      } finally {
-        history.close();
-        await store.close();
-      }
-    },
-  );
+  it("replaces a repeated Agent history ID and keeps the last entry in a batch", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const store = factory(backend);
+    const history = AgentHistoryStorageFactories.create(store, agentScope);
+    const first = agentEvent("repeated", occurredAt(1n), false);
+    const last = agentEvent("repeated", occurredAt(2n), false);
+    try {
+      await history.appendAll("ticket", [first, last]);
+      const page = await history.read({ entityId: "ticket", view: { kind: "full" }, count: 2 });
+      expect(page.entries).toHaveLength(1);
+      expect(page.entries[0]?.item).toEqual(last.item);
+      expect(backend.entities.size).toBe(1);
+      expect(backend.rollbacks).toBe(0);
+    } finally {
+      history.close();
+      await store.close();
+    }
+  });
 
-  it("replays a stored Agent audit row after the limit is lowered", async () => {
+  it("enforces the size limit when replacing a stored Agent audit row", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const original = agentEvent("replay", occurredAt(1n), false);
@@ -195,7 +180,7 @@ describe("Datastore generated Entity records", () => {
     const lower = factory(backend, client, 1);
     const history = AgentHistoryStorageFactories.create(lower, agentScope);
     try {
-      await history.append("ticket", original);
+      await expect(history.append("ticket", original)).rejects.toThrow(/size limit/);
       await expect(history.append("ticket", next)).rejects.toThrow(/size limit/);
       expect(backend.entities.size).toBe(1);
     } finally {
@@ -328,47 +313,6 @@ describe("Datastore generated Entity records", () => {
       history.close();
       await store.close();
     }
-  });
-  it("retries an immutable history insert when a colliding row disappears before inspection", async () => {
-    const compareAndSet = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    const read = vi.fn().mockResolvedValue(undefined);
-    const entity = input();
-    const storage = new DatastoreEntityStorage(
-      entity,
-      (spec) =>
-        ({
-          recordSpec: spec,
-          compareAndSet,
-          read,
-          isOpen: () => true,
-          close: () => undefined,
-        }) as never,
-    );
-
-    await expect(storage.states.append(record("one", 1))).resolves.toBeUndefined();
-    expect(compareAndSet).toHaveBeenCalledTimes(2);
-    expect(read).toHaveBeenCalledOnce();
-  });
-
-  it("bounds immutable history insert attempts when each collision disappears", async () => {
-    const compareAndSet = vi.fn().mockResolvedValue(false);
-    const read = vi.fn().mockResolvedValue(undefined);
-    const entity = input();
-    const storage = new DatastoreEntityStorage(
-      entity,
-      (spec) =>
-        ({
-          recordSpec: spec,
-          compareAndSet,
-          read,
-          isOpen: () => true,
-          close: () => undefined,
-        }) as never,
-    );
-
-    await expect(storage.states.append(record("one", 1))).rejects.toThrow(/not retained/);
-    expect(compareAndSet).toHaveBeenCalledTimes(3);
-    expect(read).toHaveBeenCalledTimes(3);
   });
   it("stores current, state history, diagnostic history, and Event Store in separate generated families", async () => {
     const backend = new HistoryDatastoreBackend();
@@ -729,11 +673,14 @@ describe("Datastore generated Entity records", () => {
     ).toContain("CurrentTasks");
   });
 
-  it("keeps immutable history and maintains backward, stateAt, trim, and truncate", async () => {
+  it("replaces history by ID and maintains backward, stateAt, trim, and truncate", async () => {
     const storage = factory(new HistoryDatastoreBackend()).createEntityStorage(input());
     await storage.states.append(record("one", 1));
     await storage.states.append(record("two", 2));
-    await expect(storage.states.append(record("changed", 2))).rejects.toThrow("divergent");
+    await storage.states.append(record("changed", 2));
+    await expect(
+      storage.states.stateAt(taskId("task"), create(TimestampSchema, { seconds: 2n })),
+    ).resolves.toMatchObject({ title: "changed" });
     await expect(storage.states.backward(taskId("task"), 1)).resolves.toMatchObject([
       { version: { number: 2 } },
     ]);
@@ -963,7 +910,9 @@ describe("Datastore generated Entity records", () => {
     const entity = input();
     const commit = EntityCommitStorageFactories.create(store, entity);
     const next = record("saved-current", 1);
-    backend.failTransactionCommit = new Error("history write failed");
+    const save = client.save.bind(client);
+    client.save = (row) =>
+      client.saveCalls === 1 ? Promise.reject(new Error("history write failed")) : save(row);
     try {
       await expect(
         commit.commit({
@@ -974,9 +923,9 @@ describe("Datastore generated Entity records", () => {
           states: [next],
           diagnostics: [event("not-written", 1)],
         }),
-      ).rejects.toThrow("Datastore transaction failed.");
+      ).rejects.toThrow("Datastore provider operation failed.");
       expect(client.saveCalls).toBe(1);
-      expect(client.transactionCalls).toBe(1);
+      expect(client.transactionCalls).toBe(0);
       const current = store.createEntityStorage(entity);
       await expect(current.current.read(taskId("task"))).resolves.toEqual(next);
       await expect(current.states.backward(taskId("task"), 1)).resolves.toEqual([]);
@@ -990,13 +939,9 @@ describe("Datastore generated Entity records", () => {
   it("retains current state and Task state history when a later write fails", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
-    const original = client.transaction.bind(client);
-    client.transaction = () => {
-      const transaction = original();
-      if (client.transactionCalls === 2)
-        transaction.commit = () => Promise.reject(new Error("later record failed"));
-      return transaction;
-    };
+    const save = client.save.bind(client);
+    client.save = (row) =>
+      client.saveCalls === 2 ? Promise.reject(new Error("later record failed")) : save(row);
     const stringifiers = new StringifierRegistry();
     const store = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
@@ -1054,12 +999,10 @@ describe("Datastore generated Entity records", () => {
     expect(client.saveCalls).toBe(1);
   });
 
-  it("rejects a divergent immutable history row inside an Entity commit", async () => {
+  it("replaces a state history row with the same ID inside an Entity commit", async () => {
     const entity = input();
-    const commits = EntityCommitStorageFactories.create(
-      factory(new HistoryDatastoreBackend()),
-      entity,
-    );
+    const store = factory(new HistoryDatastoreBackend());
+    const commits = EntityCommitStorageFactories.create(store, entity);
     const current = record("current", 1);
     await commits.commit({
       context: entity.context,
@@ -1069,15 +1012,16 @@ describe("Datastore generated Entity records", () => {
       states: [record("retained", 1)],
     });
 
-    await expect(
-      commits.commit({
-        context: entity.context,
-        entity,
-        entityId: taskId("task"),
-        next: current,
-        states: [record("changed", 1)],
-      }),
-    ).rejects.toThrow("divergent");
+    await commits.commit({
+      context: entity.context,
+      entity,
+      entityId: taskId("task"),
+      next: current,
+      states: [record("changed", 1)],
+    });
+    const states = store.createEntityStorage(entity).states;
+    const [stored] = await states.backward(taskId("task"), 1);
+    expect(stored?.state && AnyPacker.unpack(stored.state, TaskSchema).title).toBe("changed");
   });
 
   it("treats an event without version or timestamp as version zero for its producer", async () => {
@@ -1134,7 +1078,6 @@ describe("Datastore generated Entity records", () => {
       commit: vi.fn().mockResolvedValue(undefined),
       readAgentCurrent: vi.fn().mockResolvedValue({ current: undefined, attributes: undefined }),
       writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
-      appendAgentHistory: vi.fn().mockResolvedValue(undefined),
       close: commitClose,
       closeIdle: vi.fn(),
     };
@@ -1187,7 +1130,6 @@ describe("Datastore generated Entity records", () => {
                 .fn()
                 .mockResolvedValue({ current: undefined, attributes: undefined }),
               writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
-              appendAgentHistory: vi.fn().mockResolvedValue(undefined),
               close: vi.fn(),
               closeIdle: vi.fn(),
             },
@@ -1228,7 +1170,6 @@ describe("Datastore generated Entity records", () => {
             .fn()
             .mockResolvedValue({ current: undefined, attributes: undefined }),
           writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
-          appendAgentHistory: vi.fn().mockResolvedValue(undefined),
           close: vi.fn(),
           closeIdle: vi.fn(),
         },
@@ -1277,7 +1218,6 @@ describe("Datastore generated Entity records", () => {
             .fn()
             .mockResolvedValue({ current: undefined, attributes: undefined }),
           writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
-          appendAgentHistory: vi.fn().mockResolvedValue(undefined),
           close: vi.fn(),
           closeIdle: vi.fn(),
         },
@@ -1385,7 +1325,6 @@ describe("Datastore generated Entity records", () => {
               .fn()
               .mockResolvedValue({ current: undefined, attributes: undefined }),
             writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
-            appendAgentHistory: vi.fn().mockResolvedValue(undefined),
             close: vi.fn(),
             closeIdle: vi.fn(),
           },

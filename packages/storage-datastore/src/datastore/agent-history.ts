@@ -26,11 +26,10 @@ import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 
 import {
   DatastoreRecordStorage,
-  DatastoreTransactions,
   type DatastorePageCursor,
   type DatastoreRangeFilter,
 } from "./record-storage.js";
-import { NativeTransactions, type NativeRow } from "./transaction-rows.js";
+import { type NativeRow } from "./transaction-rows.js";
 
 /**
  * Hashes complete identities into bounded physical IDs and indexed scope keys.
@@ -91,7 +90,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
   ) {}
 
   /**
-   * Writes atomically appends one captured immutable audit group.
+   * Replaces one captured audit group atomically by record ID.
    * @param entityId Typed Agent identifier.
    * @param entries Original Agent audit entries.
    * @returns Completion after all rows commit or the group rolls back.
@@ -104,8 +103,8 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * Performs an admitted native transaction for the complete audit group.
    *
    * @param entityId Typed Entity identifier.
-   * @param entries Complete immutable history group.
-   * @returns Completion after the complete immutable audit group commits atomically.
+   * @param entries Complete history group.
+   * @returns Completion after the group commits atomically.
    */
   private async appendAllAdmitted(
     entityId: Id,
@@ -122,55 +121,23 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
       const record = AgentHistoryRecords.capture(agent, entry);
       const slot = AgentHistoryRecords.slot(record);
       const row = this.records.comparisonEntity(record);
-      const prior = unique.get(slot);
-      if (prior !== undefined && !NativeTransactions.matchesPayload(prior.data, row))
-        throw new Error("Datastore Agent history record ID conflicts with immutable content.");
       unique.set(slot, row);
     }
     if (unique.size === 0) return;
-    const rows = [...unique.values()];
-    try {
-      await this.commitGroup(rows);
-    } catch (error) {
-      await this.resolveSingleConflict(rows, error);
-    }
+    await this.commitGroup([...unique.values()]);
   }
 
   /**
-   * Returns after confirming an identical winner for an aborted single-row transaction.
-   *
-   * @param rows Prepared rows from the attempted append.
-   * @param error Transaction failure to preserve when no matching row exists.
-   * @returns Completion only when the stored row has identical bytes.
-   */
-  private async resolveSingleConflict(rows: readonly NativeRow[], error: unknown): Promise<void> {
-    if (rows.length !== 1 || !DatastoreTransactions.retry(error)) throw error;
-    const row = rows[0];
-    if (row === undefined) throw error;
-    const stored = await this.records.readTransactionRow(row.key);
-    if (stored === undefined) throw error;
-    if (!NativeTransactions.matchesPayload(stored, row))
-      throw new Error("Datastore Agent history record ID conflicts with immutable content.");
-  }
-
-  /**
-   * Checks immutable rows and stages missing rows in one native transaction.
+   * Replaces all prepared rows in one native transaction.
    *
    * @param rows Complete prepared provider rows.
-   * @returns Completion after immutable rows commit in one native transaction.
+   * @returns Completion after all rows commit in one native transaction.
    */
   private async commitGroup(rows: readonly NativeRow[]): Promise<void> {
     const tx = this.records.transaction();
     try {
       await tx.run();
-      for (const row of rows) {
-        const value = await tx.get(row.key, { wrapNumbers: true });
-        const raw = (Array.isArray(value) ? value[0] : value) as
-          Record<string | symbol, unknown> | undefined;
-        if (raw === undefined) tx.save(this.records.checkedTransactionEntity(row));
-        else if (!NativeTransactions.matchesPayload(raw, row))
-          throw new Error("Datastore Agent history record ID conflicts with immutable content.");
-      }
+      for (const row of rows) tx.save(this.records.checkedTransactionEntity(row));
       await tx.commit();
     } catch (error) {
       await tx.rollback().catch(() => undefined);
@@ -179,11 +146,11 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Writes one original entry or confirms byte-identical content.
+   * Replaces one entry by record ID.
    *
    * @param entityId Typed Agent identifier.
    * @param entry Complete history entry.
-   * @returns Completion after immutable storage confirms the entry.
+   * @returns Completion after storage saves the entry.
    */
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
     return this.appendAll(entityId, [entry]);

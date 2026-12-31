@@ -185,7 +185,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
    * Creates a state-history port around one grouped record family.
    *
    * @param input Supplies Entity identity and state-schema definitions.
-   * @param records Stores immutable Entity state records.
+   * @param records Stores Entity state records.
    * @param onAdmit Admits complete public history operations.
    */
   constructor(
@@ -197,7 +197,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
   }
 
   /**
-   * Stores one immutable Entity state record.
+   * Stores one Entity state record.
    *
    * @param record Entity state record to append.
    * @returns Completion after PostgreSQL stores the record.
@@ -205,7 +205,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
   append(record: EntityRecord): Promise<void> {
     return this.onAdmit(() => {
       if (!this.#open) return Promise.reject(new Error("Entity state history is closed."));
-      return this.records.writeImmutable(record).catch((error: unknown) => {
+      return this.records.write(record).catch((error: unknown) => {
         throw PostgresStorageErrors.operation(error);
       });
     });
@@ -603,7 +603,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
    * Creates an event-history port around one grouped record family.
    *
    * @param input Supplies Entity identity and state-schema definitions.
-   * @param records Stores immutable Entity events.
+   * @param records Stores Entity events.
    * @param onAdmit Admits complete public event-history operations.
    */
   constructor(
@@ -615,7 +615,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
   }
 
   /**
-   * Stores one immutable Entity event.
+   * Replaces one Entity Event by ID.
    *
    * @param record Event to append.
    * @returns Completion after PostgreSQL stores the event.
@@ -623,7 +623,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
   append(record: Event): Promise<void> {
     return this.onAdmit(() => {
       if (!this.#open) return Promise.reject(new Error("Entity event history is closed."));
-      return this.records.writeImmutable(record).catch((error: unknown) => {
+      return this.records.write(record).catch((error: unknown) => {
         throw PostgresStorageErrors.operation(error);
       });
     });

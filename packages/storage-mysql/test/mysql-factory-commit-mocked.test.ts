@@ -85,7 +85,7 @@ vi.mock("../src/mysql/record-storage.js", () => ({
   MysqlRecordStorage: class {
     tableName = "events";
     prepare = async () => seam.calls.push("events.prepare");
-    writeImmutable = async () => seam.calls.push("event");
+    write = async () => seam.calls.push("event");
     close = () => seam.close();
   },
 }));

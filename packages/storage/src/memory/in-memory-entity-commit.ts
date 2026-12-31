@@ -13,10 +13,8 @@
  */
 
 import { clone, type Message } from "@bufbuild/protobuf";
-import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-record-spec.js";
-import { AgentHistoryRecords } from "../entity/agent-history-record-spec.js";
 import {
   EntityCommitSnapshots,
   type AgentCurrentData,
@@ -39,10 +37,7 @@ import {
 } from "./in-memory-entity-history.js";
 import { InMemoryRecordStorage } from "./in-memory-record-storage.js";
 import { TenantRecords } from "./tenant-records.js";
-import { AgentHistoryIndex } from "./agent-history-index.js";
-import { AgentHistoryMutationQueue } from "./agent-history-mutation-queue.js";
 import { InMemoryStorageBackend } from "./in-memory-storage-backend.js";
-import { KeyedSerialQueue } from "./in-memory-entity-history.js";
 
 /**
  * Acquires one tenant slice for a generated record family.
@@ -65,12 +60,6 @@ type CommitHandles = readonly [
   MemoryEntityEventHistory<unknown> | undefined,
 ];
 
-interface AgentFamilies {
-  attributes: Map<string, ActiveAgentRecord>;
-  history: Map<string, AgentHistoryIndex>;
-  queue: KeyedSerialQueue;
-}
-
 /**
  * Writes in-memory Entity records in order and retains a completed prefix.
  */
@@ -92,7 +81,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
 
   readonly #active = new Set<Promise<unknown>>();
 
-  #agent: AgentFamilies | undefined;
+  #attributes: Map<string, ActiveAgentRecord> | undefined;
 
   /**
    * Repeatable asynchronous close completion.
@@ -116,7 +105,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    * @param entities Opens current Entity storage.
    * @param openRecords Opens generated history and Event record slices.
    * @param input Captures the Entity source and tenant boundary.
-   * @param backend Shared tenant memory families for attributes and audit.
+   * @param backend Shared tenant memory for Agent attributes.
    * @param onClose Releases factory tracking after terminal cleanup.
    */
   constructor(
@@ -131,30 +120,17 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Binds shared Agent families only when this handle performs Agent work.
-   * @returns Cached preference, audit, and mutation-queue families.
+   * Opens the shared Agent attributes on first access.
+   * @returns Active Agent records for this tenant and state type.
    */
-  private agentFamilies(): AgentFamilies {
-    if (this.#agent !== undefined) return this.#agent;
-    const tenant = TenantBoundary.of(this.input.context);
-    this.#agent = {
-      attributes: InMemoryStorageBackend.bind(
-        this.backend,
-        "entity",
-        tenant,
-        `agent-attributes:${this.input.stateSchema.typeName}`,
-        () => new Map<string, ActiveAgentRecord>(),
-      ),
-      history: InMemoryStorageBackend.bind(
-        this.backend,
-        "entity",
-        tenant,
-        `agent-history:${AgentHistoryRecords.groupFor(this.input.stateSchema.typeName).name}`,
-        () => new Map<string, AgentHistoryIndex>(),
-      ),
-      queue: AgentHistoryMutationQueue.bind(this.backend, tenant),
-    };
-    return this.#agent;
+  private agentAttributes(): Map<string, ActiveAgentRecord> {
+    return (this.#attributes ??= InMemoryStorageBackend.bind(
+      this.backend,
+      "entity",
+      TenantBoundary.of(this.input.context),
+      `agent-attributes:${this.input.stateSchema.typeName}`,
+      () => new Map<string, ActiveAgentRecord>(),
+    ));
   }
 
   /**
@@ -186,18 +162,16 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       const key = AgentAttributes.id(this.input, id);
       const slot = await this.attributesSlot(key);
       const agentKey = this.input.id.key(id);
-      return this.agentFamilies().queue.run(agentKey, () =>
-        this.entities.backend(this.input).mutationQueue.run(ENTITY_SCOPE_MUTATION_KEY, () => {
-          const current = this.entities.backend(this.input).current.get(agentKey) as
-            EntityRecord | undefined;
-          const attributes = this.agentFamilies().attributes.get(slot);
-          if (attributes !== undefined) AgentAttributes.requireIdentity(attributes, key);
-          return {
-            current: current === undefined ? undefined : clone(EntityRecordSchema, current),
-            attributes: attributes === undefined ? undefined : AgentAttributes.copy(attributes),
-          };
-        }),
-      );
+      return this.entities.backend(this.input).mutationQueue.run(ENTITY_SCOPE_MUTATION_KEY, () => {
+        const current = this.entities.backend(this.input).current.get(agentKey) as
+          EntityRecord | undefined;
+        const attributes = this.agentAttributes().get(slot);
+        if (attributes !== undefined) AgentAttributes.requireIdentity(attributes, key);
+        return {
+          current: current === undefined ? undefined : clone(EntityRecordSchema, current),
+          attributes: attributes === undefined ? undefined : AgentAttributes.copy(attributes),
+        };
+      });
     });
   }
 
@@ -215,32 +189,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       const next = AgentAttributes.copy(attributes);
       AgentAttributes.requireIdentity(next, key);
       const slot = await this.attributesSlot(key);
-      const agentKey = this.input.id.key(id);
-      await this.agentFamilies().queue.run(agentKey, () => {
-        this.agentFamilies().attributes.set(slot, next);
-      });
-    });
-  }
-
-  /**
-   * Writes an Agent history group in one memory mutation.
-   * @param entityId Typed Agent identifier.
-   * @param entries Audit entries to append.
-   * @returns Completion after the group is stored.
-   */
-  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    this.requireOpen();
-    return this.track(async () => {
-      if (entries.length === 0) return;
-      const id = this.input.id.clone(entityId);
-      const key = AgentAttributes.id(this.input, id);
-      const historyKey = AgentHistoryRecords.scope(key);
-      const captured = entries.map((entry) => AgentHistoryRecords.capture(key, entry));
-      await this.agentFamilies().queue.run(this.input.id.key(id), () => {
-        const index = this.agentFamilies().history.get(historyKey) ?? new AgentHistoryIndex();
-        index.withEntries(captured).apply();
-        this.agentFamilies().history.set(historyKey, index);
-      });
+      this.agentAttributes().set(slot, next);
     });
   }
 

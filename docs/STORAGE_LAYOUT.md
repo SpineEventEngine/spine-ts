@@ -585,8 +585,8 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 | `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `ID`. A retry uses the complete
-original values to check that it represents the same immutable entry. Reads
+database enforces uniqueness of `ID`. Writing the same ID again replaces
+the entry and its indexed values. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
@@ -1126,8 +1126,8 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `ID`. A retry uses the complete
-original values to check that it represents the same immutable entry. Reads
+database enforces uniqueness of `ID`. Writing the same ID again replaces
+the entry and its indexed values. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
@@ -2386,8 +2386,8 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 | `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `ID`. A retry uses the complete
-original values to check that it represents the same immutable entry. Reads
+database enforces uniqueness of `ID`. Writing the same ID again replaces
+the entry and its indexed values. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
@@ -2945,8 +2945,8 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `ID`. A retry uses the complete
-original values to check that it represents the same immutable entry. Reads
+database enforces uniqueness of `ID`. Writing the same ID again replaces
+the entry and its indexed values. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 

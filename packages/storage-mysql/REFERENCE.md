@@ -258,7 +258,7 @@ A page continuation compares those original fields.
 ## Agent live persistence
 
 The live Agent path is exercised on MySQL and MariaDB. Agent history requires
-an InnoDB table so `appendAll()` can commit one immutable audit group in a
+an InnoDB table so `appendAll()` can commit one audit group in a
 transaction. The handle rejects a nontransactional history table; other Entity
 families retain their configured engine behavior. An Agent turn writes changed
 Entity state, replaces active attributes, then appends history. Each operation
