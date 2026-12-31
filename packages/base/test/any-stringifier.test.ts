@@ -88,6 +88,13 @@ describe("Any JSON URL preservation", () => {
     expect(stringifier.fromString(json).producerId?.typeUrl).toBe(`first/${UserIdSchema.typeName}`);
   });
 
+  it("ignores a null optional packed field in Proto JSON", () => {
+    const stringifier = Stringifiers.forMessage(EventContextSchema);
+    const restored = stringifier.fromString('{"producer_id":null}');
+    expect(restored.producerId).toBeUndefined();
+    expect(stringifier.fromString(stringifier.toString(restored))).toEqual(restored);
+  });
+
   it("leaves arbitrary Struct @type data untouched", () => {
     const struct = fromJson(StructSchema, {
       "@type": "ordinary-data",

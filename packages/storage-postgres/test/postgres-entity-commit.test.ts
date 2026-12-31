@@ -404,6 +404,46 @@ describe("PostgreSQL Entity commit", () => {
       await factory.close();
     }
   });
+  it.each([true, false])(
+    "retains the result of idle cleanup when record close fails = %s",
+    async (fail) => {
+      const factory = await postgresFactory();
+      const entity = entityInput();
+      const commit = EntityCommitStorageFactories.create(factory, entity);
+      await commit.commit({
+        context: entity.context,
+        entity,
+        entityId: "task",
+        next: record("task"),
+      });
+      const close = vi.spyOn(PostgresRecordStorage.prototype, "close");
+      const error = new Error("Cannot close current records");
+      if (fail)
+        close.mockImplementationOnce(() => {
+          throw error;
+        });
+      try {
+        if (fail) {
+          expect(() => {
+            commit.closeIdle();
+          }).toThrow(error);
+          expect(() => {
+            commit.closeIdle();
+          }).toThrow(error);
+          await expect(commit.close()).rejects.toBe(error);
+        } else {
+          commit.closeIdle();
+          commit.closeIdle();
+          await commit.close();
+        }
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        close.mockRestore();
+        await factory.close();
+      }
+    },
+  );
+
   it("attempts every retained PostgreSQL record close after multiple failures", async () => {
     const factory = await postgresFactory();
     const entity = entityInput(true, true);
@@ -828,6 +868,9 @@ describe("PostgreSQL Entity commit", () => {
     });
     await driver.waitUntilBlocked();
 
+    expect(() => {
+      commit.closeIdle();
+    }).toThrow("work is active");
     const closing = factory.close();
     const drained = driver.waitUntilDrained();
     expect(driver.end).not.toHaveBeenCalled();

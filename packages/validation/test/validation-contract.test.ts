@@ -36,6 +36,8 @@ import {
   anyUnpack,
   BytesValueSchema,
   Int32ValueSchema,
+  UInt32ValueSchema,
+  BoolValueSchema,
   FileDescriptorProtoSchema,
   StructSchema,
   StringValueSchema,
@@ -46,6 +48,7 @@ import { TemplateStringSchema } from "@spine-event-engine/proto";
 import {
   AddressSchema,
   RequiredFieldsSchema,
+  InvalidRequiredBooleanSchema,
   Status,
 } from "../test-fixtures/generated/test_required_types_pb.js";
 import { PaymentMethodSchema } from "../test-fixtures/generated/test_choice_types_pb.js";
@@ -54,6 +57,10 @@ import {
   NestedValidationContainersSchema,
 } from "../test-fixtures/generated/test_validate_types_pb.js";
 import { Presence } from "../src/field/presence.js";
+import {
+  NumericScalarMatrixSchema,
+  NumericTypesSchema,
+} from "../test-fixtures/generated/test_min_max_types_pb.js";
 
 // `validate()` must keep a generated descriptor paired with only its own message shape.
 function invalidSchemaMessagePair(): void {
@@ -186,6 +193,36 @@ describe("validation contract kernel", () => {
     expect(anyUnpack(defined(elementViolation.fieldValue), StringValueSchema)?.value).toBe(
       "duplicate-tag",
     );
+  });
+
+  it("packs unsigned and boolean field values using their scalar descriptors", () => {
+    const unsigned = NumericScalarMatrixSchema.field.fixed32Value;
+    const boolean = InvalidRequiredBooleanSchema.field.enabled;
+    const unsignedViolation = ViolationFactory.create(
+      ValidationContext.create(NumericScalarMatrixSchema).atField(unsigned),
+      unsigned,
+      42,
+      {},
+    );
+    const booleanViolation = ViolationFactory.create(
+      ValidationContext.create(InvalidRequiredBooleanSchema).atField(boolean),
+      boolean,
+      true,
+      {},
+    );
+    expect(anyUnpack(defined(unsignedViolation.fieldValue), UInt32ValueSchema)?.value).toBe(42);
+    expect(anyUnpack(defined(booleanViolation.fieldValue), BoolValueSchema)?.value).toBe(true);
+    expect(unsignedViolation.message?.placeholderValue["field.type"]).toBe("fixed32");
+    expect(booleanViolation.message?.placeholderValue["field.type"]).toBe("bool");
+    const uint32 = NumericTypesSchema.field.uint32Field;
+    const uint32Violation = ViolationFactory.create(
+      ValidationContext.create(NumericTypesSchema).atField(uint32),
+      uint32,
+      42,
+      {},
+    );
+    expect(anyUnpack(defined(uint32Violation.fieldValue), UInt32ValueSchema)?.value).toBe(42);
+    expect(uint32Violation.message?.placeholderValue["field.type"]).toBe("uint32");
   });
 
   it("resolves custom, default, and empty template strings", () => {

@@ -431,6 +431,25 @@ describe("EventStore", () => {
     ).rejects.toThrow(/cannot contain events from different tenants/);
   });
 
+  it("stores an iterable once and rejects incomplete batches before the first write", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    const created = createEvent("created", "created", 1n);
+    const renamed = createEvent("renamed", "renamed", 2n);
+    const incomplete = [created];
+    incomplete.length = 2;
+    try {
+      await expect(store.appendAll(incomplete)).rejects.toThrow("only Events");
+      expect(await readEvents(store)).toEqual([]);
+      await store.appendAll(new Set([created, renamed]).values());
+      expect(await readEvents(store)).toEqual([created, renamed]);
+    } finally {
+      await store.close();
+    }
+  });
+
   it("supports empty appends and closes with the delegated record storage", async () => {
     const factory = new InMemoryStorageFactory();
     const store = new EventStore({ name: "Tasks", multitenant: false }, factory);

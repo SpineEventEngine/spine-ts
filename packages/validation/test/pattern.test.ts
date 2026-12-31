@@ -58,6 +58,7 @@ import {
   OptionalPatternSchema,
   CaseInsensitivePatternSchema,
 } from "../test-fixtures/generated/test_pattern_types_pb.js";
+import { RequiredFieldsSchema } from "../test-fixtures/generated/test_required_types_pb.js";
 
 describe("Pattern Field Validation", () => {
   describe("Pattern option contract", () => {
@@ -118,6 +119,52 @@ describe("Pattern Field Validation", () => {
       expect(Violations.formatMessage(violation)).toBe(
         "Expected [0-9]{5} [case_insensitive, partial_match], received abc.",
       );
+    });
+
+    it("applies dot-all and Unicode matching to complete string values", () => {
+      const option = create(PatternOptionSchema, {
+        regex: "..end",
+        modifier: { dotAll: true, unicode: true },
+      });
+      const expression = Pattern.compile(option, schema, field);
+      expect(expression.test("😀\nend")).toBe(true);
+      expect(expression.test("prefix😀\nend")).toBe(false);
+
+      const violation = Pattern.violation(ValidationContext.create(schema), field, "wrong", option);
+      expect(violation.message?.placeholderValue["regex.modifiers"]).toBe("[dot_all, unicode]");
+    });
+
+    it("rejects malformed partial expressions and a non-string target", () => {
+      expect(() =>
+        Pattern.compile(
+          create(PatternOptionSchema, { regex: "[", modifier: { partialMatch: true } }),
+          schema,
+          field,
+        ),
+      ).toThrow(
+        expect.objectContaining({ code: "INVALID_OPTION_VALUE", fieldPath: ["alpha_field"] }),
+      );
+      expect(() =>
+        Pattern.compile(
+          create(PatternOptionSchema, { regex: ".*" }),
+          RequiredFieldsSchema,
+          RequiredFieldsSchema.field.scores,
+        ),
+      ).toThrow(
+        expect.objectContaining({ code: "UNSUPPORTED_OPTION_TARGET", fieldPath: ["scores"] }),
+      );
+    });
+
+    it("checks empty repeated entries but skips an empty singular string", () => {
+      expect(
+        validate(PatternValidationSchema, create(PatternValidationSchema, { alphaField: "" })),
+      ).toEqual([]);
+      expect(
+        validate(
+          RepeatedPatternValidationSchema,
+          create(RepeatedPatternValidationSchema, { tags: [""] }),
+        ),
+      ).toMatchObject([{ fieldPath: { fieldName: ["tags"] } }]);
     });
   });
 

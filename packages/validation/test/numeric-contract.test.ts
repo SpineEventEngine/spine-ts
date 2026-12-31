@@ -32,8 +32,12 @@ import type { DescMessage } from "@bufbuild/protobuf";
 import { describe, it, expect } from "vitest";
 
 import { create } from "@bufbuild/protobuf";
+import { ScalarType } from "@bufbuild/protobuf";
 
 import { validate } from "../src/index.js";
+import { NumericValues } from "../src/options/numeric.js";
+import { Range } from "../src/options/range.js";
+import { RepeatedPatternValidationSchema } from "../test-fixtures/generated/test_pattern_types_pb.js";
 import {
   NumericBoundsContractSchema,
   NumericReferencesSchema,
@@ -68,6 +72,59 @@ import {
 } from "../test-fixtures/generated/test_range_types_pb.js";
 
 describe("exact numeric validation contract", () => {
+  it("rejects a dotted reference through a scalar field", () => {
+    expect(() =>
+      NumericValues.resolveReference(
+        "literal.value",
+        "min",
+        RangeTextReferencesSchema,
+        create(RangeTextReferencesSchema),
+        RangeTextReferencesSchema.field.value,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        code: "INVALID_FIELD_REFERENCE",
+        option: "min",
+        fieldPath: ["value"],
+      }),
+    );
+  });
+
+  it("resolves an explicitly present nested numeric bound", () => {
+    const message = create(NumericReferencesSchema, { limits: { lower: 5n } });
+    expect(
+      NumericValues.resolveReference(
+        "limits.lower",
+        "min",
+        NumericReferencesSchema,
+        message,
+        NumericReferencesSchema.field.actual,
+      ),
+    ).toEqual({ value: 5n, display: "limits.lower (5)" });
+  });
+
+  it("normalizes number and bigint values for their declared scalar types", () => {
+    expect(NumericValues.runtime(7, ScalarType.INT64)).toBe(7n);
+    expect(NumericValues.runtime(7n, ScalarType.INT64)).toBe(7n);
+    expect(NumericValues.runtime(7n, ScalarType.INT32)).toBe(7);
+    expect(NumericValues.numericScalar(RepeatedMinMaxSchema.field.prices)).toBe(ScalarType.DOUBLE);
+    expect(NumericValues.numericScalar(RepeatedRangeSchema.field.percentages)).toBe(
+      ScalarType.DOUBLE,
+    );
+    expect(NumericValues.numericScalar(RepeatedPatternValidationSchema.field.tags)).toBeUndefined();
+  });
+
+  it.each(["[ .. 2 ]", "[ 1 .. ]"])("rejects a range without both bounds: %s", (declaration) => {
+    expect(() =>
+      Range.parts(declaration, RangeTextReferencesSchema, RangeTextReferencesSchema.field.value),
+    ).toThrow(
+      expect.objectContaining({
+        code: "INVALID_OPTION_VALUE",
+        option: "range",
+        fieldPath: ["value"],
+      }),
+    );
+  });
   it("keeps 64-bit integer bounds exact and packs a repeated offending value", () => {
     const exactValues = 9007199254740993n;
     expect(

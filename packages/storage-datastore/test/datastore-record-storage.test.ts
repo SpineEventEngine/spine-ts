@@ -22,6 +22,7 @@ import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/stora
 import { describe, expect, it } from "vitest";
 
 import { DatastoreRecordStorage } from "../src/datastore/record-storage.js";
+import { NativeTransactions } from "../src/datastore/transaction-rows.js";
 import { DatastoreStorageFactory } from "../src/index.js";
 
 describe("DatastoreRecordStorage", () => {
@@ -49,6 +50,42 @@ describe("DatastoreRecordStorage", () => {
       () => new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never),
     ).toThrow(/requires a property and optional id/);
     expect(client.queries).toEqual([]);
+  });
+
+  it("measures native and SDK property values identically at the entity byte boundary", () => {
+    const row = storage(new FlatDatastore()).transactionEntity(
+      create(StringValueSchema, { value: "units" }),
+    );
+    const native = {
+      bytes: { blobValue: "AQID" },
+      label: { stringValue: "é" },
+      weights: { arrayValue: { values: [{ doubleValue: 1.5 }, { integerValue: "15" }] } },
+      tags: { arrayValue: {} },
+      active: { booleanValue: true },
+      optional: { nullValue: 0 },
+      when_saved: { timestampValue: { seconds: "0" } },
+    };
+    const sdk = {
+      bytes: Uint8Array.of(1, 2, 3),
+      label: "é",
+      weights: [1.5, 15n],
+      tags: [],
+      active: true,
+      optional: null,
+      when_saved: new Date(0),
+    };
+    // Property names include their UTF-8 terminators. Both encodings have 32 value bytes.
+    const names = Object.keys(native).reduce((sum, name) => sum + name.length + 1, 0);
+    const size = NativeTransactions.entitySize(row.key, {}) + names + 32;
+    for (const data of [native, sdk]) {
+      expect(NativeTransactions.entitySize(row.key, data)).toBe(size);
+      expect(() => {
+        NativeTransactions.validateEntity({ ...row, data }, size);
+      }).not.toThrow();
+      expect(() => {
+        NativeTransactions.validateEntity({ ...row, data }, size - 1);
+      }).toThrow(/size limit/);
+    }
   });
 
   it("writes, reads, deletes, and batches flat records", async () => {

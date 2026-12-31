@@ -15,10 +15,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { create, createFileRegistry, ScalarType } from "@bufbuild/protobuf";
+import { clone, create, createFileRegistry, ScalarType } from "@bufbuild/protobuf";
+import { pathInFileDesc } from "@bufbuild/protobuf/codegenv2";
 import type { DescField, DescFile, DescMessage } from "@bufbuild/protobuf";
 import {
   CodeGeneratorResponseSchema,
+  OneofDescriptorProtoSchema,
   FileDescriptorProtoSchema,
   FieldDescriptorProto_Type,
 } from "@bufbuild/protobuf/wkt";
@@ -30,9 +32,174 @@ import ts from "typescript";
 import {
   file_entity_metadata_project_states,
 } from "../../server/test-fixtures/generated/entity-metadata/project_states_pb.js";
+// prettier-ignore
+import {
+  file_entity_metadata_project_commands,
+} from "../../server/test-fixtures/generated/entity-metadata/project_commands_pb.js";
+// prettier-ignore
+import {
+  file_entity_metadata_support_agent_states,
+} from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+// prettier-ignore
+import {
+  file_entity_metadata_invalid_entity_states,
+} from "../../server/test-fixtures/generated/entity-metadata/invalid_entity_states_pb.js";
+// prettier-ignore
+import {
+  file_entity_metadata_project_events,
+} from "../../server/test-fixtures/generated/entity-metadata/project_events_pb.js";
 import { typedEntitySchemas } from "../src/generation/spine-generator.js";
 
 describe("one-plugin Entity schema typing", () => {
+  const state = (name: string): DescMessage => {
+    const message = file_entity_metadata_project_states.messages.find((item) => item.name === name);
+    if (message === undefined) throw new Error(`Missing ${name} state fixture`);
+    return message;
+  };
+
+  const descriptorFor = (
+    name: string,
+    edit: (message: (typeof file_entity_metadata_project_states.proto.messageType)[number]) => void,
+    fixture: DescFile = file_entity_metadata_project_states,
+    fileName: string = fixture.proto.name,
+  ): DescMessage => {
+    const source = clone(FileDescriptorProtoSchema, fixture.proto);
+    source.name = fileName;
+    const message = source.messageType.find((item) => item.name === name);
+    if (message === undefined) throw new Error(`Missing ${name} state fixture`);
+    edit(message);
+    const dependencies = fixture.dependencies;
+    const file = createFileRegistry(source, (path) =>
+      dependencies.find((dependency) => dependency.proto.name === path),
+    ).getFile(source.name);
+    const descriptor = file?.messages.find((item) => item.name === name);
+    if (descriptor === undefined) throw new Error(`Missing ${name} descriptor`);
+    return descriptor;
+  };
+
+  const schemaFor = (message: DescMessage) => {
+    const file = {
+      ...message.file,
+      messages: [message],
+    } as DescFile;
+    return { files: [file], allFiles: [file] } as unknown as Schema;
+  };
+
+  const responseFor = (message: DescMessage, content?: string) => {
+    const path = pathInFileDesc(message).join(", ");
+    return create(CodeGeneratorResponseSchema, {
+      file: [
+        {
+          name: `${message.file.name}_pb.ts`,
+          content:
+            content ??
+            `export const ${message.name}Schema: GenMessage<${message.name}> = messageDesc(file, ${path});`,
+        },
+      ],
+    });
+  };
+
+  it.each([
+    ["Project", file_entity_metadata_project_states, "AggregateState"],
+    ["ProjectOverview", file_entity_metadata_project_states, "ProjectionState"],
+    ["ProjectWorkflow", file_entity_metadata_project_states, "ProcessManagerState"],
+    ["SupportReplyDraft", file_entity_metadata_support_agent_states, "AgentState"],
+  ])("types the %s state from its Entity option", (name, file, marker) => {
+    const message = file.messages.find((item) => item.name === name);
+    if (message === undefined) throw new Error(`Missing ${name} state fixture`);
+    const response = responseFor(message);
+
+    typedEntitySchemas(schemaFor(message), response);
+
+    expect(response.file[0]?.content).toContain(`${marker}<NonNullable<${name}["id"]>>`);
+    expect(response.file[0]?.content).toContain(`as ${name}Schema;`);
+  });
+
+  it.each([
+    ScalarType.STRING,
+    ScalarType.INT32,
+    ScalarType.UINT32,
+    ScalarType.INT64,
+    ScalarType.UINT64,
+    ScalarType.SINT32,
+    ScalarType.SINT64,
+    ScalarType.FIXED32,
+    ScalarType.FIXED64,
+    ScalarType.SFIXED32,
+    ScalarType.SFIXED64,
+  ])("accepts first-field ID scalar %s", (scalar) => {
+    const message = descriptorFor("Project", (project) => {
+      const first = project.field[0];
+      if (first === undefined) throw new Error("Project ID fixture missing");
+      first.type = scalar as unknown as FieldDescriptorProto_Type;
+    });
+    const response = responseFor(message);
+
+    typedEntitySchemas(schemaFor(message), response);
+
+    expect(response.file[0]?.content).toContain('AggregateState<NonNullable<Project["id"]>>');
+  });
+
+  it("keeps an Entity state with a message ID eligible", () => {
+    const message = state("ProjectPortfolio");
+    const response = responseFor(message);
+
+    typedEntitySchemas(schemaFor(message), response);
+
+    expect(response.file[0]?.content).toContain(
+      'ProjectionState<NonNullable<ProjectPortfolio["id"]>>',
+    );
+  });
+
+  it("checks a proto3 optional ID outside an explicit oneof", () => {
+    const message = descriptorFor("Project", (project) => {
+      const first = project.field[0];
+      if (first === undefined) throw new Error("Project ID fixture missing");
+      project.oneofDecl.push(create(OneofDescriptorProtoSchema, { name: "_id" }));
+      first.oneofIndex = 0;
+      first.proto3Optional = true;
+    });
+    const response = responseFor(message);
+
+    typedEntitySchemas(schemaFor(message), response);
+
+    expect(response.file[0]?.content).toContain('AggregateState<NonNullable<Project["id"]>>');
+  });
+
+  it("leaves a valid Command without an Entity state contract", () => {
+    const command = file_entity_metadata_project_commands.messages.find(
+      (item) => item.name === "CreateProject",
+    );
+    if (command === undefined) throw new Error("CreateProject Command fixture missing");
+    const response = responseFor(command);
+
+    typedEntitySchemas(schemaFor(command), response);
+
+    expect(response.file[0]?.content).not.toContain("EntityState");
+    expect(response.file[0]?.content).not.toContain("export type CreateProjectSchema");
+  });
+
+  it("leaves a generic Entity state schema without a typed kind", () => {
+    const message = file_entity_metadata_invalid_entity_states.messages.find(
+      (item) => item.name === "ProjectSearch",
+    );
+    if (message === undefined) throw new Error("ProjectSearch state fixture missing");
+    const response = responseFor(message);
+
+    typedEntitySchemas(schemaFor(message), response);
+
+    expect(response.file[0]?.content).not.toContain("export type ProjectSearchSchema");
+  });
+
+  it("rejects a missing Protobuf-ES output path", () => {
+    const message = state("Project");
+    const response = create(CodeGeneratorResponseSchema);
+
+    expect(() => {
+      typedEntitySchemas(schemaFor(message), response);
+    }).toThrow("missing generated schema file entity-metadata/project_states_pb.ts");
+  });
+
   it("rejects mismatched identifier and Entity-kind generic arguments", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-schema-id-types-"));
     const sourceFile = join(root, "schema-types.ts");
@@ -198,44 +365,39 @@ describe("one-plugin Entity schema typing", () => {
     }
   });
 
-  it("checks top-level Commands in both command-file naming forms", () => {
-    const state = file_entity_metadata_project_states.messages.find(
-      (message) => message.name === "Project",
-    );
-    if (state === undefined) throw new Error("Project fixture missing");
-    const first = state.fields[0];
-    if (first === undefined) throw new Error("Project ID fixture missing");
-    const command = {
-      ...state,
-      name: "StartProject",
-      typeName: "entity_metadata.StartProject",
-      proto: { ...state.proto, options: undefined },
-      fields: [{ ...first, fieldKind: "scalar", scalar: ScalarType.BOOL }],
-    } as DescMessage;
-    const generate = (name: string, message: DescMessage) => {
-      const file = {
-        ...file_entity_metadata_project_states,
-        name: name.replace(/\.proto$/u, ""),
-        proto: { ...file_entity_metadata_project_states.proto, name },
-        messages: [message],
-      } as DescFile;
-      return () => {
-        typedEntitySchemas(
-          { files: [file], allFiles: [file] } as unknown as Schema,
-          create(CodeGeneratorResponseSchema, {
-            file: [{ name: `${file.name}_pb.ts`, content: "export {};" }],
-          }),
-        );
-      };
-    };
+  it.each(["jobs/commands.proto", "jobs/project_commands.proto"])(
+    "checks the ID of a top-level Command in %s",
+    (name) => {
+      const command = descriptorFor(
+        "CreateProject",
+        (message) => {
+          const first = message.field[0];
+          if (first === undefined) throw new Error("Missing CreateProject target");
+          first.type = FieldDescriptorProto_Type.BOOL;
+        },
+        file_entity_metadata_project_commands,
+        name,
+      );
+      expect(() => {
+        typedEntitySchemas(schemaFor(command), responseFor(command));
+      }).toThrow("entity_metadata.CreateProject.id: invalid ID type");
+    },
+  );
 
-    expect(generate("jobs/commands.proto", command)).toThrow(
-      "entity_metadata.StartProject.id: invalid ID type",
+  it("allows an Event to start with a boolean field", () => {
+    const event = descriptorFor(
+      "ProjectCreated",
+      (message) => {
+        const first = message.field[0];
+        if (first === undefined) throw new Error("Missing ProjectCreated field");
+        first.name = "is_public";
+        first.type = FieldDescriptorProto_Type.BOOL;
+      },
+      file_entity_metadata_project_events,
     );
-    expect(generate("jobs/project_commands.proto", command)).toThrow(
-      "entity_metadata.StartProject.id: invalid ID type",
-    );
-    expect(generate("jobs/project_events.proto", command)).not.toThrow();
+    expect(() => {
+      typedEntitySchemas(schemaFor(event), responseFor(event));
+    }).not.toThrow();
   });
 
   it("checks the first field of a nested Command in a real file descriptor", () => {

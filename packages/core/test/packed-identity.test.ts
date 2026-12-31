@@ -16,6 +16,9 @@ import { create, ScalarType, type DescField } from "@bufbuild/protobuf";
 import {
   AnySchema,
   EnumValueSchema,
+  Int32ValueSchema,
+  Int64ValueSchema,
+  StringValueSchema,
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
@@ -29,8 +32,60 @@ import {
 } from "../test-fixtures/generated/project_types_pb.js";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { PackedIdentity } from "../src/spi/packed-identity.js";
+import {
+  DecimalProjectSchema,
+  Int32WrappedProjectSchema,
+  Int64WrappedProjectSchema,
+  PhaseProjectSchema,
+  ProjectPhase,
+  StringWrappedProjectSchema,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../test-fixtures/generated/identity_states_pb.js";
 
 describe("PackedIdentity", () => {
+  it("round-trips actual generated ID fields through their declared wire wrappers", () => {
+    for (const [field, value, wrapper] of [
+      [StringWrappedProjectSchema.field.id, "project-a", StringValueSchema],
+      [Int32WrappedProjectSchema.field.id, -42, Int32ValueSchema],
+      [UInt32WrappedProjectSchema.field.id, 0xffff_ffff, UInt32ValueSchema],
+      [Int64WrappedProjectSchema.field.id, -42n, Int64ValueSchema],
+      [UInt64WrappedProjectSchema.field.projectKey, (1n << 64n) - 1n, UInt64ValueSchema],
+    ] as const) {
+      const packed = PackedIdentity.packField(field, value);
+      expect(AnyPacker.typeName(packed)).toBe(wrapper.typeName);
+      expect(PackedIdentity.unpackField(field, packed)).toBe(value);
+      expect(
+        PackedIdentity.unpackField(field, AnyPacker.pack(UserIdSchema, create(UserIdSchema))),
+      ).toBeUndefined();
+    }
+  });
+
+  it("preserves generated decimal ID text and rejects noncanonical text", () => {
+    const field = DecimalProjectSchema.field.id;
+    const maximum = "18446744073709551615";
+    const packed = PackedIdentity.packField(field, maximum);
+    expect(AnyPacker.tryUnpack(packed, UInt64ValueSchema)?.value).toBe((1n << 64n) - 1n);
+    expect(PackedIdentity.unpackField(field, packed)).toBe(maximum);
+    for (const invalid of ["01", "-1", "1.5", "18446744073709551616"]) {
+      expect(() => PackedIdentity.packField(field, invalid)).toThrow();
+    }
+  });
+
+  it("rejects the empty generated enum ID when decoding", () => {
+    const field = PhaseProjectSchema.field.id;
+    const empty = AnyPacker.pack(
+      EnumValueSchema,
+      create(EnumValueSchema, {
+        name: "PROJECT_PHASE_UNSPECIFIED",
+        number: 0,
+      }),
+    );
+    expect(PackedIdentity.unpackField(field, empty)).toBeUndefined();
+    const selected = PackedIdentity.packField(field, ProjectPhase.PREPARING);
+    expect(PackedIdentity.unpackField(field, selected)).toBe(ProjectPhase.PREPARING);
+  });
+
   it("packs declared ID fields with the same representation at every boundary", () => {
     const field = { fieldKind: "scalar", scalar: ScalarType.FIXED32 } as DescField;
     const unsigned = PackedIdentity.packField(field, 0xffff_ffff);

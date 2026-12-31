@@ -310,3 +310,38 @@ The security follow-up reproduced an unhandled rejection when a backend
 returned during a failed start. Track the promise returned to the adapter.
 Review this correction in isolation with security_pv_start, a fresh explicit
 gpt-6-sol high security_reviewer, and a fresh local Opus 5.6 high process.
+
+## Additional behavior tests
+
+Coverage inspection after a clean build identified untested paths in the
+generator, validation, identifier conversion and storage adapters. Dispatch
+three explicit gpt-6-sol medium implementers with isolated test-file scopes.
+gen_paths covers proto-tools, value_paths covers validation, and identity_paths
+covers base and core. The orchestrator covers storage. Only tests change.
+
+Final test review uses fresh two-pass style_maintainability_reviewer
+(extra_cases, explicit gpt-6-sol medium). The review covers fixture semantics
+and the strength of the behavioral assertions in all added tests since
+a9ee817f6. Final text checks use a fresh documentation_reviewer
+(checklist_text, explicit gpt-6-luna medium).
+
+## Verification scope
+
+The whole-branch reviews and follow-ups accepted corrections to ID conversion,
+Agent audit failure handling, package generation, validation and documentation.
+Rechecks found no further security issue in the changed runtime. The final test
+review strengthened the Unicode case to require both Unicode and dot-all modes.
+The checklist now distinguishes implementation from verification of the final SHA.
+
+The [acceptance checklist](CHECKLIST.md) records the paired measurements.
+
+For the last corrections use fresh two-pass review by accepted_cases,
+style_maintainability_reviewer with explicit gpt-6-sol medium, and
+accepted_checklist, documentation_reviewer with explicit gpt-6-luna medium.
+The final report in chat records the release gate and CI on the exact commit.
+
+The final documentation check includes the validation workload in P1.
+The Command filename tests now use a generated Command descriptor and a
+separate Event. Recheck both changes in fresh two-pass review (coverage_signoff,
+style_maintainability_reviewer, explicit gpt-6-sol medium, and
+evidence_signoff, documentation_reviewer, explicit gpt-6-luna medium).
