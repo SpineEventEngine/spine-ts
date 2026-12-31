@@ -301,3 +301,12 @@ The final Agent regression cases cover both successful and failed pending
 writes, an outstanding start and invalid response byte accounting. Use a
 fresh performance_reliability_reviewer (pending_calls, explicit gpt-6-sol
 medium) and an independent fresh local Opus 5.6 high process for both passes.
+
+The security review covers the branch through 9b3a40276. The independent
+security_pv_delta check uses security_reviewer with explicit gpt-6-sol high
+in a fresh context for the subsequent Agent and time corrections.
+
+The security follow-up reproduced an unhandled rejection when a backend
+returned during a failed start. Track the promise returned to the adapter.
+Review this correction in isolation with security_pv_start, a fresh explicit
+gpt-6-sol high security_reviewer, and a fresh local Opus 5.6 high process.

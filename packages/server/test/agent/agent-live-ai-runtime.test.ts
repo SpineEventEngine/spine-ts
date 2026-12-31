@@ -348,21 +348,24 @@ describe("live Agent AI execution", () => {
     "early failure",
     "early success",
     "early start",
+    "early start failure",
     "early invalid receipt",
   ] as const)(
     "waits for pending call history before saving the operation outcome (%s)",
     async (phase) => {
       const early = phase.startsWith("early");
-      const failWrite = phase === "failed write" || phase === "early failure";
+      const earlyStart = phase === "early start" || phase === "early start failure";
+      const failWrite =
+        phase === "failed write" || phase === "early failure" || phase === "early start failure";
       const gate = deferred();
       const writing = deferred();
-      const storageError = new Error("Cannot save the provider reply.");
+      const storageError = new Error("Cannot save provider call history.");
       const fixture = await liveGeneration(
         "T-race",
         async (execution) => {
           const pending = generationCall(execution);
           const value = create(ProposedSupportReplySchema, { replyText: "Ready" });
-          if (phase === "early start") return { ok: true, value };
+          if (earlyStart) return { ok: true, value };
           const call = await pending;
           await execution.control.reserveTransport(call.id, 5, 5);
           const finish = execution.control.finishModelCall({
@@ -376,7 +379,7 @@ describe("live Agent AI execution", () => {
         {
           onAppend: async (entries) => {
             const target =
-              phase === "start" || phase === "early start"
+              phase === "start" || earlyStart
                 ? CallToModelProviderStartedSchema
                 : CallToModelProviderFinishedSchema;
             if (

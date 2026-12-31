@@ -101,17 +101,18 @@ export class AgentLiveAiAudit {
 
   readonly #failures = new Map<string, AiFailure>();
 
-  readonly #writes = new Set<Promise<void>>();
+  readonly #writes = new Set<Promise<unknown>>();
 
   #failedHistoryWrite: Error | undefined;
 
   /**
    * Adds a call history write to the set of pending writes for this operation.
    *
+   * @typeParam T Result returned to the adapter after the write.
    * @param write History operation already in progress.
    * @returns The same promise so the adapter still receives persistence errors.
    */
-  track(write: Promise<void>): Promise<void> {
+  track<T>(write: Promise<T>): Promise<T> {
     this.#writes.add(write);
     void write.then(
       () => this.#writes.delete(write),
@@ -135,11 +136,17 @@ export class AgentLiveAiAudit {
   /**
    * Awaits local history writes when execution ends before the adapter settles.
    *
+   * A rejected control call on cancellation must still get a matching finish event.
+   * A failed mandatory history write always stops the operation.
+   *
+   * @param reported Failure already being recorded for interrupted calls.
    * @returns Completion after all started writes settle.
    */
-  async waitForWrites(): Promise<void> {
+  async waitForWrites(reported?: AiFailure): Promise<void> {
     if (!this.#writes.size) return;
     const results = await Promise.allSettled(this.#writes);
+    if (this.#failedHistoryWrite !== undefined) throw this.#failedHistoryWrite;
+    if (reported !== undefined) return;
     for (const result of results) {
       if (result.status === "rejected") throw result.reason;
     }

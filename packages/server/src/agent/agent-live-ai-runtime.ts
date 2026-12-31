@@ -881,7 +881,7 @@ export class AgentLiveAiRuntime implements AgentAi {
       nowEpochMs: () => Time.currentTimeMillis(),
       hasAuthority: () => this.hasAuthority(deadline),
       beginModelCall: (request) =>
-        this.beginModelCall(attempts, model, request, ++count, audit, deadline),
+        audit.track(this.beginModelCall(attempts, model, request, ++count, audit, deadline)),
       reserveTransport: (id, bytes, credit) =>
         Promise.resolve(this.reserveTransport(attempts, id, bytes, credit, model, deadline)),
       onReceived: (id, bytes) => {
@@ -945,7 +945,7 @@ export class AgentLiveAiRuntime implements AgentAi {
       );
     }
     const id = randomUUID();
-    return audit.track(audit.providerCallStarted(request, id)).then(() => {
+    return audit.providerCallStarted(request, id).then(() => {
       const ticket = this.newTicket(attempts, id, model, deadline);
       if (!this.hasAuthority(deadline)) throw new Error("Agent model attempt deadline expired.");
       return ticket;
@@ -1103,7 +1103,7 @@ export class AgentLiveAiRuntime implements AgentAi {
     audit: AgentLiveAiAudit,
     reported: AiFailure,
   ): Promise<AiFailure> {
-    await audit.waitForWrites();
+    await audit.waitForWrites(reported);
     let failure = audit.failureFor(reported.diagnosticId) ?? reported;
     for (const attempt of attempts.values()) {
       if (!attempt.completed) failure = await this.closeCall(attempt, audit, failure);
