@@ -110,16 +110,6 @@ export class AgentLiveAiRuntime implements AgentAi {
   }
 
   /**
-   * Checks whether a mandatory Agent history write failed.
-   *
-   * @param error Error caught while invoking the model provider.
-   * @returns True when the local history write raised the error.
-   */
-  historyWriteFailed(error: unknown): boolean {
-    return AgentHistoryWriteErrors.is(error);
-  }
-
-  /**
    * Determines whether a model request or tool write has an unknown remote outcome.
    *
    * @returns Whether remote work may have happened without a known result.
@@ -414,11 +404,7 @@ export class AgentLiveAiRuntime implements AgentAi {
     deadline: number | undefined,
   ): Promise<void> {
     this.#operationFailure ??= this.classify(error, deadline);
-    try {
-      await audit.outcome({ ok: false, failure: this.#operationFailure });
-    } catch (auditError) {
-      throw new AggregateError([error, auditError], "Agent operation and outcome audit failed.");
-    }
+    await audit.outcome({ ok: false, failure: this.#operationFailure });
   }
 
   /**

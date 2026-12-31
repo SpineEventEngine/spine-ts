@@ -2931,7 +2931,7 @@ class RepositoryReadScope<
       return RepositoryCreation.create(repository, {
         id: entry.id,
         schema: repository.stateSchema,
-        state: stored.state,
+        state: RepositoryEntities.stateForInstance(repository, entry.id, stored.state),
         version: stored.versionMessage,
         lifecycle: { archived: stored.archived, deleted: stored.deleted },
       }) as InstanceType<EntityType>;
@@ -5381,7 +5381,7 @@ class AgentLiveRunner {
           )),
         );
       const commit = await commitFenced(loaded.entity, (current) =>
-        transactionalEntityAccess.commit(current),
+        transactionalEntityAccess.commit(current, this.emittedEvent(produced)),
       );
       if (commit.status === "rejected")
         throw EntityInvocation.rejectedTransition(commit.validation.error);
@@ -5390,6 +5390,19 @@ class AgentLiveRunner {
       transactionalEntityAccess.rollback(loaded.entity);
       throw error;
     }
+  }
+
+  /**
+   * Checks whether a generated handler emitted a domain Event.
+   *
+   * @param signals Validated handler outputs.
+   * @returns Whether one output has a registered Event schema.
+   */
+  private emittedEvent(signals: readonly unknown[]): boolean {
+    const schemas = repositoryRoutings.get(this.repository)?.producedEventSchemas ?? [];
+    return signals.some((signal) =>
+      schemas.some((schema) => schema.typeName === EntityInvocation.messageTypeName(signal)),
+    );
   }
 
   /**
@@ -5806,7 +5819,7 @@ class AgentLiveRunner {
   }
 
   /**
-   * Stores changed state, then changed Agent attributes and the final audit group.
+   * Stores each advanced Version, then Agent attributes and the final audit group.
    *
    * @param expected Previously loaded Agent attributes.
    * @param history Retained history entries or history port.
@@ -5824,9 +5837,11 @@ class AgentLiveRunner {
   ): Promise<void> {
     let prepared: EntityRecord | undefined;
     try {
-      prepared = RepositoryEntities.repositoryChanged(loaded.entity)
-        ? RepositoryEntities.packRecord(this.repository, this.entityId, loaded.entity)
-        : undefined;
+      prepared =
+        RepositoryEntities.repositoryVersion(loaded.entity).number !==
+        (loaded.current?.version?.number ?? 0)
+          ? RepositoryEntities.packRecord(this.repository, this.entityId, loaded.entity)
+          : undefined;
       if (prepared !== undefined) await loaded.commits.commit(this.entityCommit(loaded, prepared));
       if (prepared !== undefined) RepositoryHistoryInternals.committed(loaded, prepared, []);
       const attributes = AgentAttributes.record(
@@ -5844,15 +5859,16 @@ class AgentLiveRunner {
       RepositoryHistoryInternals.uncertain(loaded.entity);
       throw error;
     }
-    if (prepared !== undefined) this.publishAgentChange(loaded, prepared);
+    if (prepared !== undefined && RepositoryEntities.repositoryChanged(loaded.entity))
+      this.publishAgentChange(loaded, prepared);
   }
 
   /**
-   * Creates current state and its enabled history only for a changed Entity.
+   * Creates current state and enabled history for an advanced Agent Version.
    *
    * @param loaded Current Entity and retained storage for this turn.
-   * @param prepared Prepared Entity mutation and outputs.
-   * @returns The changed Entity image and enabled history for the commit.
+   * @param prepared Prepared Entity Version and outputs.
+   * @returns The saved Entity image and enabled history for the commit.
    */
   private entityCommit(loaded: LoadedRepositoryEntity, prepared: EntityRecord) {
     return {
@@ -6223,25 +6239,24 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     const limits = agentInvocationLimits(this.ai, admitted.policy);
     const deadlineEpochMs =
       limits.deadlineMs === undefined ? undefined : Time.currentTimeMillis() + limits.deadlineMs;
-    let execution: AgentLiveAiRuntime | undefined;
+    const execution = await this.createExecution(admitted, model, call, limits, deadlineEpochMs);
     try {
-      execution = await this.createExecution(admitted, model, call, limits, deadlineEpochMs);
       return await this.runExecution(execution, admitted, call, whenStarted);
     } catch (error) {
-      if (AgentHistoryWriteErrors.is(error) || execution?.historyWriteFailed(error)) throw error;
+      if (AgentHistoryWriteErrors.is(error)) throw error;
       if (error instanceof ModelRequestCorrelationError || RejectionThrowable.is(error))
         throw error;
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
         reason:
-          execution?.failureCode() ??
+          execution.failureCode() ??
           (error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE"),
-        outcomeUnknown: execution?.outcomeUnknown() ?? false,
+        outcomeUnknown: execution.outcomeUnknown(),
         whenStarted,
         whenFailed: Time.currentTime(),
       });
     } finally {
-      execution?.close();
+      execution.close();
     }
   }
 
@@ -8186,7 +8201,7 @@ const RepositoryEntities = {
   },
 
   /**
-   * Restores the routed ID on a detached handler state without changing the stored record.
+   * Returns state with the routed ID for construction without editing the stored state.
    *
    * @param repository Repository with the state descriptor.
    * @param entityId ID selected by routing.
@@ -8194,9 +8209,9 @@ const RepositoryEntities = {
    * @returns State for the handler, including the routed ID.
    */
   stateForInstance(repository: RepositoryView, entityId: unknown, stored: Message): Message {
-    const state = clone(repository.stateSchema, stored as never);
-    Reflect.set(state, repository.idField.localName, structuredClone(entityId));
-    return state;
+    // The Entity constructor copies the state. Keep the stored message intact
+    // for raw state queries and for the previous value in System Events.
+    return { ...stored, [repository.idField.localName]: entityId };
   },
 
   /**

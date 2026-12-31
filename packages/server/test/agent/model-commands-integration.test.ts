@@ -52,7 +52,12 @@ import {
   type AiOperationId,
 } from "@spine-event-engine/proto/agent";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import type { EntityCommitStorage, EntityStorageInput } from "@spine-event-engine/storage/provider";
+import type {
+  AgentHistoryStorage,
+  AgentHistoryStorageInput,
+  EntityCommitStorage,
+  EntityStorageInput,
+} from "@spine-event-engine/storage/provider";
 import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import { Agent } from "../../src/entity/entity.js";
@@ -414,6 +419,33 @@ class ObservedMemoryFactory extends InMemoryStorageFactory {
   }
 }
 
+class FailingModelHistoryFactory extends InMemoryStorageFactory {
+  readonly readFailure = new Error("saved request read failed");
+  readonly outcomeFailure = new Error("model outcome write failed");
+  failRead = false;
+  failOutcome = false;
+
+  protected override createAgentHistoryStorage<Id>(
+    input: AgentHistoryStorageInput<Id>,
+  ): AgentHistoryStorage<Id> {
+    const storage = super.createAgentHistoryStorage(input);
+    const read = storage.readModelRequest.bind(storage);
+    const append = storage.appendAll.bind(storage);
+    storage.readModelRequest = (id, callId) =>
+      this.failRead ? Promise.reject(this.readFailure) : read(id, callId);
+    storage.appendAll = (id, entries) =>
+      this.failOutcome &&
+      entries.some(
+        (entry) =>
+          entry.item.case === "systemEvent" &&
+          AnyPacker.typeName(entry.item.value.message) === AiOperationFinishedSchema.typeName,
+      )
+        ? Promise.reject(this.outcomeFailure)
+        : append(id, entries);
+    return storage;
+  }
+}
+
 function modelRepository(
   chainOnReply = false,
   unmatchedReply = false,
@@ -495,6 +527,69 @@ function modelRepository(
 }
 
 describe("Agent model Commands", () => {
+  it.each(["read", "failed outcome", "successful outcome"])(
+    "reports a %s history failure as the original local error",
+    async (stage) => {
+      const factory = new FailingModelHistoryFactory();
+      const contextName = `LocalHistory${stage}`;
+      const id = create(SupportReplyAgentIdSchema, { ticketNumber: `T-${stage}` });
+      const command = preparedModelCommand(id, stage, contextName);
+      await seedPreparedRequest(factory, contextName, id, command);
+      const executed = vi.fn(() =>
+        stage === "successful outcome"
+          ? Promise.resolve()
+          : Promise.reject(new Error("provider failed")),
+      );
+      const registry = replyingRegistry("Unused", executed);
+      const environment = ServerEnvironment.newBuilder()
+        .under(EnvironmentType.Local, (configuration) => {
+          configuration.use({ storageFactory: factory });
+        })
+        .build();
+      const application = await Application.newBuilder()
+        .setServerEnvironment(environment)
+        .add(
+          BoundedContext.singleTenant(contextName)
+            .withAi(registry)
+            .persistSystemEvents()
+            .add(modelRepository()),
+        )
+        .build();
+      const [context] = application.contexts();
+      if (context === undefined) throw new Error("Expected a Bounded Context.");
+      const reported = vi.spyOn(SignalPublisher.prototype, "reportFailure");
+      const monitored = vi.spyOn(DeliveryMonitor.prototype, "onReceptionFailure");
+      const modelFailures: string[] = [];
+      const observer = observeProducedSignals(context, {
+        onEvent: (event) => {
+          if (AnyPacker.typeName(event.message) === ModelCallFailedSchema.typeName)
+            modelFailures.push(event.id?.value ?? "");
+        },
+      });
+      try {
+        factory.failRead = stage === "read";
+        factory.failOutcome = stage !== "read";
+        await context.commandBus().post(command);
+        await vi.waitFor(() => {
+          expect(reported).toHaveBeenCalledWith(
+            "command",
+            expect.objectContaining({ id: command.id }),
+            stage === "read" ? factory.readFailure : factory.outcomeFailure,
+          );
+        });
+        await serverEnvironmentAccess.whenDeliveryIdle(environment);
+        expect(executed).toHaveBeenCalledTimes(stage === "read" ? 0 : 1);
+        expect(modelFailures).toEqual([]);
+        expect(monitored).not.toHaveBeenCalled();
+      } finally {
+        observer.close();
+        reported.mockRestore();
+        monitored.mockRestore();
+        await application.close();
+      }
+    },
+  );
+
   it("rejects a model Command without saved prepared history before provider work", async () => {
     const executed = vi.fn();
     const denied = vi.fn(() => false);
@@ -590,11 +685,8 @@ describe("Agent model Commands", () => {
           .inbox.read(ShardIndex.single());
         expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
         expect(
-          await context
-            .stand()
-            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
-            .then((rows) => rows[0]?.state),
-        ).toBeUndefined();
+          await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }),
+        ).toMatchObject([{ state: { id }, version: { number: 1 } }]);
       } finally {
         ModelCommandAgent.invalidTransition = false;
         monitor.mockRestore();
@@ -2012,11 +2104,8 @@ describe("Agent model Commands", () => {
       const delivered = await inbox.read(ShardIndex.single());
       expect(delivered.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
       expect(
-        await context
-          .stand()
-          .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
-          .then((rows) => rows[0]?.state),
-      ).toBeUndefined();
+        await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }),
+      ).toMatchObject([{ state: { id }, version: { number: 1 } }]);
       const request = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       const modelRequest = request.items.find((entry) => entry.item.case === "modelRequest");
       expect(modelRequest).toBeDefined();

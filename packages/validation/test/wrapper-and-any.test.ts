@@ -207,7 +207,7 @@ describe("wrapper presence", () => {
         ["text", "count", "texts"],
       ],
       [create(WrapperCarrierSchema, { text: "ready", count: 4, texts: [{ value: "ready" }] }), []],
-    ] as const) {
+    ] satisfies [WrapperCarrier, string[]][]) {
       const decoded = fromBinary(WrapperCarrierSchema, toBinary(WrapperCarrierSchema, value));
       expect(validate(WrapperCarrierSchema, decoded).map((v) => v.fieldPath?.fieldName[0])).toEqual(
         expected,

@@ -3037,6 +3037,21 @@ describe("repository signal routing", () => {
           { column: "priority", value: 4 },
         ],
       });
+      const other = create(ProjectIdSchema, { value: "other" });
+      await handle.current.write(
+        EntityRecords.pack(
+          RegisteredProjectSchema,
+          id,
+          create(RegisteredProjectSchema, { id: other, name: "Original", priority: 5 }),
+          4n,
+          { archived: false, deleted: false },
+        ),
+      );
+      const [restored] = await reads.find(query);
+      expect(restored?.id).toEqual(id);
+      expect(restored?.state.id).toEqual(id);
+      expect(restored?.state.name).toBe("Original");
+      expect((await reads.findStates(query))[0]?.id).toEqual(other);
       reads.close();
     } finally {
       handle.close();

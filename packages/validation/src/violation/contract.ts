@@ -62,7 +62,10 @@ export class ValidationContext {
    */
   readonly fieldPath: readonly string[];
 
-  private readonly unresolved = new Map<string, string>();
+  /**
+   * Allocates a lookup only when a singular Any has an unknown type.
+   */
+  private unresolved?: Map<string, string>;
 
   /**
    * Creates a context for a root message and its current nested field path.
@@ -111,7 +114,7 @@ export class ValidationContext {
    * @returns Packed type name, or undefined when resolution succeeded.
    */
   unresolvedTypeName(field: DescField): string | undefined {
-    return this.unresolved.get(field.name);
+    return this.unresolved?.get(field.name);
   }
 
   /**
@@ -121,7 +124,7 @@ export class ValidationContext {
    * @param name Packed type name that could not be resolved.
    */
   recordUnresolved(field: DescField, name: string): void {
-    this.unresolved.set(field.name, name);
+    (this.unresolved ??= new Map()).set(field.name, name);
   }
 }
 

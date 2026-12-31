@@ -285,7 +285,102 @@ function draftingRepository(aiOptions: Partial<RepositoryAiOptions> = {}) {
   });
 }
 
+class EventOnlyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
+  static savedVersions = 0;
+
+  async draft(command: DraftSupportReply) {
+    if (command.question === "No output") {
+      EventOnlyAgent.savedVersions = (await this.stateHistoryBackward(10)).length;
+      return;
+    }
+    return create(SupportReplyDraftedSchema, {
+      agent: command.agent,
+      reply: command.question,
+    });
+  }
+}
+
+function eventOnlyRepository() {
+  return new Repository({
+    entityType: EventOnlyAgent,
+    schema: SupportReplyDraftSchema,
+    stateHistory: true,
+    ai: { models: [] },
+    handlers: new HandlerRegistryIngestor().ingest({
+      receivers: [
+        {
+          receiverKind: "entity",
+          receiverType: EventOnlyAgent,
+          stateSchema: SupportReplyDraftSchema,
+          handlers: [
+            {
+              kind: "command-assignment",
+              methodName: "draft",
+              input: { schema: DraftSupportReplySchema, origin: "domestic" },
+              outcomes: { returned: [SupportReplyDraftedSchema], thrown: [] },
+              parameterCount: 1,
+            },
+          ],
+        },
+      ],
+    })[0] as EntityHandlersMetadata<EventOnlyAgent, typeof SupportReplyDraftSchema>,
+    events: [SupportReplyDraftedSchema],
+  });
+}
+
 describe("Agent repository source integration", () => {
+  it("saves each Event-only version without a state-change notification", async () => {
+    const environment = configureStorage(new InMemoryStorageFactory());
+    const repository = eventOnlyRepository();
+    const context = await buildContext(
+      BoundedContext.singleTenant("EventOnlyAgent")
+        .withAi(AiRegistry.create({ defaultModels: {} }))
+        .persistSystemEvents()
+        .add(repository),
+      environment,
+    );
+    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-events" });
+    const emitted: number[] = [];
+    const changes: string[] = [];
+    const observer = observeProducedSignals(context, {
+      onEvent: (event) => {
+        if (AnyPacker.typeName(event.message) === SupportReplyDraftedSchema.typeName)
+          emitted.push(event.context?.version?.number ?? -1);
+        else changes.push(AnyPacker.typeName(event.message));
+      },
+    });
+    try {
+      for (const question of ["No output", "First", "Second", "No output"]) {
+        await context.commandBus().post(
+          SignalEnvelopes.command({
+            schema: DraftSupportReplySchema,
+            message: create(DraftSupportReplySchema, { agent: id, question }),
+            context: create(CommandContextSchema, { actorContext: create(ActorContextSchema) }),
+          }),
+        );
+        await serverEnvironmentAccess.whenDeliveryIdle(environment);
+        if (question === "No output" && emitted.length === 0)
+          expect(
+            await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }),
+          ).toEqual([]);
+      }
+      expect(emitted).toEqual([1, 2]);
+      expect(changes).toEqual([]);
+      expect(EventOnlyAgent.savedVersions).toBe(2);
+      const rows = await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] });
+      expect(rows[0]?.version?.number).toBe(2);
+      expect(rows[0]?.state).toMatchObject({ id });
+      expect(
+        (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
+          (entry) => entry.item.case === "domainEvent",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      observer.close();
+      await context.close();
+    }
+  });
+
   it("rejects a handler return with pending AI work and fences its captured facade", async () => {
     const ref = ModelRef.of("pending-support", "v1");
     const entered = Promise.withResolvers<undefined>();
@@ -655,7 +750,7 @@ describe("Agent repository source integration", () => {
         expect(alternatePhysical).toHaveBeenCalledTimes(1);
       });
       expect(DraftingAgent.historyCount).toBeGreaterThan(0);
-      expect(DraftingAgent.stateHistoryCount).toBe(1);
+      expect(DraftingAgent.stateHistoryCount).toBe(2);
       expect(
         (
           await context
@@ -663,7 +758,7 @@ describe("Agent repository source integration", () => {
             .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0])
         )?.version?.number,
-      ).toBe(1);
+      ).toBe(3);
       await vi.waitFor(() => {
         expect(produced).toHaveLength(3);
       });
@@ -725,7 +820,7 @@ describe("Agent repository source integration", () => {
             .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0])
         )?.version?.number,
-      ).toBe(1);
+      ).toBe(5);
     } finally {
       observation.close();
       await context.close();
@@ -878,6 +973,10 @@ describe("Agent repository source integration", () => {
       });
       expect(outputs).toContain(ReviewSupportReplySchema.typeName);
       expect(outputs).toContain(SupportReplyDraftedSchema.typeName);
+      expect(
+        (await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }))[0]?.version
+          ?.number,
+      ).toBe(1);
     } finally {
       observer.close();
       await context.close();

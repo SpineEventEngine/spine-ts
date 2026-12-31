@@ -106,75 +106,48 @@ export const NestedValidation = {
       });
     }
 
-    const value = MessageFields.read(message, field);
-    const nestedContext = context.atField(field);
     NestedValidation.appendValues(
       field,
       nestedSchema,
-      value,
-      nestedContext,
+      MessageFields.read(message, field),
+      context,
       registry,
       violations,
       validateNested,
-      field.fieldKind === "message" ? context : undefined,
     );
   },
 
   /**
-   * Visits the selected message, list members, or map values.
+   * Visits a singular message or each message in a collection.
    *
-   * @param field Field selecting the nested values.
-   * @param schema Descriptor of each nested value.
+   * @param field Declared field containing the messages.
+   * @param schema Schema of each nested value.
    * @param value Runtime field value.
-   * @param context Path of the nested field.
+   * @param parent Parent message's validation context.
    * @param registry Descriptor registry for packed values.
-   * @param violations Collection receiving nested failures.
-   * @param validateNested Callback for nested messages.
-   * @param unresolvedContext Parent message context for singular Any lookup.
+   * @param errors Violations accumulated by this traversal.
+   * @param visit Recursive validation function.
    */
   appendValues(
     field: DescField,
     schema: DescMessage,
     value: unknown,
-    context: ValidationContext,
+    parent: ValidationContext,
     registry: Registry,
-    violations: ConstraintViolation[],
-    validateNested: NestedValidator,
-    unresolvedContext?: ValidationContext,
+    errors: ConstraintViolation[],
+    visit: NestedValidator,
   ): void {
+    if (value === undefined || value === null) return;
+    const path = parent.atField(field);
     if (field.fieldKind === "message") {
-      if (value === undefined || value === null) return;
-      const message = !field.oneof && isWrapperDesc(schema) ? create(schema, { value }) : value;
-      if (NestedValidation.isDefault(schema, message)) return;
-      NestedValidation.append(
-        schema,
-        message,
-        context,
-        registry,
-        violations,
-        validateNested,
-        unresolvedContext,
-        field,
-      );
+      const nested = !field.oneof && isWrapperDesc(schema) ? create(schema, { value }) : value;
+      if (!NestedValidation.isDefault(schema, nested))
+        NestedValidation.append(schema, nested, path, registry, errors, visit, parent, field);
       return;
     }
-    const entries =
-      field.fieldKind === "list"
-        ? Array.isArray(value)
-          ? value
-          : []
-        : value !== null && typeof value === "object"
-          ? Object.values(value)
-          : [];
-    for (const element of entries)
-      NestedValidation.append(
-        schema,
-        element,
-        context.forMember(),
-        registry,
-        violations,
-        validateNested,
-      );
+    const entries: unknown[] = Array.isArray(value) ? value : Object.values(value);
+    for (const entry of entries)
+      NestedValidation.append(schema, entry, path.forMember(), registry, errors, visit);
   },
 
   /**
@@ -264,11 +237,7 @@ export const NestedValidation = {
     if (packed?.typeUrl === "" && (value as { value?: Uint8Array }).value?.length === 0) return;
     const name = AnyPacker.typeName(packed);
     if (name.length === 0) {
-      violations.push(
-        ViolationFactory.create(context, undefined, undefined, {
-          defaultMessage: "Invalid packed message type URL.",
-        }),
-      );
+      violations.push(NestedValidation.packedError(context, "Invalid packed message type URL."));
       return;
     }
     const schema = registry.getMessage(name);
@@ -282,13 +251,20 @@ export const NestedValidation = {
       schema as MessageSchema,
     );
     if (unpacked === undefined) {
-      violations.push(
-        ViolationFactory.create(context, undefined, undefined, {
-          defaultMessage: "Invalid packed message bytes.",
-        }),
-      );
+      violations.push(NestedValidation.packedError(context, "Invalid packed message bytes."));
       return;
     }
     violations.push(...validateNested(schema, unpacked, context, registry));
+  },
+
+  /**
+   * Creates the violation for a malformed packed message.
+   *
+   * @param context Path of the Any field.
+   * @param defaultMessage Diagnostic for the malformed URL or bytes.
+   * @returns A violation at the current path.
+   */
+  packedError(context: ValidationContext, defaultMessage: string): ConstraintViolation {
+    return ViolationFactory.create(context, undefined, undefined, { defaultMessage });
   },
 } as const;
