@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "2bbdc87a-08d2-4ae8-9fba-89dd92d232f5",
   "packageName": "@spine-event-engine/validation-test-fixtures",
-  "packageVersion": "2.0.0-snapshot.39",
+  "packageVersion": "2.0.0-snapshot.40",
   "protoFiles": [
     "integration_account_types.proto",
     "integration_product_types.proto",

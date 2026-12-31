@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "d9d2d26a-82c6-4dc4-bc71-6f2cc4ae8b42",
   "packageName": "@spine-event-engine/server-test-fixtures",
-  "packageVersion": "2.0.0-snapshot.39",
+  "packageVersion": "2.0.0-snapshot.40",
   "protoFiles": [
     "entity-metadata/invalid_column_states.proto",
     "entity-metadata/invalid_entity_states.proto",

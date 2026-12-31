@@ -45,15 +45,15 @@
     "@connectrpc/connect-node": "2.1.2",
     "@spine-event-engine/client-node": "workspace:*",
     "@spine-event-engine/core": "workspace:*",
-    "@spine-event-engine/proto": "2.0.0-snapshot.39",
+    "@spine-event-engine/proto": "2.0.0-snapshot.40",
     "@spine-event-engine/server": "workspace:*",
     "@spine-event-engine/storage": "workspace:*",
     "@spine-event-engine/storage-datastore": "workspace:*",
     "@spine-event-engine/storage-postgres": "workspace:*",
-    "@spine-event-engine/base": "2.0.0-snapshot.39",
-    "@spine-event-engine/time": "2.0.0-snapshot.39"
+    "@spine-event-engine/base": "2.0.0-snapshot.40",
+    "@spine-event-engine/time": "2.0.0-snapshot.40"
   },
   "devDependencies": {
-    "@spine-event-engine/proto-tools": "2.0.0-snapshot.39"
+    "@spine-event-engine/proto-tools": "2.0.0-snapshot.40"
   }
 }
