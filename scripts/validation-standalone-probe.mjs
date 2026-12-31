@@ -1,17 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chromium } from "@playwright/test";
+import { build } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = process.argv[2] ?? tmpdir();
 const destination = mkdtempSync(join(resolve(scratch), "validation-probe-"));
 const packages = ["proto", "base", "time", "validation"];
-const require = createRequire(join(root, "examples/message-board/web/package.json"));
-const { chromium } = require("@playwright/test");
 
 /**
  * Runs a command in the selected directory and includes its output on failure.
@@ -139,21 +138,17 @@ try {
   );
   for (const platform of ["node", "browser"]) {
     const outfile = join(consumer, `${platform}.mjs`);
-    const metafile = join(consumer, `${platform}-meta.json`);
-    run(
-      join(root, "node_modules/.bin/esbuild"),
-      [
-        "index.ts",
-        "--bundle",
-        `--outfile=${outfile}`,
-        `--platform=${platform}`,
-        "--format=esm",
-        `--metafile=${metafile}`,
-        `--alias:#spine-application-proto=${join(consumer, "catalog.ts")}`,
-      ],
-      consumer,
-    );
-    const inputs = Object.keys(JSON.parse(readFileSync(metafile, "utf8")).inputs);
+    const { metafile } = await build({
+      absWorkingDir: consumer,
+      entryPoints: ["index.ts"],
+      bundle: true,
+      outfile,
+      platform,
+      format: "esm",
+      metafile: true,
+      alias: { "#spine-application-proto": join(consumer, "catalog.ts") },
+    });
+    const inputs = Object.keys(metafile.inputs);
     if (inputs.some((path) => /@spine-event-engine\/(?:core|server)(?:\/|$)/u.test(path))) {
       throw new Error(`${platform} bundle includes core or server.`);
     }

@@ -345,3 +345,24 @@ The Command filename tests now use a generated Command descriptor and a
 separate Event. Recheck both changes in fresh two-pass review (coverage_signoff,
 style_maintainability_reviewer, explicit gpt-6-sol medium, and
 evidence_signoff, documentation_reviewer, explicit gpt-6-luna medium).
+
+## Verification corrections
+
+The release run exposed an intermittent Coordinator stream test failure.
+The fresh coordinator_stream implementer, explicit gpt-6-sol medium, handles
+that test and its directly related production path only if evidence requires
+a correction. The orchestrator handles the installed validation probe which
+assumed esbuild was linked at the workspace root. Neither correction changes
+timeouts, thresholds or release requirements.
+
+Review the release corrections in fresh contexts with both passes.
+probe_review uses typescript_api_docs_reviewer with explicit gpt-6-sol
+medium for the probe and direct tool declarations. Stream review uses
+stream_review, performance_reliability_reviewer with explicit gpt-6-sol
+medium. security_corrections uses security_reviewer with explicit gpt-6-sol
+high on the final delta after preflight.
+
+Both passes of each correction review found no remaining issue. The
+correction preflight covered the frozen install, both browser probes,
+the Node.js consumer, type checking and all 607 server application tests.
+The reviewed runtime used in the performance comparison is unchanged.

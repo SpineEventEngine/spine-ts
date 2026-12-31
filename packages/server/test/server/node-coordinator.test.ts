@@ -957,8 +957,8 @@ describe("NodeCoordinator", () => {
   });
 
   it("merges native update streams and relays the Coordinator logical subscription", async () => {
-    const first = await backend("first", { updates: 1 });
-    const second = await backend("second", { updates: 1 });
+    const first = await backend("first", { updates: 1, holdActivation: true });
+    const second = await backend("second", { updates: 1, holdActivation: true });
     closeables.push(first.close, second.close);
     const members = new TestReadyMembers([first.member, second.member]);
     const coordinator = await NodeCoordinator.open({
@@ -974,14 +974,25 @@ describe("NodeCoordinator", () => {
     expect(members.childActivations()).toBe(0);
     const updates = client.activate(subscription)[Symbol.asyncIterator]();
 
-    const firstUpdate = await updates.next();
-    const secondUpdate = await updates.next();
-    if (firstUpdate.done || secondUpdate.done)
-      throw new Error("expected native subscription updates");
-    expect(firstUpdate.value.subscription?.id).toEqual(subscription.id);
-    expect(secondUpdate.value.subscription?.id).toEqual(subscription.id);
+    const ack = await updates.next();
+    if (ack.done) throw new Error("expected activation acknowledgement");
+    expect(ack.value.subscription?.id).toEqual(subscription.id);
+    expect(ack.value.response?.status?.status.case).toBe("ok");
+    expect(ack.value.update.case).toBeUndefined();
+
+    const eventIds: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const result = await updates.next();
+      if (result.done || result.value.update.case !== "eventUpdates")
+        throw new Error("expected native Event updates");
+      expect(result.value.subscription?.id).toEqual(subscription.id);
+      for (const event of result.value.update.value.event) eventIds.push(event.id?.value ?? "");
+    }
+    expect(eventIds.sort()).toEqual(["event-first-native-0", "event-second-native-0"]);
     expect(members.childActivations()).toBe(2);
 
+    await client.cancel(subscription);
+    await expect(updates.next()).resolves.toMatchObject({ done: true });
     await coordinator.close();
   });
 
