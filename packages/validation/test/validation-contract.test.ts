@@ -196,6 +196,49 @@ describe("validation contract kernel", () => {
     expect(absent.fieldValue).toBeUndefined();
   });
 
+  it("keeps collection paths when a legacy diagnostic omits an element index or map key", () => {
+    const message = create(RequiredFieldsSchema, {
+      tags: ["first", "second"],
+      scores: { primary: 7 },
+    });
+    const context = ValidationContext.create(RequiredFieldsSchema);
+    const diagnostics = [
+      { field: RequiredFieldsSchema.field.tags, path: ["tags"] },
+      { field: RequiredFieldsSchema.field.tags, path: ["other"] },
+      { field: RequiredFieldsSchema.field.scores, path: ["scores"] },
+      { field: RequiredFieldsSchema.field.scores, path: ["scores", "absent"] },
+    ];
+    for (const { field, path } of diagnostics) {
+      const normalized = ValidationOrchestration.normalize(
+        context,
+        message,
+        field,
+        create(ConstraintViolationSchema, { fieldPath: { fieldName: path } }),
+      );
+      expect(normalized.fieldPath?.fieldName).toEqual([field.name]);
+      expect(normalized.fieldValue).toBeUndefined();
+    }
+  });
+
+  it("retains nested message paths and custom placeholders from a legacy diagnostic", () => {
+    const message = create(RequiredFieldsSchema, { address: { city: "Lisbon" } });
+    const normalized = ValidationOrchestration.normalize(
+      ValidationContext.create(RequiredFieldsSchema),
+      message,
+      RequiredFieldsSchema.field.address,
+      create(ConstraintViolationSchema, {
+        fieldPath: { fieldName: ["address", "city"] },
+        message: {
+          withPlaceholders: "City ${custom} rejected.",
+          placeholderValue: { custom: "Lisbon" },
+        },
+      }),
+    );
+    expect(normalized.fieldPath?.fieldName).toEqual(["address", "city"]);
+    expect(normalized.message?.placeholderValue.custom).toBe("Lisbon");
+    expect(anyUnpack(defined(normalized.fieldValue), AddressSchema)).toEqual(message.address);
+  });
+
   it("normalizes legacy message-level diagnostics without inventing a field value", () => {
     const violations = [] as ReturnType<typeof ViolationFactory.create>[];
     ValidationOrchestration.appendMessageViolation(

@@ -344,8 +344,7 @@ function unpackMessageId(record: EntityRecord, schema: DescriptorMessageSchema):
 }
 
 function unpackPrimitiveId(record: EntityRecord, field: DescField): PrimitiveId {
-  if (record.entityId === undefined) throw new Error("EntityRecord has no packed entity ID.");
-  const id = PackedIdentity.unpackField(field, record.entityId);
+  const id = record.entityId && PackedIdentity.unpackField(field, record.entityId);
   if (id === undefined) throw new Error("EntityRecord ID does not match the Entity ID schema.");
   return id as PrimitiveId;
 }

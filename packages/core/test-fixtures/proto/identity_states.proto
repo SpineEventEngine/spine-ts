@@ -134,7 +134,7 @@ message UInt64WrappedProject {
   option (entity).kind = PROJECTION;
 
   // Identifies the project.
-  google.protobuf.UInt64Value id = 1;
+  google.protobuf.UInt64Value project_key = 1;
 
   // Names the project.
   string title = 2 [(column) = true];

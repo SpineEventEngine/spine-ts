@@ -194,7 +194,9 @@ describe("wrapper presence", () => {
       },
     });
     validate(WrapperCarrierSchema, create(WrapperCarrierSchema, { text: "ready" }));
-    expect(checked).toEqual(["ready"]);
+    validate(WrapperCarrierSchema, create(WrapperCarrierSchema, { text: "" }));
+    validate(WrapperCarrierSchema, create(WrapperCarrierSchema));
+    expect(checked).toEqual(["ready", ""]);
   });
 
   it("checks unwrapped string and integer values in explicit and implicit required paths", () => {

@@ -76,6 +76,59 @@ describe("(when) collection and temporal contract", () => {
     );
   });
 
+  it("checks every local date and time component before comparing instants", () => {
+    ValidationClock.set(() => ({ seconds: 1_704_067_200n, nanos: 0 }));
+    const invalidDates = [
+      { year: -1_000_000_000, month: 1, day: 1 },
+      { year: 2024, month: 0, day: 1 },
+      { year: 2024, month: 13, day: 1 },
+      { year: 2024, month: 1, day: 0 },
+      { year: 2024, month: 4, day: 31 },
+    ];
+    for (const date of invalidDates) {
+      expect(() =>
+        validate(TimeValidationSchema, create(TimeValidationSchema, { futureDate: date })),
+      ).toThrow("Invalid local date-time");
+    }
+
+    const invalidTimes = [
+      { hour: 24 },
+      { hour: -1 },
+      { minute: 60 },
+      { second: 60 },
+      { nano: 1_000_000_000 },
+    ];
+    for (const time of invalidTimes) {
+      expect(() =>
+        validate(
+          TimeValidationSchema,
+          create(TimeValidationSchema, {
+            pastDateTime: { date: { year: 2024, month: 1, day: 1 }, time },
+          }),
+        ),
+      ).toThrow("Invalid local date-time");
+    }
+  });
+
+  it("compares leap-year and pre-epoch local dates by their actual calendar day", () => {
+    ValidationClock.set(() => ({ seconds: 0n, nanos: 0 }));
+    expect(
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, {
+          pastDateTime: { date: { year: 1969, month: 12, day: 31 }, time: { hour: 23 } },
+          futureDate: { year: 1972, month: 2, day: 29 },
+        }),
+      ),
+    ).toEqual([]);
+    expect(() =>
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, { futureDate: { year: 1900, month: 2, day: 29 } }),
+      ),
+    ).toThrow("Invalid local date-time");
+  });
+
   it("reads the clock once per scalar and collection element", () => {
     let reads = 0;
     ValidationClock.set(() => ({ seconds: (reads++, 1_704_067_200n), nanos: 0 }));

@@ -13,9 +13,10 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { TenantIdSchema } from "@spine-event-engine/proto";
-import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
+import { SubscriptionSchema } from "@spine-event-engine/proto/client";
+import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   Application,
@@ -34,6 +35,8 @@ import {
   ProjectProfileViewSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
+import { Stand, standAccess } from "../../src/stand/stand.js";
+import { EventBus } from "../../src/bus/event-bus.js";
 
 void serverTestFixturesProtoModule;
 
@@ -202,5 +205,102 @@ describe("Stand repository reads", () => {
         (row) => row.state.id,
       ),
     ).toEqual(["archived"]);
+  });
+
+  it("rejects new reads after closing while retaining registered observer metadata", async () => {
+    const { stand } = await fixture();
+    const observed = stand.observedState(ProjectOverviewSchema.typeName);
+    expect(observed?.schema).toBe(ProjectOverviewSchema);
+    expect(stand.observedState("unknown.State")).toBeUndefined();
+    const closed = stand.close();
+    expect(stand.close()).toBe(closed);
+    await closed;
+    await expect(stand.queryVersioned(ProjectOverviewSchema)).rejects.toThrow("Stand is closed.");
+    expect(() => stand.stateTypes()).toThrow("Stand is closed.");
+  });
+
+  it("runs direct read admission before a repository query", async () => {
+    const { stand } = await fixture();
+    const admission = vi.fn(() => {
+      throw new Error("Reads are paused.");
+    });
+    standAccess.setPublicAdmission(stand, admission);
+    await expect(stand.readAllVersioned(ProjectOverviewSchema)).rejects.toThrow(
+      "Reads are paused.",
+    );
+    expect(admission).toHaveBeenCalledOnce();
+    expect(() => {
+      standAccess.setPublicAdmission({} as Stand, admission);
+    }).toThrow("Stand admission requires a Stand instance.");
+    expect(() => {
+      standAccess.setAdmission({} as Stand, () => Promise.resolve());
+    }).toThrow("Stand admission requires a Stand instance.");
+  });
+
+  it("requires a tenant for multitenant reads", async () => {
+    const stand = new Stand({ context: { name: "TenantReads", multitenant: true } });
+    const repository = { stateSchema: ProjectOverviewSchema } as never;
+    stand.registerTypeSupplier(repository);
+    stand.registerTypeSupplier(repository);
+    try {
+      expect(stand.stateTypes()).toEqual([ProjectOverviewSchema.typeName]);
+      await expect(stand.readAllVersioned(ProjectOverviewSchema)).rejects.toThrow(
+        /requires tenantId/,
+      );
+    } finally {
+      await stand.close();
+    }
+  });
+
+  it("skips subscription targets without a registered source", async () => {
+    const { stand } = await fixture();
+    const bus = new EventBus(
+      new EventStore(
+        { name: "UnregisteredTargets", multitenant: false },
+        new InMemoryStorageFactory(),
+      ),
+    );
+    standAccess.connect(stand, bus);
+    const unknownEvent = create(SubscriptionSchema, {
+      topic: {
+        target: [{ type: "unknown.Event", criterion: { case: "includeAll", value: true } }],
+      },
+    });
+    const knownState = create(SubscriptionSchema, {
+      topic: {
+        target: [
+          {
+            type: ProjectOverviewSchema.typeName,
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
+      },
+    });
+    expect(standAccess.observe(stand, unknownEvent, 0, vi.fn())).toBeUndefined();
+    expect(standAccess.observe(stand, knownState, 0, vi.fn())).toBeUndefined();
+    await bus.close();
+  });
+
+  it("requires one read policy installation and a retained Event payload", async () => {
+    const stand = new Stand({ context: { name: "FilteredEvents", multitenant: false } });
+    try {
+      expect(() => {
+        standAccess.installReadFilters({} as Stand, []);
+      }).toThrow("Read filters require a Stand instance.");
+      standAccess.installReadFilters(stand, []);
+      expect(() => {
+        standAccess.installReadFilters(stand, []);
+      }).toThrow("Stand read filters are already installed.");
+      await expect(
+        standAccess.filterEvent(stand, create(EventSchema), {
+          operation: {
+            kind: "history",
+            history: { source: "entity-events", entityId: "project-1", depth: 1 },
+          },
+        }),
+      ).rejects.toThrow("Retained Event payload is missing.");
+    } finally {
+      await stand.close();
+    }
   });
 });

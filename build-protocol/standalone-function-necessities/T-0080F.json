@@ -579,24 +579,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/services/spine-services.ts",
     "kind": "function-declaration",
-    "identity": "decodeQueryIdValue()#1",
-    "name": "decodeQueryIdValue",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration decodeQueryIdValue()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
-    "identity": "decodeSubscriptionIdValue()#1",
-    "name": "decodeSubscriptionIdValue",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration decodeSubscriptionIdValue()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
     "identity": "errorStatus()#1",
     "name": "errorStatus",
     "disposition": "migration-debt",
@@ -655,15 +637,6 @@
     "name": "invalidQueryError",
     "disposition": "migration-debt",
     "reason": "Pre-T-0080 observed standalone declaration invalidQueryError()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
-    "identity": "isAny()#1",
-    "name": "isAny",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration isAny()#1 requires remediation by the assigned slice."
   },
   {
     "rule": "standalone-function",
@@ -862,15 +835,6 @@
     "name": "validateFilters",
     "disposition": "migration-debt",
     "reason": "Pre-T-0080 observed standalone declaration validateFilters()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
-    "identity": "validateQueryIds()#1",
-    "name": "validateQueryIds",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration validateQueryIds()#1 requires remediation by the assigned slice."
   },
   {
     "rule": "standalone-function",

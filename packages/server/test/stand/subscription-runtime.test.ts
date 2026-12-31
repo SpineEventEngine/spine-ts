@@ -93,6 +93,39 @@ describe("SubscriptionRuntime", () => {
       vi.useRealTimers();
     }
   });
+
+  it("removes a tenant subscription missed by the removal callback on a periodic pass", async () => {
+    vi.useFakeTimers();
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("withdrawn.example.test");
+    const id = create(SubscriptionIdSchema, { value: "withdrawn-subscription" });
+    await registry.create(
+      create(SubscriptionSchema, {
+        id,
+        topic: create(TopicSchema, {
+          id: create(TopicIdSchema, { value: "withdrawn-topic" }),
+          context: { tenantId },
+          target: [
+            create(TargetSchema, {
+              type: TaskCreatedSchema.typeName,
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
+        }),
+      }),
+    );
+    const runtime = new SubscriptionRuntime({} as never, registry, index);
+    try {
+      await runtime.start();
+      expect(await registry.get(id)).toBeDefined();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await registry.get(id)).toBeUndefined();
+    } finally {
+      await runtime.close();
+      vi.useRealTimers();
+    }
+  });
   it("keeps a tenant removed when subscription cleanup fails and logs the failure", async () => {
     const context = { name: "RemovalFailure", multitenant: true };
     const storageFactory = new InMemoryStorageFactory();
@@ -268,12 +301,129 @@ describe("SubscriptionRuntime", () => {
         }),
       );
       expect(updates).toEqual([0, 1]);
+      await registry.delete(id);
+      await runtime.reconcile();
+      expect(consumer.closed).toBe(true);
+      await bus.post(
+        create(EventSchema, {
+          id: { value: "event-after-detach" },
+          context: create(EventContextSchema, {
+            producerId: AnyPacker.pack(
+              TaskListIdSchema,
+              create(TaskListIdSchema, { value: "list-two-targets" }),
+            ),
+          }),
+          message: AnyPacker.pack(
+            TaskCreatedSchema,
+            create(TaskCreatedSchema, {
+              id: create(TaskIdSchema, { value: "task-after-detach" }),
+              title: "No delivery after deletion",
+              taskListId: create(TaskListIdSchema, { value: "list-two-targets" }),
+            }),
+          ),
+        }),
+      );
+      expect(updates).toEqual([0, 1]);
       consumer.unsubscribe();
     } finally {
       await runtime.close();
       await bus.close();
       await stand.close();
     }
+  });
+
+  it("delivers to peer consumers when callbacks fail synchronously or asynchronously", async () => {
+    const context = { name: "ConsumerFailures", multitenant: false };
+    const stand = new Stand({ context });
+    const bus = new EventBus(new EventStore(context, new InMemoryStorageFactory()));
+    eventBusAccess.registerSchemas(bus, [TaskCreatedSchema]);
+    standAccess.connect(stand, bus);
+    const registry = new InMemorySubscriptionRegistry();
+    const id = create(SubscriptionIdSchema, { value: "consumer-failures" });
+    await registry.create(
+      create(SubscriptionSchema, {
+        id,
+        topic: {
+          id: { value: "consumer-failures-topic" },
+          target: [
+            {
+              type: TaskCreatedSchema.typeName,
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
+        },
+      }),
+    );
+    await registry.activate(id);
+    const runtime = new SubscriptionRuntime(stand, registry);
+    const warn = vi.fn();
+    subscriptionRuntimeAccess.installLogger(runtime, {
+      withMetadata: vi.fn(() => ({ warn })),
+    } as never);
+    const delivered = vi.fn();
+    try {
+      await runtime.start();
+      const synchronous = await runtime.consume(id.value, () => {
+        throw new Error("private synchronous failure");
+      });
+      const failAsync = (() =>
+        Promise.reject(new Error("private asynchronous failure"))) as () => void;
+      const asynchronous = await runtime.consume(id.value, failAsync);
+      const peer = await runtime.consume(id.value, delivered);
+      await bus.post(
+        create(EventSchema, {
+          id: { value: "consumer-failure-event" },
+          context: create(EventContextSchema, {
+            producerId: AnyPacker.pack(
+              TaskListIdSchema,
+              create(TaskListIdSchema, { value: "consumer-failure-list" }),
+            ),
+          }),
+          message: AnyPacker.pack(
+            TaskCreatedSchema,
+            create(TaskCreatedSchema, {
+              id: create(TaskIdSchema, { value: "consumer-failure-task" }),
+              title: "Delivered to peers",
+              taskListId: create(TaskListIdSchema, { value: "consumer-failure-list" }),
+            }),
+          ),
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledTimes(2);
+      });
+      expect(delivered).toHaveBeenCalledOnce();
+      expect(warn.mock.calls.every((call) => !JSON.stringify(call).includes("private"))).toBe(true);
+      synchronous.unsubscribe();
+      asynchronous.unsubscribe();
+      peer.unsubscribe();
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+    }
+  });
+
+  it("invalidates a removed consumer even when its invalidation callback fails", async () => {
+    const registry = new InMemorySubscriptionRegistry();
+    const runtime = new SubscriptionRuntime({} as never, registry);
+    const warn = vi.fn();
+    subscriptionRuntimeAccess.installLogger(runtime, {
+      withMetadata: vi.fn(() => ({ warn })),
+    } as never);
+    const peer = vi.fn();
+    const first = await runtime.consume("removed", vi.fn(), () => {
+      throw new Error("private invalidation failure");
+    });
+    const second = await runtime.consume("removed", vi.fn(), peer);
+    runtime.remove("removed");
+    expect(first.closed).toBe(true);
+    expect(second.closed).toBe(true);
+    expect(peer).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    first.unsubscribe();
+    second.unsubscribe();
+    await runtime.close();
   });
 
   it("validates and clears package-private logger metadata", async () => {
@@ -322,6 +472,22 @@ describe("SubscriptionRuntime", () => {
       expect(snapshot).toHaveBeenCalledOnce();
       registry.releaseSnapshot();
       await Promise.all([first, second]);
+    } finally {
+      registry.releaseSnapshot();
+      await runtime.close();
+    }
+  });
+
+  it("rejects consumer admission when closing starts during its registry snapshot", async () => {
+    const registry = new GatedSnapshotRegistry();
+    const runtime = new SubscriptionRuntime({} as never, registry);
+    const consuming = runtime.consume("closing-reader", vi.fn());
+    try {
+      await registry.snapshotCaptured;
+      const closing = runtime.close();
+      registry.releaseSnapshot();
+      await expect(consuming).rejects.toThrow("Subscription runtime is closing.");
+      await closing;
     } finally {
       registry.releaseSnapshot();
       await runtime.close();

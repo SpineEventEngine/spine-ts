@@ -46,6 +46,42 @@ import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 import { MysqlStorageSchemaError } from "../src/mysql/errors.js";
 
 describe("MysqlRecordStorage", () => {
+  it("reuses the coordinator connection and rejects a different nested transaction", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const connection = readyConnection(calls);
+    let acquired = 0;
+    const storage = stringStorage(connection, () => acquired++);
+    try {
+      await storage.withConnection(connection as never, async () => {
+        await storage.read("slot");
+        await expect(
+          storage.withConnection(readyConnection([]) as never, () => Promise.resolve()),
+        ).rejects.toThrow("bound to another transaction");
+        return undefined;
+      });
+      expect(acquired).toBe(0);
+      expect(calls.filter(({ sql }) => sql.startsWith("SELECT bytes"))).toHaveLength(1);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects invalid Entity history depth %s before SQL",
+    (depth) => {
+      const calls: { sql: string; values?: readonly unknown[] }[] = [];
+      const storage = stringStorage(readyConnection(calls));
+      try {
+        expect(() => storage.queryEntityHistory("producer", depth)).toThrow(
+          "positive safe integer",
+        );
+        expect(calls).toEqual([]);
+      } finally {
+        storage.close();
+      }
+    },
+  );
+
   it("reads two independent record families with one joined data statement", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const connection = readyConnection(calls);

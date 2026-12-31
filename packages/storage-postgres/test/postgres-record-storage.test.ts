@@ -116,6 +116,91 @@ import { TaskIdSchema } from "../../../examples/todo/generated/spine/examples/to
 import { TaskSchema } from "../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
 
 describe("Postgres record storage", () => {
+  it.each([
+    [null, null],
+    ["first", null],
+    [null, "second"],
+    ["first", "second"],
+  ] as const)("decodes independent pair images %s and %s", async (first, second) => {
+    const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+    const ordinary = driver.query.getMockImplementation();
+    if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+    driver.query.mockImplementation((sql, values) => {
+      if (!sql.includes("FROM (SELECT 1) seed")) return ordinary(sql, values);
+      return Promise.resolve({
+        rows: [
+          {
+            first_bytes:
+              first === null
+                ? null
+                : toBinary(StringValueSchema, create(StringValueSchema, { value: first })),
+            second_bytes:
+              second === null
+                ? null
+                : toBinary(StringValueSchema, create(StringValueSchema, { value: second })),
+          },
+        ],
+      });
+    });
+    try {
+      const found = await records.readPair("first-id", records, "second-id");
+      expect(found.first?.value).toBe(first ?? undefined);
+      expect(found.second?.value).toBe(second ?? undefined);
+      expect(
+        driver.query.mock.calls.find(([sql]) => sql.includes("FROM (SELECT 1) seed"))?.[1],
+      ).toEqual(["first-id", "second-id"]);
+    } finally {
+      records.close();
+    }
+  });
+
+  it("rejects a pair result without the seed row", async () => {
+    const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+    const ordinary = driver.query.getMockImplementation();
+    if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+    driver.query.mockImplementation((sql, values) =>
+      sql.includes("FROM (SELECT 1) seed") ? Promise.resolve({ rows: [] }) : ordinary(sql, values),
+    );
+    try {
+      await expect(records.readPair("first", records, "second")).rejects.toThrow(
+        "pair read returned no row",
+      );
+      expect(
+        driver.query.mock.calls.filter(([sql]) => sql.includes("FROM (SELECT 1) seed")),
+      ).toHaveLength(1);
+    } finally {
+      records.close();
+    }
+  });
+
+  it.each(["first_bytes", "second_bytes"] as const)(
+    "rejects malformed %s in a pair result",
+    async (column) => {
+      const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+      const ordinary = driver.query.getMockImplementation();
+      if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+      driver.query.mockImplementation((sql, values) =>
+        sql.includes("FROM (SELECT 1) seed")
+          ? Promise.resolve({
+              rows: [
+                {
+                  first_bytes: column === "first_bytes" ? Uint8Array.of(0xff) : null,
+                  second_bytes: column === "second_bytes" ? Uint8Array.of(0xff) : null,
+                },
+              ],
+            })
+          : ordinary(sql, values),
+      );
+      try {
+        await expect(records.readPair("first", records, "second")).rejects.toThrow(
+          "Stored PostgreSQL record data is invalid",
+        );
+      } finally {
+        records.close();
+      }
+    },
+  );
+
   it("uses native history hash indexes with exact identity and cursor comparisons", async () => {
     const spec = AgentHistoryRecords.sqlSpec(
       AgentHistoryRecords.sqlIdText(agentScope),

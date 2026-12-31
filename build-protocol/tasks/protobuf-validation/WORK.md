@@ -197,3 +197,15 @@ evidence when no separate runtime fields are exposed.
 - corrected_runtime, performance_reliability_reviewer, gpt-6-sol medium.
 - corrected_style, style_maintainability_reviewer, gpt-6-sol medium.
 - corrected_docs, documentation_reviewer, gpt-6-luna medium.
+
+The recheck identified three issues. Preserve explicitly present wrapper
+values for validators, derive browser StateId from the first declared field
+and reject malformed enum IDs once during query planning and subscription
+admission. Add coverage for nonstandard first-field names. No objections
+remained in the corrected documentation or reliability reviews.
+
+For the additional offline behavior tests, each implementer is explicitly
+gpt-6-sol medium. validation_cases tests the runtime validation options and
+registry, stand_cases tests subscriptions and Stand, and adapter_cases tests
+adapter behavior with SQL and Datastore. Root coordinates the service, ID,
+standalone fixture and wrapper tests. Preserve the existing coverage gates.

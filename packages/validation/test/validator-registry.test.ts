@@ -219,4 +219,72 @@ describe("schema-specific validators", () => {
     expect(result[0]?.fieldPath?.fieldName).toEqual(["address", "city"]);
     expect(result[0]?.fieldValue?.typeUrl).toContain("google.protobuf.StringValue");
   });
+
+  it("resolves diagnostics through repeated and mapped nested messages", () => {
+    ValidatorRegistry.add(NestedValidationContainersSchema, {
+      validate(message) {
+        if (message.repeated.length === 0 || !message.mapped.primary) return [];
+        return [
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Repeated leaf rejected." }),
+            create(FieldPathSchema, { fieldName: ["repeated", "value"] }),
+            "repeated",
+          ),
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Mapped leaf rejected." }),
+            create(FieldPathSchema, { fieldName: ["mapped", "value"] }),
+            "mapped",
+          ),
+        ];
+      },
+    });
+    const message = create(NestedValidationContainersSchema, {
+      repeated: [{ value: "valid", quantity: 1 }],
+      mapped: { primary: { value: "valid", quantity: 1 } },
+    });
+    const violations = validate(NestedValidationContainersSchema, message);
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["repeated", "value"],
+      ["mapped", "value"],
+    ]);
+    expect(violations.map((violation) => violation.fieldValue?.typeUrl)).toEqual([
+      expect.stringContaining("google.protobuf.StringValue"),
+      expect.stringContaining("google.protobuf.StringValue"),
+    ]);
+  });
+
+  it("preserves diagnostics for unknown and non-traversable relative paths", () => {
+    ValidatorRegistry.add(PersonWithoutValidationSchema, {
+      validate(message) {
+        if (message.name !== "Path-check") return [];
+        return [
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Unknown path." }),
+            create(FieldPathSchema, { fieldName: ["missing"] }),
+            "value",
+          ),
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Scalar path." }),
+            create(FieldPathSchema, { fieldName: ["name", "nested"] }),
+            "value",
+          ),
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "No value." }),
+            create(FieldPathSchema, { fieldName: ["name"] }),
+            undefined,
+          ),
+        ];
+      },
+    });
+    const violations = validate(
+      PersonWithoutValidationSchema,
+      create(PersonWithoutValidationSchema, { name: "Path-check" }),
+    );
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["missing"],
+      ["name", "nested"],
+      ["name"],
+    ]);
+    expect(violations.every((violation) => violation.fieldValue === undefined)).toBe(true);
+  });
 });

@@ -81,7 +81,7 @@ describe("SubscriptionObservers", () => {
       const observer = observeSubscription(
         subscription,
         bus,
-        (name) => (name === schema.typeName ? { schema, idField: "id" } : undefined),
+        (name) => (name === schema.typeName ? { schema, idField: field.name } : undefined),
         (update) => received.push(update),
       );
       const mismatched: SubscriptionUpdate[] = [];
@@ -96,14 +96,14 @@ describe("SubscriptionObservers", () => {
                 ),
               ),
               bus,
-              (name) => (name === schema.typeName ? { schema, idField: "id" } : undefined),
+              (name) => (name === schema.typeName ? { schema, idField: field.name } : undefined),
               (update) => mismatched.push(update),
             )
           : undefined;
       await postObservedStateChange(
         bus,
         schema,
-        create(schema, { id, title: "Selected" } as never),
+        create(schema, { [field.localName]: id, title: "Selected" }),
         packed,
       );
       expect(received).toHaveLength(1);
@@ -654,6 +654,88 @@ describe("SubscriptionObservers", () => {
     expect(received).toHaveLength(2);
     expect(entityUpdateId(received[0])).toEqual(anyId);
     expect(entityUpdateId(received[1])).toEqual(bytesId);
+    observers.forEach((observer) => observer?.unsubscribe());
+    await bus.close();
+  });
+
+  it("compares Any and byte state fields by contents in composite filters", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const selectedAny = create(AnySchema, {
+      typeUrl: "type.googleapis.com/example.SelectedId",
+      value: new Uint8Array([1, 2]),
+    });
+    const otherAny = create(AnySchema, {
+      typeUrl: selectedAny.typeUrl,
+      value: new Uint8Array([1, 3]),
+    });
+    const selectedBytes = new Uint8Array([4, 5]);
+    const filters = [
+      { schema: ProjectEnvelopeSchema, field: "id", value: selectedAny },
+      {
+        schema: BytesValueSchema,
+        field: "value",
+        value: AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: selectedBytes })),
+      },
+    ];
+    const observers = filters.map(({ schema, field, value }) =>
+      SubscriptionObservers.observeState(
+        create(SubscriptionSchema, {
+          topic: {
+            target: [
+              {
+                type: schema.typeName,
+                criterion: {
+                  case: "filters",
+                  value: {
+                    filter: [
+                      create(CompositeFilterSchema, {
+                        operator: CompositeFilter_CompositeOperator.ALL,
+                        filter: [
+                          create(FilterSchema, {
+                            fieldPath: { fieldName: [field] },
+                            operator: Filter_Operator.EQUAL,
+                            value,
+                          }),
+                        ],
+                      }),
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        }),
+        { schema, idField: field },
+        bus,
+        (update) => received.push(update),
+      ),
+    );
+    await postObservedStateChange(
+      bus,
+      ProjectEnvelopeSchema,
+      create(ProjectEnvelopeSchema, { id: otherAny, name: "Other" }),
+      otherAny,
+    );
+    await postObservedStateChange(
+      bus,
+      ProjectEnvelopeSchema,
+      create(ProjectEnvelopeSchema, { id: selectedAny, name: "Selected" }),
+      selectedAny,
+    );
+    await postObservedStateChange(
+      bus,
+      BytesValueSchema,
+      create(BytesValueSchema, { value: new Uint8Array([4, 6]) }),
+      AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: new Uint8Array([4, 6]) })),
+    );
+    await postObservedStateChange(
+      bus,
+      BytesValueSchema,
+      create(BytesValueSchema, { value: selectedBytes }),
+      AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: selectedBytes })),
+    );
+    expect(received).toHaveLength(2);
     observers.forEach((observer) => observer?.unsubscribe());
     await bus.close();
   });

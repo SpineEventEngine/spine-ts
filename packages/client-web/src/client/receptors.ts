@@ -39,7 +39,7 @@ import {
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/base";
-import { Identifiers } from "@spine-event-engine/core";
+import { Identifiers, type EntityQueryIdentifier } from "@spine-event-engine/core";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import {
   EventIdSchema,
@@ -189,8 +189,7 @@ export function event<
  *
  * @typeParam Schema The generated Entity state schema.
  */
-export type StateId<Schema extends GenMessage<Message>> =
-  MessageShape<Schema> extends { id?: infer Id } ? NonNullable<Id> : never;
+export type StateId<Schema extends GenMessage<Message>> = EntityQueryIdentifier<Schema>;
 
 /**
  * An Entity state target with decoded state and removal callbacks.

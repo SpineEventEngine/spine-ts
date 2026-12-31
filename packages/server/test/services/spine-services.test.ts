@@ -26,6 +26,7 @@ import {
   FloatValueSchema,
   Int64ValueSchema,
   EmptySchema,
+  EnumValueSchema,
   FieldMaskSchema,
   Int32ValueSchema,
   StringValueSchema,
@@ -1964,6 +1965,28 @@ describe("SpineServices", () => {
     expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 7 }));
   });
 
+  it("keeps incompatible scalar IDs out of storage and still checks the tenant", async () => {
+    const plans: NormalizedQueryPlan<unknown>[] = [];
+    const tenantId = tenantValue("north");
+    const { context } = await createRoutedFakeContext({
+      isMultitenant: true,
+      admittedTenants: [tenantId],
+      states: [{ state: createState("task-1", "First"), tenantId }],
+      onQuery: (plan) => plans.push(plan),
+    });
+    const handlers = registeredQueryHandlers(context);
+    const wrong = AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "task-1" }));
+    const unknown = await queryFailure(handlers.read(createQueryWithIds([wrong], "south")));
+    expect(unknown.code).toBe(Code.NotFound);
+    expect((await handlers.read(createQueryWithIds([wrong], "north"))).message).toEqual([]);
+    expect(plans).toHaveLength(0);
+
+    const query = createQueryWithIds([wrong, packStringId("task-1")], "north");
+    expect((await handlers.read(query)).message).toHaveLength(1);
+    expect(plans).toHaveLength(1);
+    expect(plans[0]?.predicate).toEqual({ kind: "ids", ids: ["task-1"] });
+  });
+
   it("reads generated wrapper and enum IDs through QueryService", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("TypedIdentityQueries")
@@ -1996,7 +2019,9 @@ describe("SpineServices", () => {
     ] as const;
     const handlers = registeredQueryHandlers(context);
     for (const { schema, id, query } of cases) {
-      const state = create(schema, { id, title: "Selected" } as never);
+      const property = schema.fields[0]?.localName;
+      if (!property) throw new Error("Missing Entity ID field.");
+      const state = create(schema, { [property]: id, title: "Selected" });
       await seedContextState(context, schema, state);
       query.context = createActorContext();
       const response = await handlers.read(query);
@@ -2005,6 +2030,39 @@ describe("SpineServices", () => {
       expect(AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), schema)).toEqual(
         state,
       );
+    }
+  });
+
+  it("rejects mismatched enum IDs in both a query and a subscription", async () => {
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("InvalidPhaseFilters").add(
+        new Repository({ entityType: PhaseProjection, schema: PhaseProjectSchema }),
+      ),
+    );
+    const handlers = registeredQueryHandlers(context);
+    const subscriptions = registeredSubscriptionHandlers(context);
+    const query = PhaseProjectQuery.create().byId(ProjectPhase.REVIEWING).build().build();
+    query.context = createActorContext();
+    const target = query.target;
+    if (target?.criterion.case !== "filters" || !target.criterion.value.idFilter)
+      throw new Error("Missing phase ID.");
+    for (const invalid of [
+      AnyPacker.pack(
+        EnumValueSchema,
+        create(EnumValueSchema, { number: ProjectPhase.REVIEWING, name: "PREPARING" }),
+      ),
+      AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: ProjectPhase.REVIEWING })),
+    ]) {
+      target.criterion.value.idFilter.id = [invalid];
+      const topic = create(TopicSchema, {
+        id: { value: "invalid-phase" },
+        target: [target],
+        context: createActorContext(),
+      });
+      const result = await queryFailure(handlers.read(query));
+      expect(result.code).toBe(Code.InvalidArgument);
+      expect(responseErrorMessage(result)).toContain("ProjectPhase");
+      expect(() => subscriptions.subscribe(topic)).toThrow(/ProjectPhase/);
     }
   });
 

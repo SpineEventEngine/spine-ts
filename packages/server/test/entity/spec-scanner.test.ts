@@ -95,7 +95,9 @@ describe("SpecScanner", () => {
   ] as const)(
     "stores the declared %s Entity ID without changing its value",
     async (schema, id, kind) => {
-      const state = create(schema as GenMessage<Message>, { id } as never);
+      const property = schema.fields[0]?.localName;
+      if (!property) throw new Error("Missing Entity ID field.");
+      const state = create(schema as GenMessage<Message>, { [property]: id });
       const record = EntityRecords.pack(schema, id, state, 1n, { archived: false, deleted: false });
       const spec = entityRecordSpec(schema, []);
       expect(spec.idType).toBe(kind);

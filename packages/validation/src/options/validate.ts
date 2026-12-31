@@ -141,7 +141,7 @@ export const NestedValidation = {
     const path = parent.atField(field);
     if (field.fieldKind === "message") {
       const nested = !field.oneof && isWrapperDesc(schema) ? create(schema, { value }) : value;
-      if (!NestedValidation.isDefault(schema, nested))
+      if (isWrapperDesc(schema) || !NestedValidation.isDefault(schema, nested))
         NestedValidation.append(schema, nested, path, registry, errors, visit, parent, field);
       return;
     }
