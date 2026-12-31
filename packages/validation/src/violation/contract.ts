@@ -96,6 +96,15 @@ export class ValidationContext {
   }
 
   /**
+   * Starts another collection member at the same field path with independent lookup state.
+   *
+   * @returns A context for the next nested message.
+   */
+  forMember(): ValidationContext {
+    return new ValidationContext(this.rootTypeName, this.fieldPath);
+  }
+
+  /**
    * Returns the unresolved packed type name recorded for a singular Any field.
    *
    * @param field Singular Any field whose lookup failed.

@@ -1,8 +1,8 @@
 # Protobuf validation
 
 `@spine-event-engine/validation` checks Protobuf messages against Spine field
-options. It works in browsers and Node.js. This README is for application
-developers; [REFERENCE.md](REFERENCE.md) records the detailed API for agents.
+options. It works in browsers and Node.js. See the [API reference](REFERENCE.md)
+for the available rules and error types.
 
 ## Install
 
@@ -37,13 +37,20 @@ boundary. Its violations omit field values and replace every template
 substitution with `[redacted]`. `Validate.check(schema, message)` throws
 `ValidationException` for invalid input and otherwise returns the same message.
 
-Additional schema-specific checks use `ValidatorRegistry.add(schema, validator)`:
+## Additional rules for one message type
+
+`ModelName.value` declares `(required) = true`. The string `" studio-plan "`
+passes that check. The following validator also rejects surrounding spaces.
+Every subsequent validation of this type runs both checks.
 
 ```ts
 import { create } from "@bufbuild/protobuf";
 import { FieldPathSchema, TemplateStringSchema } from "@spine-event-engine/proto";
 import { ModelNameSchema } from "@spine-event-engine/proto/agent";
-import { FieldViolation, ValidatorRegistry } from "@spine-event-engine/validation";
+import { FieldViolation, ValidatorRegistry, validate } from "@spine-event-engine/validation";
+
+const spaced = create(ModelNameSchema, { value: " studio-plan " });
+const before = validate(ModelNameSchema, spaced); // []
 
 ValidatorRegistry.add(ModelNameSchema, {
   /**
@@ -59,9 +66,14 @@ ValidatorRegistry.add(ModelNameSchema, {
     ];
   },
 });
+
+const after = validate(ModelNameSchema, spaced);
+const path = after[0]?.fieldPath?.fieldName; // ["value"]
 ```
+
+## Registration and failures
 
 Rules accumulate. A validator returns zero or more `FieldViolation` or
 `MessageViolation` instances. The package checks nested messages selected by
 `(validate)` and runs rules registered for their schemas. A validator failure
-is logged and contributes no violations; the other checks continue.
+is logged and contributes no violations. The other checks continue.

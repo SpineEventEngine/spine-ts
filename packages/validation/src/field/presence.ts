@@ -30,6 +30,8 @@
 
 import { ScalarType, toBinary } from "@bufbuild/protobuf";
 import type { DescField, DescOneof, Message } from "@bufbuild/protobuf";
+import { isScalarZeroValue } from "@bufbuild/protobuf/reflect";
+import { isWrapperDesc } from "@bufbuild/protobuf/wkt";
 import { MessageFields } from "../violation/contract.js";
 
 /**
@@ -62,6 +64,10 @@ export const Presence = {
    */
   is(field: DescField, value: unknown): boolean {
     if (field.fieldKind === "message") {
+      if (!field.oneof && isWrapperDesc(field.message)) {
+        const scalar = field.message.fields[0];
+        return value != null && !isScalarZeroValue(scalar.scalar, value);
+      }
       return (
         value !== undefined && value !== null && toBinary(field.message, value as never).length > 0
       );

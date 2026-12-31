@@ -273,7 +273,7 @@ const EntitySchemaTyping = Object.freeze({
           extension?.kind === "extension" && hasOption(message, extension)
             ? (getOption(message, extension) as { readonly kind?: number }).kind
             : undefined;
-        if (kind === undefined && (!commandFile || message.parent !== undefined)) continue;
+        if (kind === undefined && !commandFile) continue;
         const id = EntitySchemaTyping.eligibleId(message);
         if (kind === undefined || kind === 4) continue;
         content = EntitySchemaTyping.typedSchema(file, message, id, kind, content, generatedNames);

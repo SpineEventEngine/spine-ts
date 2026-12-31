@@ -112,11 +112,11 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
     return this.onAdmit(async () => {
       this.requireOpen();
       const agent = this.agent(entityId);
-      const idText = this.input.idText(entityId);
-      const spec =
-        this.input.unpackId === undefined
-          ? AgentHistoryRecords.sqlSpec(() => idText)
-          : this.records.recordSpec;
+      let spec = this.records.recordSpec;
+      if (this.input.unpackId === undefined) {
+        const idText = this.input.idText(entityId);
+        spec = AgentHistoryRecords.sqlSpec(() => idText);
+      }
       const transaction = this.transaction;
       if (entries.length === 0) return;
       if (transaction === undefined)

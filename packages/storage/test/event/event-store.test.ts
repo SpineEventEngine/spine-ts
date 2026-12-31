@@ -515,6 +515,61 @@ describe("EventStore", () => {
     expect(await readEvents(store, query)).toEqual(events.slice(1, 2));
   });
 
+  it("limits chronological candidates before applying producer and field filters", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    const first = createEvent("first", "created", 1n);
+    const second = createEvent("second", "renamed", 2n);
+    const producer = AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "B" }));
+    if (!second.context) throw new Error("Missing test Event context.");
+    second.context.producerId = producer;
+    const title = AnyPacker.pack(
+      StringValueSchema,
+      create(StringValueSchema, { value: "Renamed" }),
+    );
+    try {
+      await store.appendAll([second, first]);
+      for (const filter of [
+        { aggregateId: [producer] },
+        { eventFieldFilter: [{ fieldPath: "title", value: [title] }] },
+      ]) {
+        const limited = create(EventStreamQuerySchema, { limit: { value: 1 }, filter: [filter] });
+        expect(await readEvents(store, limited)).toEqual([]);
+        expect(
+          await readEvents(store, create(EventStreamQuerySchema, { filter: [filter] })),
+        ).toEqual([second]);
+      }
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("distinguishes a missing Event context field from an unknown field", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    const event = createEvent("created", "created", 1n);
+    const select = (fieldPath: string, value: ReturnType<typeof AnyPacker.pack>[]) =>
+      readEvents(
+        store,
+        create(EventStreamQuerySchema, {
+          filter: [{ contextFieldFilter: [{ fieldPath, value }] }],
+        }),
+      );
+    try {
+      await store.append(event);
+      expect(await select("producer_id", [])).toEqual([event]);
+      const id = AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "A" }));
+      expect(await select("producer_id", [id])).toEqual([]);
+      await expect(select("missing", [])).rejects.toThrow("Unknown field missing");
+    } finally {
+      await store.close();
+    }
+  });
+
   it("matches the producer ID, payload and context and accepts alternative filters", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },

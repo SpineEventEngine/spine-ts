@@ -15,9 +15,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { create, ScalarType } from "@bufbuild/protobuf";
+import { create, createFileRegistry, ScalarType } from "@bufbuild/protobuf";
 import type { DescField, DescFile, DescMessage } from "@bufbuild/protobuf";
-import { CodeGeneratorResponseSchema } from "@bufbuild/protobuf/wkt";
+import {
+  CodeGeneratorResponseSchema,
+  FileDescriptorProtoSchema,
+  FieldDescriptorProto_Type,
+} from "@bufbuild/protobuf/wkt";
 import type { Schema } from "@bufbuild/protoplugin";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
@@ -232,6 +236,34 @@ describe("one-plugin Entity schema typing", () => {
       "entity_metadata.StartProject.id: invalid ID type",
     );
     expect(generate("jobs/project_events.proto", command)).not.toThrow();
-    expect(generate("jobs/commands.proto", { ...command, parent: state })).not.toThrow();
+  });
+
+  it("checks the first field of a nested Command in a real file descriptor", () => {
+    const name = "jobs/project_commands.proto";
+    const source = create(FileDescriptorProtoSchema, {
+      name,
+      package: "jobs",
+      syntax: "proto3",
+      messageType: [
+        {
+          name: "ScheduleProject",
+          field: [{ name: "id", number: 1, type: FieldDescriptorProto_Type.STRING }],
+          nestedType: [
+            {
+              name: "StartProject",
+              field: [{ name: "id", number: 1, type: FieldDescriptorProto_Type.BOOL }],
+            },
+          ],
+        },
+      ],
+    });
+    const file = createFileRegistry(source, () => undefined).getFile(name);
+    if (!file) throw new Error("Missing Command file");
+    const response = create(CodeGeneratorResponseSchema, {
+      file: [{ name: `${file.name}_pb.ts`, content: "export {};" }],
+    });
+    expect(() => {
+      typedEntitySchemas({ files: [file], allFiles: [file] } as unknown as Schema, response);
+    }).toThrow("jobs.ScheduleProject.StartProject.id: invalid ID type");
   });
 });

@@ -45,7 +45,7 @@
  * for validating Protobuf messages against Spine validation constraints.
  */
 
-import { createRegistry } from "@bufbuild/protobuf";
+import { createRegistry, getOption, hasOption } from "@bufbuild/protobuf";
 import type { DescFile, DescMessage, MessageShape, Registry } from "@bufbuild/protobuf";
 import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
 
@@ -63,7 +63,8 @@ import { NestedValidation } from "../options/validate.js";
 import { Goes } from "../options/goes.js";
 import { Choice } from "../options/choice.js";
 import { ValidationOrchestration, type FieldValidator } from "./orchestration.js";
-import { ValidationContext } from "../violation/contract.js";
+import { MessageFields, ValidationContext } from "../violation/contract.js";
+import { ValidationOptions } from "../options/registry.js";
 import { ValidatorRegistry } from "../registry/validator-registry.js";
 import { SchemaRules } from "../spi/schema-rules.js";
 
@@ -276,7 +277,9 @@ const ValidationEngine = {
     for (const field of schema.fields) {
       if (field.fieldKind !== "message" || field.message.typeName !== "google.protobuf.Any")
         continue;
-      const packed = (message as unknown as Record<string, unknown>)[field.localName];
+      const validateOption = ValidationOptions.get("validate");
+      if (hasOption(field, validateOption) && getOption(field, validateOption)) continue;
+      const packed = MessageFields.read(message, field);
       if (packed === undefined || packed === null || typeof packed !== "object") continue;
       const name = AnyPacker.typeName(packed as { typeUrl: string });
       if (name && registry.getMessage(name) === undefined) context.recordUnresolved(field, name);

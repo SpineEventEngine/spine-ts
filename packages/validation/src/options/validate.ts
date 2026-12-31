@@ -44,6 +44,7 @@
 
 import { create, equals, getOption, hasOption, isMessage } from "@bufbuild/protobuf";
 import type { DescField, DescMessage, Message, MessageShape, Registry } from "@bufbuild/protobuf";
+import { isWrapperDesc } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 
 import type { ConstraintViolation } from "@spine-event-engine/proto";
@@ -115,11 +116,21 @@ export const NestedValidation = {
       registry,
       violations,
       validateNested,
+      field.fieldKind === "message" ? context : undefined,
     );
   },
 
   /**
    * Visits the selected message, list members, or map values.
+   *
+   * @param field Field selecting the nested values.
+   * @param schema Descriptor of each nested value.
+   * @param value Runtime field value.
+   * @param context Path of the nested field.
+   * @param registry Descriptor registry for packed values.
+   * @param violations Collection receiving nested failures.
+   * @param validateNested Callback for nested messages.
+   * @param unresolvedContext Parent message context for singular Any lookup.
    */
   appendValues(
     field: DescField,
@@ -129,11 +140,22 @@ export const NestedValidation = {
     registry: Registry,
     violations: ConstraintViolation[],
     validateNested: NestedValidator,
+    unresolvedContext?: ValidationContext,
   ): void {
     if (field.fieldKind === "message") {
-      if (value === undefined || value === null || NestedValidation.isDefault(schema, value))
-        return;
-      NestedValidation.append(schema, value, context, registry, violations, validateNested);
+      if (value === undefined || value === null) return;
+      const message = !field.oneof && isWrapperDesc(schema) ? create(schema, { value }) : value;
+      if (NestedValidation.isDefault(schema, message)) return;
+      NestedValidation.append(
+        schema,
+        message,
+        context,
+        registry,
+        violations,
+        validateNested,
+        unresolvedContext,
+        field,
+      );
       return;
     }
     const entries =
@@ -145,7 +167,14 @@ export const NestedValidation = {
           ? Object.values(value)
           : [];
     for (const element of entries)
-      NestedValidation.append(schema, element, context, registry, violations, validateNested);
+      NestedValidation.append(
+        schema,
+        element,
+        context.forMember(),
+        registry,
+        violations,
+        validateNested,
+      );
   },
 
   /**
@@ -181,6 +210,8 @@ export const NestedValidation = {
    * @param registry Descriptor registry used by recursive validation.
    * @param violations Collection receiving nested leaf violations.
    * @param validateNested Callback that performs recursive validation.
+   * @param unresolvedContext Parent message context for singular Any lookup.
+   * @param field Singular Any field associated with the lookup.
    */
   append(
     schema: DescMessage,
@@ -189,9 +220,19 @@ export const NestedValidation = {
     registry: Registry,
     violations: ConstraintViolation[],
     validateNested: NestedValidator,
+    unresolvedContext?: ValidationContext,
+    field?: DescField,
   ): void {
     if (schema.typeName === "google.protobuf.Any") {
-      NestedValidation.appendPackedAny(value, context, registry, violations, validateNested);
+      NestedValidation.appendPackedAny(
+        value,
+        context,
+        registry,
+        violations,
+        validateNested,
+        unresolvedContext,
+        field,
+      );
       return;
     }
     if (!isMessage(value, schema)) return;
@@ -206,6 +247,8 @@ export const NestedValidation = {
    * @param registry Registry used to resolve the packed message type.
    * @param violations Collection receiving nested leaf violations.
    * @param validateNested Callback that performs recursive validation.
+   * @param unresolvedContext Parent message context for singular Any lookup.
+   * @param field Singular Any field associated with the lookup.
    */
   appendPackedAny(
     value: unknown,
@@ -213,6 +256,8 @@ export const NestedValidation = {
     registry: Registry,
     violations: ConstraintViolation[],
     validateNested: NestedValidator,
+    unresolvedContext?: ValidationContext,
+    field?: DescField,
   ): void {
     if (!value || typeof value !== "object") return;
     const packed = value as Parameters<typeof AnyPacker.typeName>[0];
@@ -227,7 +272,11 @@ export const NestedValidation = {
       return;
     }
     const schema = registry.getMessage(name);
-    if (schema === undefined) return;
+    if (schema === undefined) {
+      if (unresolvedContext !== undefined && field !== undefined)
+        unresolvedContext.recordUnresolved(field, name);
+      return;
+    }
     const unpacked = AnyPacker.tryUnpack(
       value as Parameters<typeof AnyPacker.tryUnpack>[0],
       schema as MessageSchema,

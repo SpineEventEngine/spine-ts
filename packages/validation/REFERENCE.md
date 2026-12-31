@@ -38,7 +38,7 @@ empty array. Other validators and built-in checks continue.
 
 The internal `./spi/schema-rules` entrypoint exports `SchemaRules`. Core calls
 `SchemaRules.register(onSchema)` once to install its convention callback. The
-callback runs once per descriptor, before validators for a root or recursively
+callback runs once per fully qualified type name, before validators for a root or recursively
 checked nested message. `SchemaRules.supportsRequired(field)` and
 `SchemaRules.checkRequiredValue(message, field)` use the same value rule as
 explicit `(required)`. Explicit `required = false` prevents an implicit requirement.
