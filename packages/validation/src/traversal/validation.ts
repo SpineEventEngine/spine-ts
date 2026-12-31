@@ -295,7 +295,8 @@ const ValidationEngine = {
 
     Choice.validate(context, schema, message, violations);
 
-    violations.push(...ValidatorRegistry.validate(schema, message, context));
+    for (const violation of ValidatorRegistry.validate(schema, message, context))
+      violations.push(violation);
 
     return violations;
   },

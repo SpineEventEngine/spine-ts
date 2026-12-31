@@ -218,12 +218,15 @@ import {
   ProjectRegisteredSchema,
   type ProjectWorkflowScheduled,
   ProjectWorkflowScheduledSchema,
+  type ProjectNumberAssigned,
+  ProjectNumberAssignedSchema,
   type UnsignedProjectWorkflowScheduled,
   UnsignedProjectWorkflowScheduledSchema,
   type SequencedProjectOverviewCreated,
   SequencedProjectOverviewCreatedSchema,
 } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
 import {
+  DecimalProjectSchema,
   UInt32ProjectSchema,
   UInt64ProjectSchema,
 } from "../../../core/test-fixtures/generated/identity_states_pb.js";
@@ -751,7 +754,17 @@ class Unsigned32ProjectProjection extends Projection<number, typeof UInt32Projec
   }
 }
 
+class DecimalProjectProjection extends Projection<string, typeof DecimalProjectSchema> {
+  onScheduled(event: UnsignedProjectWorkflowScheduled): void {
+    void event;
+  }
+}
+
 class Unsigned64ProjectProjection extends Projection<bigint, typeof UInt64ProjectSchema> {
+  onAssigned(event: ProjectNumberAssigned): void {
+    void event;
+  }
+
   onScheduled(event: UnsignedProjectWorkflowScheduled): void {
     void event;
   }
@@ -1916,13 +1929,14 @@ class ProjectIdProjectAggregate extends Aggregate<TaskId, typeof TaskSchema> {
 
 class ProjectIdProducingAggregate extends Aggregate<TaskId, typeof TaskSchema> {
   assignTask(command: CreateTask): TaskCreated {
-    this.update((draft) =>
-      Object.assign(draft, {
-        id: command.id,
-        taskListId: command.taskListId,
-        title: command.title,
-      }),
-    );
+    this.update((draft) => {
+      draft.id = this.id;
+      if (command.id !== undefined) {
+        draft.id.value = command.id.value;
+      }
+      draft.taskListId = command.taskListId;
+      draft.title = command.title;
+    });
     return create(TaskCreatedSchema, {
       ...(command.id === undefined ? {} : { id: command.id }),
       taskListId: create(TodoTaskListIdSchema, { value: "task-list" }),
@@ -6818,6 +6832,33 @@ describe("repository signal routing", () => {
     expect(AnyPacker.tryUnpack(stored?.context?.producerId as never, TaskIdSchema)).toEqual(taskId);
   });
 
+  it("keeps a routed message ID after the Command handler edits its state ID", async () => {
+    const setup = createTestSetup(true);
+    const repository = createProjectIdProducingRepository(
+      CommandRouting.create<TaskId>().route(CreateTaskSchema, () =>
+        create(TaskIdSchema, { value: "canonical-task" }),
+      ),
+    );
+    const context = await buildContext(
+      BoundedContext.singleTenant("Canonical message ID").add(repository),
+      setup,
+    );
+
+    await context.commandBus().post(createCreateProject("command-id-edit", "edited-task", "Ready"));
+    await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+
+    await expect(
+      context.stand().queryVersioned(TaskSchema, {
+        ids: [create(TaskIdSchema, { value: "canonical-task" })],
+      }),
+    ).resolves.toMatchObject([{ state: { id: { value: "canonical-task" }, title: "Ready" } }]);
+    await expect(
+      context.stand().queryVersioned(TaskSchema, {
+        ids: [create(TaskIdSchema, { value: "edited-task" })],
+      }),
+    ).resolves.toEqual([]);
+  });
+
   it("hands off a committed Aggregate Event before its Inbox callback settles", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
@@ -7674,7 +7715,9 @@ describe("repository signal routing", () => {
 
     await expect(
       repository.routeCommand(createAggregateCommand("command-blank", "")),
-    ).rejects.toThrow("Repository command routing requires a non-empty first field.");
+    ).rejects.toThrow(
+      "Repository command routing requires an ID compatible with the Entity state.",
+    );
   });
 
   it("rejects repeated and map declaration-first Command IDs", async () => {
@@ -7700,18 +7743,46 @@ describe("repository signal routing", () => {
     await expect(repository.routeCommand(mapped)).rejects.toThrow(/singular non-map first field/);
   });
 
-  it("rejects a default-valued declaration-first numeric Command ID", async () => {
-    const repository = createInt32RoutingRepository();
-    const command = create(CommandSchema, {
-      id: create(CommandIdSchema, { uuid: "command-default-int32" }),
-      context: create(CommandContextSchema),
+  it("routes zero-valued declaration-first integer Command IDs", async () => {
+    const setup = createTestSetup(true);
+    const int32Repository = createInt32RoutingRepository();
+    const int32Context = await buildContext(
+      BoundedContext.singleTenant("Zero int32 Command").add(int32Repository),
+      setup,
+    );
+    const int64Repository = createInt64RoutingRepository();
+    const int64Context = await buildContext(
+      BoundedContext.singleTenant("Zero int64 Command").add(int64Repository),
+      setup,
+    );
+    const int32Command = create(CommandSchema, {
+      id: create(CommandIdSchema, { uuid: "command-zero-int32" }),
+      context: admittedCommandContext(),
       message: AnyPacker.pack(
         CreateNumberedProjectSchema,
-        create(CreateNumberedProjectSchema, { id: 0, name: "Default" }),
+        create(CreateNumberedProjectSchema, { id: 0, name: "Zero int32" }),
+      ),
+    });
+    const int64Command = create(CommandSchema, {
+      id: create(CommandIdSchema, { uuid: "command-zero-int64" }),
+      context: admittedCommandContext(),
+      message: AnyPacker.pack(
+        ScheduleProjectWorkflowSchema,
+        create(ScheduleProjectWorkflowSchema, { id: 0n, queue: "Zero int64" }),
       ),
     });
 
-    await expect(repository.routeCommand(command)).rejects.toThrow(/non-default first field/);
+    expect((await int32Repository.routeCommand(int32Command)).entityId).toBe(0);
+    expect((await int64Repository.routeCommand(int64Command)).entityId).toBe(0n);
+    await int32Context.commandBus().post(int32Command);
+    await int64Context.commandBus().post(int64Command);
+    await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+    await expect(
+      int32Context.stand().queryVersioned(NumberedProjectSchema, { ids: [0] }),
+    ).resolves.toMatchObject([{ state: { id: 0, name: "Zero int32" } }]);
+    await expect(
+      int64Context.stand().queryVersioned(ProjectWorkflowSchema, { ids: [0n] }),
+    ).resolves.toMatchObject([{ state: { id: 0n, queue: "Zero int64" } }]);
   });
 
   it("prefers a compatible producer ID and falls back for an incompatible producer type", async () => {
@@ -8542,6 +8613,56 @@ describe("repository signal routing", () => {
         )
       ).entityIds,
     ).toEqual([-17n]);
+  });
+
+  it("routes both a packed producer and a bigint Event field to a decimal Entity ID", async () => {
+    const repository = new Repository({
+      entityType: DecimalProjectProjection,
+      schema: DecimalProjectSchema,
+      handlers: EntityHandlers.define(DecimalProjectProjection, DecimalProjectSchema, (builder) => [
+        builder.subscribe(UnsignedProjectWorkflowScheduledSchema, "onScheduled"),
+      ]),
+    });
+    const maximum = 18446744073709551615n;
+    for (const [producerId, expected] of [
+      [Identifiers.pack("uint64", maximum), String(maximum)],
+      [Identifiers.pack("int64", -1n), "42"],
+    ] as const) {
+      const route = await repository.routeEvent(
+        create(EventSchema, {
+          id: { value: "decimal-" + expected },
+          context: { producerId },
+          message: AnyPacker.pack(
+            UnsignedProjectWorkflowScheduledSchema,
+            create(UnsignedProjectWorkflowScheduledSchema, { id: 42n, queue: "projects" }),
+          ),
+        }),
+      );
+      expect(route.entityIds).toEqual([expected]);
+    }
+  });
+
+  it("routes an Event with a decimal string field to a bigint Entity ID", async () => {
+    const repository = new Repository({
+      entityType: Unsigned64ProjectProjection,
+      schema: UInt64ProjectSchema,
+      handlers: EntityHandlers.define(
+        Unsigned64ProjectProjection,
+        UInt64ProjectSchema,
+        (builder) => [builder.subscribe(ProjectNumberAssignedSchema, "onAssigned")],
+      ),
+    });
+    const route = await repository.routeEvent(
+      create(EventSchema, {
+        id: { value: "assigned-maximum" },
+        context: { producerId: Identifiers.pack("string", "external-source") },
+        message: AnyPacker.pack(
+          ProjectNumberAssignedSchema,
+          create(ProjectNumberAssignedSchema, { id: "18446744073709551615" }),
+        ),
+      }),
+    );
+    expect(route.entityIds).toEqual([18446744073709551615n]);
   });
 
   it("uses positive signed producers for unsigned targets and falls back on negative producers", async () => {
@@ -12848,7 +12969,7 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("does not emit subscriber diagnostics when a default Event has no producer", async () => {
+  it("emits subscriber diagnostics when a producerless Event routes by its first field", async () => {
     const setup = createTestSetup(true);
     ExecutingTaskProjection.reset();
     const diagnostics: SpineEvent[] = [];
@@ -12867,15 +12988,14 @@ describe("repository signal routing", () => {
     );
 
     try {
-      await expect(
-        context
-          .eventBus()
-          .post(createProducerlessProjectCreated("subscriber-routing-refusal", "first-field-task")),
-      ).rejects.toThrow(/producer ID/i);
+      await context
+        .eventBus()
+        .post(createProducerlessProjectCreated("subscriber-first-field", "first-field-task"));
+      await waitForCondition(() => diagnostics.length === 1);
       await context.close();
 
-      expect(diagnostics).toEqual([]);
-      expect(ExecutingTaskProjection.subscriberCalls).toBe(0);
+      expect(diagnostics).toHaveLength(1);
+      expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
     } finally {
       await context.close();
     }
@@ -15972,12 +16092,31 @@ describe("repository signal routing", () => {
     ).resolves.toMatchObject({ version: { number: 1 } });
   });
 
-  it("rejects a default-routed Event without a producer ID", async () => {
+  it("routes a default-routed Event without a producer ID", async () => {
     const repository = createRoutingRepository();
 
     await expect(
       repository.routeEvent(createProducerlessProjectCreated("event-no-producer", "field-task")),
-    ).rejects.toThrow(/producer ID/);
+    ).resolves.toMatchObject({ entityIds: ["field-task"] });
+  });
+
+  it("routes by the first Event field when the producer type name is empty", async () => {
+    const repository = createRoutingRepository();
+    const event = createProducerlessProjectCreated("event-empty-producer-type", "field-task");
+    if (event.context === undefined) throw new Error("Expected Event context.");
+    event.context.producerId = create(AnySchema, { typeUrl: "", value: new Uint8Array() });
+
+    await expect(repository.routeEvent(event)).resolves.toMatchObject({
+      entityIds: ["field-task"],
+    });
+  });
+
+  it("rejects a producerless Event without a usable first-field ID", async () => {
+    const repository = createRoutingRepository();
+
+    await expect(
+      repository.routeEvent(createProducerlessProjectCreated("event-no-target", "")),
+    ).rejects.toThrow(/ID compatible with the Entity state/);
   });
 
   it("rejects a malformed producer that claims the compatible target type", async () => {
@@ -16026,7 +16165,7 @@ describe("repository signal routing", () => {
     ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
-  it("rejects invalid repository events before context event storage", async () => {
+  it("stores a producerless Event routed by its first field", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
@@ -16034,15 +16173,13 @@ describe("repository signal routing", () => {
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
-    await expect(
-      context
-        .eventBus()
-        .post(createProducerlessProjectCreated("event-not-stored", "first-field-task")),
-    ).rejects.toThrow(/producer ID/);
+    await context
+      .eventBus()
+      .post(createProducerlessProjectCreated("event-first-field", "first-field-task"));
     await expect(readEvents(eventStore)).resolves.toHaveLength(1);
   });
 
-  it("runs repository event acceptance before custom dispatcher acceptance", async () => {
+  it("runs custom dispatcher acceptance after first-field repository routing", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
@@ -16062,12 +16199,10 @@ describe("repository signal routing", () => {
       setup,
     );
 
-    await expect(
-      context
-        .eventBus()
-        .post(createProducerlessProjectCreated("event-rejected-before-custom", "first-field-task")),
-    ).rejects.toThrow(/producer ID/);
-    expect(observed).toEqual([]);
+    await context
+      .eventBus()
+      .post(createProducerlessProjectCreated("event-accepted-before-custom", "first-field-task"));
+    expect(observed).toEqual(["custom-accept"]);
   });
 
   it("rejects structurally fabricated handler metadata", () => {

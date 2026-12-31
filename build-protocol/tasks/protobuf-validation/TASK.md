@@ -177,3 +177,9 @@ and the accompanying chat instructions supersede earlier proposals.
   against all decisions. The new questions document supersedes section 10
   of the full single-plugin design. Earlier reviews are sources of decisions,
   not alternative implementation targets.
+- The 31 December ID decision allows integer zero and rejects only the
+  unspecified enum member as an enum ID. If an Event has no producer ID,
+  the packed enum cannot identify its declaring type or the producer number
+  is incompatible, use a compatible first Event field. Otherwise an explicit
+  route is necessary. A malformed payload claiming a compatible type still
+  fails decoding. Keep the existing wire format.

@@ -32,6 +32,12 @@ the offending value. Direct validation of a generated schema does not require
 an application type catalog or a server runtime. Import `@spine-event-engine/core` when commands
 or Entity states also need the framework's implicit first-field ID rule.
 
+Core recognizes Commands by the file name `commands.proto` or
+`*_commands.proto` and Entity states by `(entity)`. For these messages the
+first declared field is implicitly required if its type supports that rule.
+An empty string ID fails. The integer ID `0` is valid. An explicit
+`(required) = false` disables the implicit rule for that field.
+
 Use `Validate.message(schema, message)` when the result may leave a trusted
 boundary. Its violations omit field values and replace every template
 substitution with `[redacted]`. `Validate.check(schema, message)` throws
@@ -75,5 +81,7 @@ const path = after[0]?.fieldPath?.fieldName; // ["value"]
 
 Rules accumulate. A validator returns zero or more `FieldViolation` or
 `MessageViolation` instances. The package checks nested messages selected by
-`(validate)` and runs rules registered for their schemas. A validator failure
+`(validate)` and runs rules registered for their schemas. An ordinary singular
+child with all fields at their defaults is skipped. An explicit list or map
+entry is checked even when it contains an empty message. A validator failure
 is logged and contributes no violations. The other checks continue.

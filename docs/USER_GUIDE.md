@@ -157,6 +157,16 @@ a server. Import `@spine-event-engine/core` once before validating Commands or
 Entity states if you need its implicit required-first-field rule. The standalone
 validation package does not register that convention by itself.
 
+Core recognizes Commands by the file name `commands.proto` or
+`*_commands.proto` and Entity states by `(entity)`. For these messages the
+first declared field is implicitly required if its type supports that rule.
+An empty string ID fails. The integer ID `0` is valid. An explicit
+`(required) = false` disables the implicit rule for that field.
+
+A field marked `(validate) = true` triggers nested validation. An empty
+ordinary child message is skipped in a singular field. Put the same child
+in a list or map and each entry is checked.
+
 <!-- docs-snippet-path: packages/validation/src/index.ts -->
 
 ```ts

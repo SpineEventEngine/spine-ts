@@ -1,6 +1,6 @@
 {
   "formatVersion": 2,
-  "generationId": "d9d2d26a-82c6-4dc4-bc71-6f2cc4ae8b42",
+  "generationId": "77994dbe-013b-4559-92a0-4781a7f2e30b",
   "packageName": "@spine-event-engine/server-test-fixtures",
   "packageVersion": "2.0.0-snapshot.40",
   "protoFiles": [
@@ -27,6 +27,8 @@
     "repository-routing/project_events.proto",
     "repository-routing/project_identifiers.proto",
     "repository-routing/project_issue_types.proto",
+    "repository-routing/project_phase_events.proto",
+    "repository-routing/project_phase_states.proto",
     "repository-routing/project_queries.proto",
     "repository-routing/project_routing_events.proto",
     "repository-routing/project_states.proto",
@@ -64,6 +66,8 @@
     "repository-routing/project_events.proto": "generated/repository-routing/project_events_pb.js",
     "repository-routing/project_identifiers.proto": "generated/repository-routing/project_identifiers_pb.js",
     "repository-routing/project_issue_types.proto": "generated/repository-routing/project_issue_types_pb.js",
+    "repository-routing/project_phase_events.proto": "generated/repository-routing/project_phase_events_pb.js",
+    "repository-routing/project_phase_states.proto": "generated/repository-routing/project_phase_states_pb.js",
     "repository-routing/project_queries.proto": "generated/repository-routing/project_queries_pb.js",
     "repository-routing/project_routing_events.proto": "generated/repository-routing/project_routing_events_pb.js",
     "repository-routing/project_states.proto": "generated/repository-routing/project_states_pb.js",

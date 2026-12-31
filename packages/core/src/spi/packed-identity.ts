@@ -59,7 +59,12 @@ class PackedIdentityComparison {
    */
   packField(field: DescField, value: unknown): Any {
     if (field.fieldKind === "enum") return this.#packEnum(field, value);
-    if (field.fieldKind === "scalar") return this.#packScalar(field.scalar, value);
+    if (field.fieldKind === "scalar") {
+      if (!field.longAsString) return this.#packScalar(field.scalar, value);
+      if (typeof value !== "string" || !/^(?:0|-?[1-9]\d*)$/.test(value))
+        throw new TypeError("Expected a decimal integer as the Entity ID.");
+      return this.#packScalar(field.scalar, BigInt(value));
+    }
     if (field.fieldKind !== "message")
       throw new TypeError("Entity ID field must be scalar or message-valued.");
     const schema = field.message;
@@ -92,7 +97,10 @@ class PackedIdentityComparison {
       );
       return member?.number === 0 ? undefined : member?.number;
     }
-    if (field.fieldKind === "scalar") return this.#unpackScalar(field.scalar, packed);
+    if (field.fieldKind === "scalar") {
+      const value = this.#unpackScalar(field.scalar, packed);
+      return field.longAsString && typeof value === "bigint" ? String(value) : value;
+    }
     if (field.fieldKind !== "message") return undefined;
     const schema = field.message;
     if (schema.typeName === AnySchema.typeName) return packed;

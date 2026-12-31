@@ -12,7 +12,14 @@
  * the License.
  */
 
-import { clone, create, equals, type Message, type MessageShape } from "@bufbuild/protobuf";
+import {
+  clone,
+  create,
+  equals,
+  isMessage,
+  type Message,
+  type MessageShape,
+} from "@bufbuild/protobuf";
 import type {
   AggregateState,
   ProcessManagerState,
@@ -423,10 +430,16 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
   /**
    * Gets the stable entity identifier.
    *
-   * @returns The domain identifier supplied during construction.
+   * A handler may assign this ID to a mutable state field. Editing that
+   * field must leave the route used for storage and publication intact.
+   *
+   * @returns The identifier, copied when it is a Protobuf message.
    */
   get id(): Id {
-    return this.#id;
+    const id = this.#id;
+    if (!isMessage(id)) return id;
+    const field = this.#metadata.idField.descriptor;
+    return field.fieldKind === "message" ? (clone(field.message, id) as typeof id) : id;
   }
 
   /**

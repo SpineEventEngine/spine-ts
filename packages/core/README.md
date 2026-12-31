@@ -9,7 +9,7 @@ columns. The [coding agent reference](REFERENCE.md) covers the API in detail.
 This package is an experimental snapshot. Use the same snapshot for all Spine packages in an application.
 
 ```sh
-pnpm add @spine-event-engine/core@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
+pnpm add @spine-event-engine/core@snapshot @spine-event-engine/base@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
 ```
 
 ## Generated Commands

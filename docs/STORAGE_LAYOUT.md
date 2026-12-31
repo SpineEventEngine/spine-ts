@@ -4927,9 +4927,10 @@ tenant destination.
 For a message ID, the repository encodes a JSON pair containing the full
 Protobuf type name and the base64-encoded message bytes. For example, the
 `ReplyAssistantId` message containing `value = "assistant-7"` becomes
-`["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]`. A custom
-conversion could instead produce `{"value":"assistant-7"}`. Those two
-conversions give different keys.
+`["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]`. The repository uses this representation for
+Agent history. A custom `StringifierRegistry` supplied to the storage factory
+can change the current-state key for a message ID. It does not change the
+repository's Agent history key.
 
 In SQL, the state type selects the table. The repository converts the Agent
 instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
@@ -4992,8 +4993,10 @@ the framework never resumes the saved call from attributes or history.
 `systemEventHistory`, and `domainEventHistory`. Full history includes the
 request, handled outcome, and abandonment categories. Conversation
 history reads provider exchanges only. Each view returns newest entries first
-and provides a continuation for the next page. An exact `modelCallHistory(callId)`
-read uses the existing history identity to find the original request and source.
+and provides a continuation for the next page.
+
+Inside an Agent, the protected method `this.modelCallHistory(callId)`
+finds the original request and its source Command or Event by call ID.
 Reading history does not start an Agent execution.
 
 Marking the Agent Entity deleted does not purge its history or attributes

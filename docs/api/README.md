@@ -364,6 +364,9 @@ no quarantine, dead-letter storage, or scheduler policy.
 
 A Process Manager accepts a Command addressed by its first field. The default
 Event route uses a compatible producer ID, then a compatible first field.
+A packed enum member has no enum type. An integer such as `-1` cannot
+identify a `uint64` Entity. In both cases the route uses the first field
+when compatible. Otherwise the application must specify a route.
 The repository loads the Process Manager from its storage. After saving the
 result, it posts returned Commands and emits domain Events.
 
@@ -390,6 +393,8 @@ through existing diagnostics and does not schedule another publication. Inbox
 processing and acknowledgement recovery remain separate Delivery behavior.
 `BoundedContext.close()` drains accepted work and aggregates cleanup failures;
 a failed cleanup may be retried.
+
+## Entity classes and repositories
 
 Server exports also include the abstract `Entity`, `TransactionalEntity`,
 `Aggregate`, `Projection`, `ProcessManager`, `Agent`, `EntityFamily`,
@@ -473,6 +478,8 @@ and invokes the registered subscriber. After successful dispatch it marks the
 inbox ID delivered. The Process Manager follows the same sequence when an
 Event arrives for a handler registered with `REACT_UPON_EVENT`.
 
+## Stand queries and subscriptions
+
 The repository stores the current Entity state and its Spine `Version`.
 The Bounded Context registers a reader for each state type with Stand.
 `Stand.queryVersioned()` delegates to this reader for ID and column queries.
@@ -515,6 +522,8 @@ Stand selects the appropriate Event source. For example, a Subscription for
 `SkuCatalog` receives state changes through System Events. A Subscription
 for a domain Event receives that Event from the domain EventBus.
 
+## QueryService and SubscriptionService
+
 `SpineServices` receives an already built Application and adapts its Bounded
 Contexts’ Command buses and Stands to the real Connect/Node `CommandService`, `QueryService`, and `SubscriptionService`
 routes. Application query declarations in a `_queries.proto` file generate grouped
@@ -531,8 +540,9 @@ and coordinators forward Execute with verified reader context;
 Internal `Server.query(generatedQ, executionContext)` uses the same selected
 handler and returns the generated R directly. Source
 Entity reads use registered query-visible routes and target-specific tenant
-admission. `QueryService.Read` supports ID-filter reads for any registered state
-route and projection-state `Target.include_all = true` reads, packing
+admission. `QueryService.Read` accepts ID filters and `Target.include_all = true`
+for any registered readable Entity type, subject to visibility, lifecycle and
+read policies. It packs
 `EntityStateWithVersion` replies from
 `Stand.queryPlanVersioned()`. Column filters support `EQUAL`, `GREATER_THAN`,
 `LESS_THAN`, `GREATER_OR_EQUAL`, and `LESS_OR_EQUAL` inside nested `ALL`/`EITHER`
@@ -638,6 +648,8 @@ Its synchronous build opens no connections. Application build performs service s
 Storage and integration transport retain memory defaults, including Production;
 `KnownTypes` supplies application schemas from the generated catalog in every profile.
 
+## Server startup and generated handlers
+
 `Server.atPort(port).setApplication(application).start()` exposes an already built
 Application and defaults to `127.0.0.1`. Broader hosts are explicit ServerOptions.
 RunningServer exposes host, port, baseUrl, and retryable close(). Closing an endpoint
@@ -683,11 +695,17 @@ wait on remote work. Register it with `addAssignee()` and declare its method wit
 Command to run. Its declared Event or rejection retains the original Command
 context. Closing a Bounded Context waits for the method and its accepted
 follow-up signals before releasing the buses and storage.
+
+## Agent model Commands
+
 `AgentModelCommands` is the Agent's protected model Command constructor and
 abandonment API. `AgentSource` and `ModelCallHistory` describe the complete
 triggering signal and indexed saved request returned by protected
 `modelCallHistory(callId)`. The provider operation definition and deployment
 reference remain separate; the framework registers the model Command handler.
+
+## Handler registration and integration Events
+
 Register an assignee with `addAssignee()`, a commander with
 `addCommandDispatcher()`, and reactors or subscribers with
 `addEventDispatcher()`, then call `build()` so the generated receiver
@@ -738,6 +756,9 @@ facility. `EventStore` remains the independent delivery journal. The repository
 does not expose low-level persistence handles, handler invocation, delivery,
 catch-up, read-side indexing, subscriptions, system events, or aggregate
 repository caching.
+
+## Delivery and shard processing
+
 Durable-delivery exports include the `Delivery` interface created by the builder,
 `DeliveryBuilder`, `DeliveryEndpointMessage`, `DeliveryMonitor`,
 `DeliveryResult`, `DeliveryRunOptions`, `DeliveryStrategy`, `DeliveryAttempt`,
@@ -835,11 +856,15 @@ Application handlers must not start, commit, roll back, or otherwise control
 transactions manually. Lifecycle
 helpers mutate only buffered draft flags, and `requireActive()` rejects closed
 transactions or active drafts already marked archived/deleted without including
-state payloads. `commit()` validates the buffered draft and closes the
-transaction only for accepted commits; rejected commits return violations and
-leave the transaction active. `rollback()` closes the transaction and returns
+state payloads. For a new Version, `commit()` validates the buffered draft.
+A rejected commit returns violations and leaves the transaction active.
+A successful commit closes it. With no change and no emitted Events, a
+commit skips validation and keeps the current Version. `rollback()` closes the transaction and returns
 the discarded draft evidence. Handlers rely on the framework to advance Spine
 Versions; application code does not set or increment them.
+
+## Generated handler metadata and outcomes
+
 Server handler metadata exports include
 `EntityHandlers.define()`, `HandlerRegistrationBuilder`, the six handler
 metadata roles for command assignment, command substitution, command
@@ -1093,6 +1118,8 @@ the Event, the stored copy remains available. A known Event with no
 dispatchers is also stored. Failure to publish one Event does not prevent
 the sender from publishing the remaining signals.
 
+## Server runtime and signal metadata
+
 Server runtime exports include `SingleProcessServerRuntime`,
 `ServerRuntimeLifecycle`, `ServerRuntimeState`, `ServerRuntimeWork`,
 `ServerRuntimeStateOperation`, `ServerRuntimeRejectedState`,
@@ -1118,7 +1145,7 @@ Runtime metadata exports include `SignalMetadata`,
 `CommandContextInput`, and `EventContextInput`. `SignalMetadata` creates
 generated command IDs, event IDs, timestamps, actor/tenant command context,
 source-command/source-event origin chains, primitive (`string | number |
-boolean`) producer IDs, and validated int32 `Version` metadata through one
+bigint | boolean`) producer IDs, and validated int32 `Version` metadata through one
 implementation. Generated IDs use Node secure UUIDs; tests can supply a
 `TimeProvider` and source envelopes. This API prepares signal metadata; it does not
 discover or invoke handlers, deliver messages, or save them.

@@ -101,23 +101,24 @@ The [Agent handler](src/support-domain.ts) imports the definition from [model.ts
 <!-- docs-snippet-path: examples/support/src/support-domain.ts -->
 
 ```ts
+import { equals } from "@bufbuild/protobuf";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import { Agent, Command } from "@spine-event-engine/server";
 import type { DraftSupportReply } from "../generated/spine/examples/support/commands_pb.js";
 import { SupportDraftSchema } from "../generated/spine/examples/support/states_pb.js";
-import { type SupportTicketId } from
+import { SupportRequestSchema, type SupportTicketId } from
     "../generated/spine/examples/support/types_pb.js";
 import { draftSupportReply } from "./model.js";
 
 /**
  * Prepares reviewable support replies for a ticket.
  */
-class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
+export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
     /**
-     * Prepares a model Command from the latest support request.
+     * Prepares one model Command from the support request.
      *
      * @param command Support request and conversation identifier.
-     * @returns Model Command submitted after the Agent saves.
+     * @returns Model Command submitted after this Agent saves.
      */
     @Command draft(command: DraftSupportReply): CallModel {
         if (command.conversation === undefined || command.request === undefined)
@@ -125,9 +126,12 @@ class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema
         const request = command.request;
         const conversation = command.conversation;
         this.update((state) => {
+            const changed = state.request === undefined ||
+                !equals(SupportRequestSchema, state.request, request) ||
+                state.conversation?.value !== conversation.value;
             state.id = this.id;
             state.request = request;
-            state.reply = undefined;
+            if (changed) state.reply = undefined;
             state.conversation = conversation;
         });
         return this.modelCommands.create(draftSupportReply, {

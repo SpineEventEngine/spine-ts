@@ -12,7 +12,7 @@ Spine Protobuf contracts before integrating it. Start with the package
 ## Install
 
 ```sh
-pnpm add @spine-event-engine/transport@snapshot
+pnpm add @spine-event-engine/transport@snapshot @spine-event-engine/base@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
 ```
 
 The `snapshot` tag is intentionally experimental and can change before a

@@ -28,7 +28,6 @@ import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-
 import type { EntityQueryDescription } from "@spine-event-engine/core/codegen";
 import {
   AnySchema,
-  EnumValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
@@ -223,6 +222,7 @@ import {
   EntityIds,
   EntityRecords,
   entityIdKind,
+  scalarWrapperKind,
   entityStorageDescriptor,
 } from "../entity/entity-storage-descriptor.js";
 import { repositorySpecScanner } from "../entity/spec-scanner.js";
@@ -258,7 +258,7 @@ import {
 import { DeclaredRejections } from "../handler/declared-rejections.js";
 import { standAccess, type Stand } from "../stand/stand.js";
 import { TransitionValidationError } from "./command-errors.js";
-import { MessageIds, PrimitiveIds } from "./primitive-id.js";
+import { MessageIds } from "./primitive-id.js";
 
 /**
  * Represents an Aggregate, Projection, or Process Manager with a state schema.
@@ -10334,7 +10334,7 @@ const RepositoryRoutes = {
       throw new Error(
         "Repository command routing requires a compatible first-field ID or explicit route.",
       );
-    return firstValue;
+    return RepositoryRoutes.routedFieldValue(firstValue, first, targetIdField);
   },
 
   /**
@@ -10852,7 +10852,7 @@ const RepositoryRoutes = {
    * @param message Packed Command or Event payload.
    * @param schema Generated payload schema.
    * @param signalKind Signal name for validation.
-   * @returns Nonempty first-field value.
+   * @returns First-field value for type-based ID validation.
    */
   readFirstFieldId(
     message: NonNullable<Command["message"]>,
@@ -10870,15 +10870,7 @@ const RepositoryRoutes = {
       throw new Error(`Repository ${signalKind} routing requires a singular non-map first field.`);
     }
 
-    const value = (unpacked as Record<string, unknown>)[firstField.localName];
-    if (value === undefined || value === null || RepositoryRoutes.isBlankRouteId(value)) {
-      throw new Error(`Repository ${signalKind} routing requires a non-empty first field.`);
-    }
-    if (signalKind === "command" && (value === 0 || value === false)) {
-      throw new Error("Repository command routing requires a non-default first field.");
-    }
-
-    return value;
+    return (unpacked as Record<string, unknown>)[firstField.localName];
   },
 
   /**
@@ -10902,7 +10894,8 @@ const RepositoryRoutes = {
     if (field === undefined)
       throw new Error("Repository state-update routing requires a compatible state field.");
     const value = (state as Record<string, unknown>)[field.localName];
-    return RepositoryRoutes.readRouteId(value, targetIdField, signalKind);
+    const candidate = RepositoryRoutes.routedFieldValue(value, field, targetIdField);
+    return RepositoryRoutes.readRouteId(candidate, targetIdField, signalKind);
   },
 
   /**
@@ -10921,13 +10914,7 @@ const RepositoryRoutes = {
     if (
       field.fieldKind === "message" &&
       target.fieldKind === "message" &&
-      ![
-        StringValueSchema,
-        Int32ValueSchema,
-        UInt32ValueSchema,
-        Int64ValueSchema,
-        UInt64ValueSchema,
-      ].some((wrapper) => wrapper.typeName === field.message.typeName)
+      scalarWrapperKind(field.message.typeName) === undefined
     )
       return field.message.typeName === target.message.typeName;
     if (field.fieldKind === "enum" || target.fieldKind === "enum")
@@ -10944,15 +10931,23 @@ const RepositoryRoutes = {
   },
 
   /**
-   * Checks whether a candidate route ID is blank text.
+   * Converts a decimal 64-bit field to the bigint used by a compatible target.
+   * Protobuf-ES can represent the same wire type differently in two schemas.
    *
-   * @param value Candidate identifier value.
-   * @returns Whether the value is an empty or whitespace string.
+   * @param value Decoded field value.
+   * @param source Source ID field.
+   * @param target Target Entity ID field.
+   * @returns The ID in the target representation.
    */
-  isBlankRouteId(value: unknown): boolean {
-    const id = PrimitiveIds.readFinite(value);
-
-    return typeof id === "string" && id.trim().length === 0;
+  routedFieldValue(
+    value: unknown,
+    source: MessageSchema["fields"][number],
+    target: DescriptorFieldMetadata,
+  ): unknown {
+    if (source.fieldKind !== "scalar" || !source.longAsString || typeof value !== "string")
+      return value;
+    const field = target.descriptor;
+    return field.fieldKind === "scalar" && field.longAsString ? value : BigInt(value);
   },
 
   /**
@@ -10971,12 +10966,11 @@ const RepositoryRoutes = {
     targetIdField: DescriptorFieldMetadata,
   ): unknown {
     const producerId = event.context?.producerId;
-    if (producerId === undefined || AnyPacker.typeName(producerId).trim().length === 0) {
-      throw new Error("Repository event routing requires a producer ID.");
-    }
-    const compatibleProducer = RepositoryRoutes.compatibleProducerId(producerId, targetIdField);
-    if (compatibleProducer.compatible) {
-      return RepositoryRoutes.readRouteId(compatibleProducer.id, targetIdField, "event");
+    if (producerId !== undefined && producerId.typeUrl.trim().length > 0) {
+      const producer = RepositoryRoutes.compatibleProducerId(producerId, targetIdField);
+      if (producer.compatible) {
+        return RepositoryRoutes.readRouteId(producer.id, targetIdField, "event");
+      }
     }
     const firstValue = RepositoryRoutes.readFirstFieldId(message, schema, "event");
     const first = schema.fields[0];
@@ -10984,7 +10978,8 @@ const RepositoryRoutes = {
       throw new Error(
         "Repository event routing requires a compatible first-field ID or explicit route.",
       );
-    return RepositoryRoutes.readRouteId(firstValue, targetIdField, "event");
+    const id = RepositoryRoutes.routedFieldValue(firstValue, first, targetIdField);
+    return RepositoryRoutes.readRouteId(id, targetIdField, "event");
   },
 
   /**
@@ -11001,13 +10996,7 @@ const RepositoryRoutes = {
     const descriptor = targetIdField.descriptor;
     if (
       descriptor.fieldKind === "message" &&
-      ![
-        StringValueSchema,
-        Int32ValueSchema,
-        UInt32ValueSchema,
-        Int64ValueSchema,
-        UInt64ValueSchema,
-      ].some((wrapper) => wrapper.typeName === descriptor.message.typeName)
+      scalarWrapperKind(descriptor.message.typeName) === undefined
     ) {
       const schema = descriptor.message as MessageSchema;
       if (AnyPacker.typeName(producerId) !== schema.typeName) return { compatible: false };
@@ -11085,13 +11074,7 @@ const RepositoryRoutes = {
     const descriptor = targetIdField.descriptor;
     if (
       descriptor.fieldKind === "message" &&
-      ![
-        StringValueSchema,
-        Int32ValueSchema,
-        UInt32ValueSchema,
-        Int64ValueSchema,
-        UInt64ValueSchema,
-      ].some((wrapper) => wrapper.typeName === descriptor.message.typeName)
+      scalarWrapperKind(descriptor.message.typeName) === undefined
     ) {
       return RepositoryRoutes.readMessageRouteId(
         value,
@@ -11100,12 +11083,17 @@ const RepositoryRoutes = {
       );
     }
     const kind = entityIdKind(descriptor);
+    if (descriptor.fieldKind === "scalar" && descriptor.longAsString) {
+      const decimal = typeof value === "bigint" ? String(value) : value;
+      EntityIds.packField(descriptor, decimal);
+      return decimal;
+    }
     const id = RepositoryRoutes.readCompatiblePrimitiveId(value, kind);
     if (id === undefined)
       throw new Error(
         `Repository ${signalKind} routing requires an ID compatible with the Entity state.`,
       );
-    EntityIds.packField(descriptor, id);
+    if (descriptor.fieldKind === "enum") EntityIds.packField(descriptor, id);
     return id;
   },
 
@@ -12910,50 +12898,13 @@ const InboxMessages = {
    * @returns The identifier used to restore the target Entity.
    */
   targetEntityId(targetId: Any, idField: DescriptorFieldMetadata): unknown {
-    const entityId = InboxMessages.unpackTargetId(targetId, idField.descriptor);
+    const entityId = PackedIdentity.unpackField(idField.descriptor, targetId);
     if (entityId === undefined) {
       throw new Error(
         "Entity Inbox delivery stored target ID is incompatible with the repository.",
       );
     }
     return RepositoryRoutes.readRouteId(entityId, idField, "command");
-  },
-
-  /**
-   * Unpacks a stored target according to the Entity ID field descriptor.
-   *
-   * @param targetId Packed Inbox target ID.
-   * @param descriptor Entity ID descriptor.
-   * @returns Unpacked ID or undefined.
-   */
-  unpackTargetId(targetId: Any, descriptor: DescriptorFieldMetadata["descriptor"]): unknown {
-    if (
-      descriptor.fieldKind === "message" &&
-      ![
-        StringValueSchema,
-        Int32ValueSchema,
-        UInt32ValueSchema,
-        Int64ValueSchema,
-        UInt64ValueSchema,
-      ].some((wrapper) => wrapper.typeName === descriptor.message.typeName)
-    ) {
-      return Identifiers.unpack(descriptor.message as MessageSchema, targetId);
-    } else if (descriptor.fieldKind === "enum") {
-      const packed = AnyPacker.tryUnpack(targetId, EnumValueSchema);
-      return descriptor.enum.values.find(
-        (member) => member.name === packed?.name && member.number === packed.number,
-      )?.number;
-    }
-    const kind = entityIdKind(descriptor);
-    return kind === "string"
-      ? Identifiers.unpack("string", targetId)
-      : kind === "int32"
-        ? Identifiers.unpack("int32", targetId)
-        : kind === "uint32"
-          ? Identifiers.unpack("uint32", targetId)
-          : kind === "int64"
-            ? Identifiers.unpack("int64", targetId)
-            : Identifiers.unpack("uint64", targetId);
   },
 
   /**

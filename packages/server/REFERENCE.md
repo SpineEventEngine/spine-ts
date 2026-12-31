@@ -560,10 +560,26 @@ field, including generated validation rules, before it is stored or delivered.
 When default routing finds a message but the Entity ID type is primitive, a
 custom route returns the intended primitive ID.
 
+A `uint64` ID uses `bigint` by default. With `[jstype = JS_STRING]`,
+the generated field, `entity.id` and `byId()` use a decimal string such as
+`"18446744073709551615"`. Packed IDs still use `UInt64Value`. Conversion to
+a JavaScript `number` would lose precision.
+
 Without a custom route, Command routing uses the Command's declared first
 field. Event routing uses a compatible producer ID when available and otherwise
 uses the Event's declared first field. State-update routing selects the first
 state field compatible with the Entity ID.
+
+For example, an Event identifies project phase `PREPARING` in its first
+field. Its producer ID is an enum member `REVIEWING = 2`. The wire message
+`google.protobuf.EnumValue` carries only the name and number. Two different
+enums can both declare `REVIEWING = 2`. The default route therefore uses
+`PREPARING` when the first field declares the target enum.
+
+The same fallback applies when a producer ID is missing or its integer value
+cannot be represented with the target signedness. For example, `-1` in an
+`Int64Value` cannot select a `uint64` Entity. Use an explicit route when
+neither source identifies the target.
 
 ## Handler routing and operations
 
@@ -1179,9 +1195,14 @@ handler creates no pending call or remote work.
 
 `this.pendingModelCalls` gives an Agent handler detached copies of calls pending
 at its start. The matching outcome remains visible during that handler. The
-Agent removes it only when the matching handler commits successfully. A failed
-handler, missing application handler, or unmatched `@Where` leaves it pending
-and reports the outcome.
+call stays pending if the handler throws, no handler exists or `@Where`
+excludes the outcome.
+
+After the handler returns successfully, the repository saves the current
+state and removes the call from the active Agent record before it writes the
+handled outcome to history. If that last write fails, `DeliveryMonitor`
+receives the error. The call is already absent from the pending calls and
+the history has no entry for the handled outcome.
 
 The protected `modelCallHistory(callId)` reads the prepared `CallModel` and
 its triggering Command or Event envelope by typed call ID. Application code

@@ -202,8 +202,9 @@ interface SpineServicesAccess {
 /**
  * Small route registrar for the first public Spine gRPC service slice.
  *
- * `QueryService.Read` supports ID filters for any registered state route,
- * projection-state `include_all = true` reads, and column filters with
+ * `QueryService.Read` supports ID filters and `include_all = true` for every
+ * readable Entity type, subject to visibility, lifecycle and read policies.
+ * Column filters support
  * `EQUAL`, `GREATER_THAN`, `LESS_THAN`, `GREATER_OR_EQUAL`, or `LESS_OR_EQUAL`
  * comparisons inside nested `ALL`/`EITHER` composites. Filter paths name one
  * declared `(column)` proto field or supported system column, and values must

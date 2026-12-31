@@ -14,7 +14,7 @@ not perform those routines themselves.
 ## Install and prerequisites
 
 ```bash
-pnpm add @spine-event-engine/auth@snapshot
+pnpm add @spine-event-engine/auth@snapshot @spine-event-engine/time@snapshot
 ```
 
 Use it in a Node.js application that owns its listener, credential extraction,

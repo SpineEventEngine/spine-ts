@@ -31,6 +31,7 @@ import {
   Fixed64ProjectQuery,
   Int32WrappedProjectQuery,
   Int64WrappedProjectQuery,
+  DecimalProjectQuery,
   PhaseProjectQuery,
   StringWrappedProjectQuery,
   UInt32ProjectQuery,
@@ -54,6 +55,15 @@ function packedId(query: Query): Any {
 }
 
 describe("generated Entity query ID representation", () => {
+  it("packs a decimal uint64 identifier without rounding it to a JS number", () => {
+    const id = "18446744073709551615";
+    const query = DecimalProjectQuery.create().byId(id).build().build();
+    expect(AnyPacker.unpack(packedId(query), UInt64ValueSchema).value).toBe(18446744073709551615n);
+    for (const invalid of ["18446744073709551616", "-1", "2.5", "01", ""]) {
+      expect(() => DecimalProjectQuery.create().byId(invalid).build().build()).toThrow();
+    }
+  });
+
   it("keeps full unsigned 32-bit and 64-bit values in byId filters", () => {
     const high32 = 0xffff_ffff;
     const high64 = (1n << 64n) - 1n;

@@ -43,12 +43,24 @@ checked nested message. `SchemaRules.supportsRequired(field)` and
 `SchemaRules.checkRequiredValue(message, field)` use the same value rule as
 explicit `(required)`. Explicit `required = false` prevents an implicit requirement.
 
+Core recognizes Commands by the file name `commands.proto` or
+`*_commands.proto` and Entity states by `(entity)`. For these messages the
+first declared field is implicitly required if its type supports that rule.
+An empty string ID fails. The integer ID `0` is valid. An explicit
+`(required) = false` disables the implicit rule for that field.
+
+The value check supports messages, enums, strings, bytes, lists and maps.
+Generation separately restricts which types can serve as IDs. For example,
+a list can be required but cannot serve as a Command target.
+
 ## Traversal and error paths
 
 The package evaluates `(required)`, `(pattern)`, `(require)`, `(min)`, `(max)`,
 `(range)`, `(when)`, `(distinct)`, `(validate)`, `(goes)`, and `(choice)`.
 Nested validation follows `(validate)` on message, list, map, and known `Any`
-values. Unknown `Any` types are allowed by the general rule. Field paths use
+values. An absent or default singular child is skipped. Present wrappers and
+individual list and map entries are checked even at their default value.
+Unknown `Any` types are allowed by the general rule. Field paths use
 Proto names and omit list indexes and map keys. A required list or map with
 one or more invalid members yields one violation at the collection field.
 

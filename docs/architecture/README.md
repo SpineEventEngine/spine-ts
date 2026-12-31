@@ -282,7 +282,7 @@ states through `@spine-event-engine/validation`.
 
 Server metadata is pure and deterministic:
 
-- `(entity).kind` is normalized to server-facing entity kinds;
+- the server checks the declared `(entity).kind` against the Entity class and uses the Proto option directly, without storing a second kind in `EntityMetadata`,
 - `EntityMetadata.internal` uses the explicit message option, then the file
   option, and defaults to `false` for every Entity kind;
 - the first declared field becomes both the canonical entity ID field and the

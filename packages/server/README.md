@@ -340,7 +340,7 @@ import { draftSupportReply } from "./model.js";
 /**
  * Prepares reviewable support replies for a ticket.
  */
-class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
+export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
     /**
      * Prepares one model Command from the support request.
      *
@@ -491,6 +491,21 @@ Without a custom route, Command routing uses the Command's declared first
 field. Event routing uses a compatible producer ID when available and otherwise
 uses the Event's declared first field. State-update routing selects the first
 state field compatible with the Entity ID.
+
+An enum producer ID includes a member name and number, but two enums can
+both declare `REVIEWING = 2`. The repository uses the first Event field
+if it declares the target enum. A missing producer ID or a signed value
+outside the target range uses the same fallback. A custom route is necessary
+if neither source identifies the target.
+
+For example, a Command addresses task A. Even if its stored state says B,
+the handler sees A in both `this.id` and the state ID field. If the handler
+sets that field to B and changes the title, the repository saves the new
+title under A and leaves task B untouched. A query returns the stored state
+as written. It never repairs an inconsistent record.
+
+An edit to the ID alone leaves the state and Version unchanged. Emitting
+a domain Event advances the Version even if the state fields stay the same.
 
 ## Browser gateway setup
 

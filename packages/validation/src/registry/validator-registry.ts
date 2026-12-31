@@ -126,13 +126,13 @@ export class ValidatorRegistry {
   ): ConstraintViolation[] {
     const result: ConstraintViolation[] = [];
     for (const validator of validators.get(schema.typeName) ?? []) {
+      const start = result.length;
       try {
-        const detected: ConstraintViolation[] = [];
         for (const violation of validator.validate(message, context)) {
-          detected.push(ValidatorRegistry.convert(schema, context, violation));
+          result.push(ValidatorRegistry.convert(schema, context, violation));
         }
-        result.push(...detected);
       } catch {
+        result.length = start;
         const logger = (globalThis as { console?: { error: (...args: unknown[]) => void } })
           .console;
         logger?.error(

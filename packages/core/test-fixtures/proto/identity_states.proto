@@ -139,3 +139,14 @@ message UInt64WrappedProject {
   // Names the project.
   string title = 2 [(column) = true];
 }
+
+// Identifies a project with an unsigned number exposed as text in TypeScript.
+message DecimalProject {
+  option (entity).kind = PROJECTION;
+
+  // Retains all 64 bits of the project number.
+  uint64 id = 1 [jstype = JS_STRING];
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}

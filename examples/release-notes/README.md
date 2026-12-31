@@ -183,8 +183,9 @@ message ReleaseNotesProgress {
 }
 ```
 
-The first field is the Entity ID; its required and validation behavior is
-implicit. `conversation` identifies related model interactions. `generation`
+Core requires a nonempty ID in the first field. The repository validates the
+ID against its schema during routing. The implicit presence check alone
+does not run nested validation. `conversation` identifies related model interactions. `generation`
 is the application's identifier for a particular attempt to draft the release.
 
 The conversation itself is not an array in Entity state. The repository stores
@@ -276,7 +277,7 @@ import { draftReleaseNotes } from "./model.js";
 /**
  * Prepares evidence-backed release proposals for one draft.
  */
-class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesProgressSchema> {
+export class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesProgressSchema> {
     /**
      * Prepares a model Command for an accepted generation.
      *

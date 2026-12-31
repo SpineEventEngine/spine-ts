@@ -209,7 +209,8 @@ export const NestedValidation = {
       return;
     }
     if (!isMessage(value, schema)) return;
-    violations.push(...validateNested(schema, value, context, registry));
+    for (const violation of validateNested(schema, value, context, registry))
+      violations.push(violation);
   },
 
   /**
@@ -254,7 +255,8 @@ export const NestedValidation = {
       violations.push(NestedValidation.packedError(context, "Invalid packed message bytes."));
       return;
     }
-    violations.push(...validateNested(schema, unpacked, context, registry));
+    for (const violation of validateNested(schema, unpacked, context, registry))
+      violations.push(violation);
   },
 
   /**

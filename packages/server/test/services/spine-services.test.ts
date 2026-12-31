@@ -169,12 +169,14 @@ import {
 } from "../../test-fixtures/dist/generated/entity-metadata/project_states_pb.js";
 import { ProjectOverviewQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import {
+  DecimalProjectSchema,
   PhaseProjectSchema,
   ProjectPhase,
   UInt32WrappedProjectSchema,
   UInt64WrappedProjectSchema,
 } from "../../../core/test-fixtures/generated/identity_states_pb.js";
 import {
+  DecimalProjectQuery,
   PhaseProjectQuery,
   UInt32WrappedProjectQuery,
   UInt64WrappedProjectQuery,
@@ -347,6 +349,7 @@ class Wrapped32Projection extends Projection<number, typeof UInt32WrappedProject
 
 class Wrapped64Projection extends Projection<bigint, typeof UInt64WrappedProjectSchema> {}
 
+class DecimalProjection extends Projection<string, typeof DecimalProjectSchema> {}
 class PhaseProjection extends Projection<ProjectPhase, typeof PhaseProjectSchema> {}
 
 class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
@@ -1987,7 +1990,7 @@ describe("SpineServices", () => {
     expect(plans[0]?.predicate).toEqual({ kind: "ids", ids: ["task-1"] });
   });
 
-  it("reads generated wrapper and enum IDs through QueryService", async () => {
+  it("reads generated decimal, wrapper and enum IDs through QueryService", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("TypedIdentityQueries")
         .add(
@@ -1996,6 +1999,7 @@ describe("SpineServices", () => {
         .add(
           new Repository({ entityType: Wrapped64Projection, schema: UInt64WrappedProjectSchema }),
         )
+        .add(new Repository({ entityType: DecimalProjection, schema: DecimalProjectSchema }))
         .add(new Repository({ entityType: PhaseProjection, schema: PhaseProjectSchema })),
     );
     const high32 = 0xffff_ffff;
@@ -2010,6 +2014,11 @@ describe("SpineServices", () => {
         schema: UInt64WrappedProjectSchema,
         id: high64,
         query: UInt64WrappedProjectQuery.create().byId(high64).build().build(),
+      },
+      {
+        schema: DecimalProjectSchema,
+        id: String(high64),
+        query: DecimalProjectQuery.create().byId(String(high64)).build().build(),
       },
       {
         schema: PhaseProjectSchema,

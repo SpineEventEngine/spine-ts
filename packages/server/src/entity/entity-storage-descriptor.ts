@@ -232,7 +232,8 @@ export function entityRecordSpec(
   )
     return new RecordSpec<PrimitiveId, EntityRecord>({
       ...input,
-      idKind: entityIdKind(idField),
+      idKind:
+        idField.fieldKind === "scalar" && idField.longAsString ? "string" : entityIdKind(idField),
       extractId: (record) => unpackPrimitiveId(record, idField),
     });
   throw new Error(`Entity ID field "${idField.name}" must be scalar or message-valued.`);
@@ -322,7 +323,7 @@ export function entityIdKind(
  * @param typeName Full Protobuf type name of the wrapper.
  * @returns Scalar ID kind, if this wrapper is allowed.
  */
-function scalarWrapperKind(
+export function scalarWrapperKind(
   typeName: string,
 ): "string" | "int32" | "uint32" | "int64" | "uint64" | undefined {
   if (typeName === StringValueSchema.typeName) return "string";

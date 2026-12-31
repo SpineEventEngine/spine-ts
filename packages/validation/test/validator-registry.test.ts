@@ -169,6 +169,25 @@ describe("schema-specific validators", () => {
     expect(SchemaRules.checkRequiredValue(message, field)).toHaveLength(1);
   });
 
+  it("preserves large nested validation results without expanding them into function arguments", () => {
+    const count = 200_000;
+    const issue = new MessageViolation(
+      create(TemplateStringSchema, { withPlaceholders: "Address rejected." }),
+    );
+    ValidatorRegistry.add(AddressSchema, {
+      validate(address) {
+        return address.city === "Chicago" ? Array<MessageViolation>(count).fill(issue) : [];
+      },
+    });
+    const person = create(PersonWithAddressSchema, {
+      name: "Anne",
+      address: { street: "High Street", city: "Chicago", zipCode: "60601" },
+    });
+    const violations = validate(PersonWithAddressSchema, person);
+    expect(violations).toHaveLength(count);
+    expect(violations.at(-1)?.fieldPath?.fieldName).toEqual(["address"]);
+  });
+
   it("discards partial results from a validator that fails during conversion", () => {
     const logger = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {

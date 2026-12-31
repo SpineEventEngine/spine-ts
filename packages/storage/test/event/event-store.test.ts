@@ -658,6 +658,27 @@ describe("EventStore", () => {
     await store.close();
   });
 
+  it("reads an unregistered Event type until a filter requires its message fields", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    try {
+      const event = createEvent("imported", "created", 1n);
+      event.message = create(AnySchema, { typeUrl: "p/external.tasks.TaskImported" });
+      await store.append(event);
+      expect(await readEvents(store)).toEqual([event]);
+      const query = create(EventStreamQuerySchema, {
+        filter: [{ eventFieldFilter: [{ fieldPath: "title" }] }],
+      });
+      await expect(readEvents(store, query)).rejects.toThrow(
+        "Unknown Event message type: external.tasks.TaskImported",
+      );
+    } finally {
+      await store.close();
+    }
+  });
+
   it("propagates a failed observer without reporting completion", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
