@@ -209,7 +209,9 @@ LIMIT 3;
 ```
 
 Suppose the saved state of Order `order-17` is at version 8, but the later
-Event history write failed. The guard cannot find version 8's Events in history.
+Event history write failed. Without those Events, the guard cannot recognize
+the input as already handled. Delivering it again can run the handler again.
+
 When the history reader continues to older version groups, its
 starting version is exclusive:
 

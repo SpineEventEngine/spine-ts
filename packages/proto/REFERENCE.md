@@ -104,6 +104,6 @@ See [source verification](proto/README.md) for how both checksums are verified.
 
 ## Agent and Event Store descriptors
 
-The TS copy of `spine/options.proto` adds `AGENT = 5` to `EntityOption.Kind`. The source manifest records the upstream checksum and the kind of adaptation. `pnpm proto:verify` applies the change to the upstream source before comparing it with the TS copy.
+The TS copy of `spine/options.proto` adds `AGENT = 5` to `EntityOption.Kind`. The source manifest identifies the adaptation and records both checksums. `pnpm proto:verify` checks the local file, removes the TS addition in memory and compares the resulting bytes with the upstream checksum. The file on disk keeps the Agent declaration.
 
 The package root exports `EventStreamQuerySchema`, `EventFilterSchema` and `FieldFilterSchema` for direct Event Store reads. The optional timestamps `after` and `before` exclude Events at the respective boundary. Both fields retain the JVM names.

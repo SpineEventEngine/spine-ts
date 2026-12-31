@@ -106,15 +106,6 @@ export class AgentLiveAiAudit {
   #failedHistoryWrite: Error | undefined;
 
   /**
-   * Returns the first failed mandatory history write, including after its promise settles.
-   *
-   * @returns The original storage error, when a tracked history write failed.
-   */
-  failedHistoryWrite(): Error | undefined {
-    return this.#failedHistoryWrite;
-  }
-
-  /**
    * Adds a call history write to the set of pending writes for this operation.
    *
    * @param write History operation already in progress.
@@ -308,6 +299,7 @@ export class AgentLiveAiAudit {
    * @returns Completion after the logical outcome history is saved.
    */
   async outcome(result: AiBackendOutcome): Promise<void> {
+    if (this.#failedHistoryWrite !== undefined) throw this.#failedHistoryWrite;
     const outcome = result.ok
       ? { case: "result" as const, value: this.acceptedResult(result) }
       : {

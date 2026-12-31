@@ -4453,11 +4453,11 @@ Primitive record IDs have different mappings. A primitive string remains a
 string; primitive `int32` and `int64` IDs use SQL `INTEGER`/`BIGINT`
 (`INT`/`BIGINT` in MySQL). The other supported primitive IDs map as follows:
 
-| ID kind | PostgreSQL | MySQL | Datastore |
-| --- | --- | --- | --- |
-| `uint32` | `BIGINT` | `INT UNSIGNED` | Decimal key name |
+| ID kind  | PostgreSQL      | MySQL           | Datastore        |
+| -------- | --------------- | --------------- | ---------------- |
+| `uint32` | `BIGINT`        | `INT UNSIGNED`  | Decimal key name |
 | `uint64` | `NUMERIC(20,0)` | `DECIMAL(20,0)` | Decimal key name |
-| Enum | `INT` | `INT` | Decimal key name |
+| Enum     | `INT`           | `INT`           | Decimal key name |
 
 Datastore also converts signed numeric IDs to decimal key names.
 When a primitive Entity ID is packed into Protobuf `Any`, Spine uses the

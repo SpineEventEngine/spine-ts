@@ -183,9 +183,8 @@ message ReleaseNotesProgress {
 }
 ```
 
-Core requires a nonempty ID in the first field. The repository validates the
-ID against its schema during routing. The implicit presence check alone
-does not run nested validation. `conversation` identifies related model interactions. `generation`
+The first field holds the Agent's ID and must be nonempty. When the repository
+routes a signal, it also checks the ID against the rules in `ReleaseDraftId`. `conversation` identifies related model interactions. `generation`
 is the application's identifier for a particular attempt to draft the release.
 
 The conversation itself is not an array in Entity state. The repository stores

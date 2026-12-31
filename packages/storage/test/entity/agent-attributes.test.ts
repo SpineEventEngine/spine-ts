@@ -53,16 +53,11 @@ describe("Agent attributes identity and pending calls", () => {
   if (payload.call === undefined) throw new Error("Expected model call metadata.");
   const call = payload.call;
 
-  it("keeps a detached complete image and distinguishes absent from empty attributes", () => {
+  it("copies a complete attributes image", () => {
     const original = agentAttributes(id, [], [call]);
     const copy = AgentAttributes.copy(original);
     expect(copy).toEqual(original);
     expect(copy).not.toBe(original);
-    const mutableCall = clone(ModelCallSchema, call);
-    const created = AgentAttributes.record(agent, [], [mutableCall]);
-    if (mutableCall.id === undefined) throw new Error("Missing model call identity.");
-    mutableCall.id.value = "changed-after-record";
-    expect(created.pendingModelCalls[0]?.id?.value).toBe("call-1");
   });
 
   it("rejects duplicate pending IDs and calls targeting another typed Agent", () => {

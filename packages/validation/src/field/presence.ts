@@ -28,7 +28,7 @@
  * limitations under the License.
  */
 
-import { isFieldSet, ScalarType } from "@bufbuild/protobuf";
+import { isFieldSet, isMessage, ScalarType } from "@bufbuild/protobuf";
 import type { DescField, DescMessage, DescOneof, Message } from "@bufbuild/protobuf";
 import { isScalarZeroValue } from "@bufbuild/protobuf/reflect";
 import { isWrapperDesc } from "@bufbuild/protobuf/wkt";
@@ -47,6 +47,10 @@ export const Presence = {
    */
   hasMessageValue(schema: DescMessage, value: unknown): boolean {
     if (value === undefined || value === null) return false;
+    // Protobuf-ES exposes Struct as a JSON object except inside google.protobuf.Value.
+    if (schema.typeName === "google.protobuf.Struct" && !isMessage(value, schema)) {
+      return typeof value === "object" && Object.keys(value).length > 0;
+    }
     const message = value as Message;
     return (
       schema.fields.some((field) => isFieldSet(message, field)) ||

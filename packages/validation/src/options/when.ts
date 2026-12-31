@@ -50,6 +50,11 @@ const supportedTypes = new Set([
 ]);
 
 /**
+ * Identifies a malformed temporal field value without exposing its contents.
+ */
+class InvalidTemporalValue extends RangeError {}
+
+/**
  * Validates Spine Time `(when)` options and converts temporal values.
  */
 export const When = {
@@ -118,7 +123,15 @@ export const When = {
     customMessage: string,
   ): ConstraintViolation | undefined {
     const now = When.toEpochNanoseconds(Clock.currentTime());
-    const instant = When.toEpochNanoseconds(element, typeName);
+    let instant: bigint;
+    try {
+      instant = When.toEpochNanoseconds(element, typeName);
+    } catch (error) {
+      if (!(error instanceof InvalidTemporalValue)) throw error;
+      return ViolationFactory.create(context.atField(field), field, undefined, {
+        defaultMessage: "Invalid temporal value for ${field.path}.",
+      });
+    }
     if (direction === Time.PAST ? instant <= now : instant >= now) return undefined;
     return ViolationFactory.create(context.atField(field), field, element, {
       customMessage,
@@ -166,7 +179,7 @@ export const When = {
    */
   toEpochNanoseconds(value: unknown, typeName?: string): bigint {
     if (!typeName) return When.checkedTimestamp(value);
-    const temporal = value as Record<string, unknown>;
+    const temporal = When.object(value);
     let epoch: bigint;
     switch (typeName) {
       case "google.protobuf.Timestamp":
@@ -184,7 +197,7 @@ export const When = {
         const dateTime = When.object(temporal.dateTime);
         const offset = When.object(temporal.offset);
         const seconds = When.integer(offset.amountSeconds);
-        if (seconds < -64_800 || seconds > 64_800) throw new RangeError("Invalid offset");
+        if (seconds < -64_800 || seconds > 64_800) throw new InvalidTemporalValue("Invalid offset");
         epoch = When.localDateTimeEpoch(dateTime) - BigInt(seconds) * NANOSECONDS_PER_SECOND;
         break;
       }
@@ -208,7 +221,7 @@ export const When = {
     const seconds = When.bigint(timestamp.seconds);
     const nanos = When.integer(timestamp.nanos);
     if (nanos < 0 || nanos >= 1_000_000_000)
-      throw new RangeError("Timestamp nanos must be within 0..999999999");
+      throw new InvalidTemporalValue("Timestamp nanos must be within 0..999999999");
     return When.checkedEpoch(seconds * NANOSECONDS_PER_SECOND + BigInt(nanos));
   },
 
@@ -223,7 +236,7 @@ export const When = {
       epoch < TIMESTAMP_MIN_SECONDS * NANOSECONDS_PER_SECOND ||
       epoch > TIMESTAMP_MAX_SECONDS * NANOSECONDS_PER_SECOND + 999_999_999n
     )
-      throw new RangeError("Timestamp is outside the valid range");
+      throw new InvalidTemporalValue("Timestamp is outside the valid range");
     return epoch;
   },
 
@@ -276,7 +289,7 @@ export const When = {
     const second = When.integer(secondValue);
     const nano = When.integer(nanoValue);
     if (!When.validLocal(year, month, day, hour, minute, second, nano))
-      throw new RangeError("Invalid local date-time");
+      throw new InvalidTemporalValue("Invalid local date-time");
     return (
       (When.daysFromCivil(year, month, day) * 86_400n +
         BigInt(hour * 3600 + minute * 60 + second)) *
@@ -327,7 +340,7 @@ export const When = {
     const zoneValue = When.object(value.zone).value;
     const zone = typeof zoneValue === "string" ? zoneValue : "";
     if (zone.length === 0 || !ZONE_IDENTIFIER.test(zone))
-      throw new RangeError("Invalid zoned date-time");
+      throw new InvalidTemporalValue("Invalid zoned date-time");
     try {
       return Temporal.ZonedDateTime.from(
         {
@@ -344,8 +357,9 @@ export const When = {
         },
         { disambiguation: "compatible" },
       ).epochNanoseconds;
-    } catch {
-      throw new RangeError("Invalid zoned date-time");
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new InvalidTemporalValue("Invalid zoned date-time");
     }
   },
 
@@ -392,7 +406,8 @@ export const When = {
    */
   object(value: unknown): Record<string, unknown> {
     if (value === undefined) return {};
-    if (!value || typeof value !== "object") throw new RangeError("Missing temporal value");
+    if (!value || typeof value !== "object")
+      throw new InvalidTemporalValue("Missing temporal value");
     return value as Record<string, unknown>;
   },
 
@@ -404,7 +419,8 @@ export const When = {
    */
   integer(value: unknown): number {
     const result = Number(value ?? 0);
-    if (!Number.isInteger(result)) throw new RangeError("Expected an integer temporal component");
+    if (!Number.isInteger(result))
+      throw new InvalidTemporalValue("Expected an integer temporal component");
     return result;
   },
 
@@ -415,10 +431,13 @@ export const When = {
    * @returns The converted bigint seconds value.
    */
   bigint(value: unknown): bigint {
+    if (typeof value !== "bigint" && typeof value !== "number" && typeof value !== "string")
+      throw new InvalidTemporalValue("Expected timestamp seconds");
     try {
-      return BigInt(value as bigint | number | string);
-    } catch {
-      throw new RangeError("Expected timestamp seconds");
+      return BigInt(value);
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+      throw new InvalidTemporalValue("Expected timestamp seconds");
     }
   },
 

@@ -30,7 +30,7 @@ import {
 } from "node:fs";
 import { constants } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, matchesGlob, relative, resolve } from "node:path";
+import { basename, dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
@@ -43,7 +43,6 @@ import { ModelGraph, type ResolvedModel, type ResolvedModelGraph } from "../mode
 import { ManifestFile, type ManifestFileOperations } from "../io/atomic-manifest.js";
 import { generatedSource, normalizeGeneratedTree } from "./generated-source-policy.js";
 import { assertSourceViewCurrent, modelSourceView, writeViewRecord } from "./source-view.js";
-import type { ModelSourceView } from "./source-view.js";
 import { StandaloneModelFreshness } from "./standalone-model-freshness.js";
 import { LegacyVisibilityWarning } from "./legacy-visibility-warning.js";
 
@@ -85,25 +84,6 @@ export interface GenerationOperations {
     output: string,
     owned: readonly string[],
     packageName: string,
-    runner?: SubprocessRunner,
-  ) => void;
-
-  /**
-   * Executes interface companion generation after primary Buf generation succeeds.
-   *
-   * @param moduleRoot The temporary Buf module root.
-   * @param output The temporary generated-output directory.
-   * @param owned The package-relative Proto paths to generate.
-   * @param packageName The owning model package name.
-   * @param sourceView The bounded authored-source and staged-output compiler view.
-   * @param runner The optional subprocess runner.
-   */
-  readonly runInterfacePhase?: (
-    moduleRoot: string,
-    output: string,
-    owned: readonly string[],
-    packageName: string,
-    sourceView: ModelSourceView,
     runner?: SubprocessRunner,
   ) => void;
 
@@ -633,7 +613,6 @@ const protoGeneration = Object.freeze({
       operations.runProcess,
     );
     const warnings = protoGeneration.modelWarnings(stage, manifest);
-    protoGeneration.emitCompanions(stage, manifest);
     protoGeneration.assertCompanionRuntimeDependencies(packageRoot, config.packageName, output);
     (operations.rewriteImports ?? protoGeneration.rewriteDependencyImports)(
       output,
@@ -688,26 +667,6 @@ const protoGeneration = Object.freeze({
       readFileSync(descriptorPath),
       join(stage.sourceView.packageRoot, stage.config.protoRoot),
       manifest.protoFiles,
-    );
-  },
-
-  /**
-   * Writes interface companions through the configured process seam.
-   *
-   * @param stage Staged generation state.
-   * @param manifest Package manifest.
-   */
-  emitCompanions(stage: ModelGenerationStage, manifest: ProtoManifest): void {
-    const { config, operations, moduleRoot, output, sourceView } = stage;
-    const runInterfacePhase = operations.runInterfacePhase;
-    if (runInterfacePhase === undefined) return;
-    runInterfacePhase(
-      moduleRoot,
-      output,
-      manifest.protoFiles,
-      config.packageName,
-      sourceView,
-      operations.runProcess,
     );
   },
 
@@ -1014,7 +973,10 @@ const protoGeneration = Object.freeze({
     output: string,
   ): void {
     const files = protoGeneration.files(output);
-    const interfaces = files.some((file) => file.includes("/interfaces/") && file.endsWith(".ts"));
+    const interfaceRoot = join(output, "interfaces") + sep;
+    const interfaces = files.some(
+      (file) => file.startsWith(interfaceRoot) && file.endsWith(".ts") && !file.endsWith("_pb.ts"),
+    );
     const rejections = files.some((file) => file.endsWith("rejections.ts"));
     const queries = files.some(
       (file) => file.endsWith("_query.ts") || file.endsWith("_app_query.ts"),
@@ -1163,7 +1125,7 @@ const protoGeneration = Object.freeze({
    */
   assertBufResult(
     packageName: string,
-    phase: "generation" | "interface generation" | "validation",
+    phase: "generation" | "validation",
     result: SpawnSyncReturns<string>,
   ): void {
     if (result.error !== undefined) {

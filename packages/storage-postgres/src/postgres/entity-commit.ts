@@ -312,7 +312,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       return Promise.reject(new PostgresStorageOperationError("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.entity, entityId as I);
-      const next = AgentAttributes.snapshot(attributes);
+      const next = AgentAttributes.copy(attributes);
       AgentAttributes.requireIdentity(next, key);
       const records = this.agentRecords();
       const storage = records.attributes;

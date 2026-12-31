@@ -170,9 +170,9 @@ export interface EntityCommitStorage {
 
   /**
    * Replaces the complete active Agent record by its typed Entity ID.
-   * Captures the supplied record before provider I/O so later caller changes do not affect it.
+   * Validates the supplied record and captures it before provider I/O.
    * @param entityId Typed Agent identifier.
-   * @param attributes Complete validated active Agent record.
+   * @param attributes Complete active Agent record.
    * @returns Completion after the active record is stored.
    */
   writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void>;

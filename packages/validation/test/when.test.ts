@@ -166,11 +166,13 @@ describe("(when) time validation", () => {
     expect(violations[0]?.message?.withPlaceholders).not.toBe("ignored");
   });
 
-  it("throws for malformed timestamp and zoned temporal values", () => {
-    expect(() =>
-      validate(TimeValidationSchema, temporalMessage({ whenPastTimestamp: { nanos: -1 } })),
-    ).toThrow(RangeError);
-    expect(() =>
+  it("reports malformed timestamp and zoned temporal values at their fields", () => {
+    expect(
+      validate(TimeValidationSchema, temporalMessage({ whenPastTimestamp: { nanos: -1 } })).map(
+        (violation) => violation.fieldPath?.fieldName,
+      ),
+    ).toEqual([["when_past_timestamp"]]);
+    expect(
       validate(
         TimeValidationSchema,
         temporalMessage({
@@ -179,8 +181,28 @@ describe("(when) time validation", () => {
             zone: { value: "No/Such_Zone" },
           },
         }),
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["past_zoned_date_time"]]);
+  });
+
+  it("reports malformed collection members without packing or exposing their values", () => {
+    const violations = validate(
+      TimeValidationSchema,
+      temporalMessage({
+        whenFutureTimestamps: [{ seconds: 0n, nanos: -1 }],
+        whenPastTimestampByName: { bad: { seconds: 1n, nanos: 1_000_000_000 } },
+      }),
+    );
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["when_future_timestamps"],
+      ["when_past_timestamp_by_name"],
+    ]);
+    expect(violations.every((violation) => violation.fieldValue === undefined)).toBe(true);
+    expect(
+      violations.every(
+        (violation) => violation.message?.placeholderValue["field.value"] === undefined,
       ),
-    ).toThrow(RangeError);
+    ).toBe(true);
   });
 
   it("uses the system clock after test injection is reset", () => {
@@ -197,12 +219,12 @@ describe("(when) time validation", () => {
         temporalMessage({ futureDate: { year: 2024, month: 2, day: 29 } }),
       ),
     ).toEqual([]);
-    expect(() =>
+    expect(
       validate(
         TimeValidationSchema,
         temporalMessage({ futureDate: { year: 2023, month: 2, day: 29 } }),
-      ),
-    ).toThrow(RangeError);
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["future_date"]]);
   });
 });
 

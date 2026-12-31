@@ -47,7 +47,10 @@ import { describe, it, expect } from "vitest";
  */
 
 import { create } from "@bufbuild/protobuf";
-import { validate } from "../src/index.js";
+import { validate, ValidationConfigurationError, Violations } from "../src/index.js";
+import { Pattern } from "../src/options/pattern.js";
+import { ValidationContext } from "../src/violation/contract.js";
+import { PatternOptionSchema } from "@spine-event-engine/proto/generated/spine/options_pb.js";
 
 import {
   PatternValidationSchema,
@@ -57,6 +60,67 @@ import {
 } from "../test-fixtures/generated/test_pattern_types_pb.js";
 
 describe("Pattern Field Validation", () => {
+  describe("Pattern option contract", () => {
+    const schema = PatternValidationSchema;
+    const field = schema.field.alphaField;
+
+    it("requires a full match unless partial_match is enabled", () => {
+      const option = create(PatternOptionSchema, { regex: "[0-9]{5}" });
+      const full = Pattern.compile(option, schema, field);
+      const partial = Pattern.compile(
+        create(PatternOptionSchema, { regex: "[0-9]{5}", modifier: { partialMatch: true } }),
+        schema,
+        field,
+      );
+
+      expect(full.test("12345")).toBe(true);
+      expect(full.test("abc12345xyz")).toBe(false);
+      expect(partial.test("abc12345xyz")).toBe(true);
+    });
+
+    it("does not let multiline anchors turn a line match into a full match", () => {
+      const expression = Pattern.compile(
+        create(PatternOptionSchema, { regex: "^yes$", modifier: { multiline: true } }),
+        schema,
+        field,
+      );
+
+      expect(expression.test("no\nyes")).toBe(false);
+      expect(expression.test("yes")).toBe(true);
+    });
+
+    it("reports an invalid expression as invalid option configuration", () => {
+      expect(() =>
+        Pattern.compile(create(PatternOptionSchema, { regex: "[" }), schema, field),
+      ).toThrow(
+        expect.objectContaining({
+          code: "INVALID_OPTION_VALUE",
+          option: "pattern",
+          typeName: schema.typeName,
+          fieldPath: [field.name],
+        }) satisfies Partial<ValidationConfigurationError>,
+      );
+    });
+
+    it("supplies pattern and modifier placeholders in the diagnostic", () => {
+      const option = create(PatternOptionSchema, {
+        regex: "[0-9]{5}",
+        modifier: { caseInsensitive: true, partialMatch: true },
+        errorMsg: "Expected ${regex.pattern} ${regex.modifiers}, received ${field.value}.",
+      });
+      const violation = Pattern.violation(ValidationContext.create(schema), field, "abc", option);
+
+      expect(violation.message?.placeholderValue).toMatchObject({
+        "regex.pattern": "[0-9]{5}",
+        "regex.modifiers": "[case_insensitive, partial_match]",
+        "field.value": "abc",
+      });
+      expect(Violations.formatMessage(violation)).toBe(
+        "Expected [0-9]{5} [case_insensitive, partial_match], received abc.",
+      );
+    });
+  });
+
   describe("Single Pattern Fields", () => {
     it("should validate alpha-only field", () => {
       const valid = create(PatternValidationSchema, {

@@ -13,6 +13,7 @@
  */
 
 import { create, equals, type Message } from "@bufbuild/protobuf";
+import * as AgentRecords from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createHash } from "node:crypto";
 import { AiModel, AiRegistry, Mcp, ModelRef } from "@spine-event-engine/ai";
@@ -64,7 +65,6 @@ import type {
   AgentHistoryStorageInput,
 } from "@spine-event-engine/storage/provider";
 import {
-  AgentAttributes,
   type EntityCommitStorage,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
@@ -319,7 +319,10 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
       conversation: { value: "pending-conversation" },
       whenRequested: create(TimestampSchema, { seconds: 1n }),
     });
-    await storage.writeAgentAttributes(id, AgentAttributes.record(agent, [], [call]));
+    await storage.writeAgentAttributes(
+      id,
+      create(AgentRecords.ActiveAgentRecordSchema, { agent, pendingModelCalls: [call] }),
+    );
     this.savedSeed = call;
   }
 

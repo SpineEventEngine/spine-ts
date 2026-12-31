@@ -44,114 +44,132 @@
  * The `(pattern)` option validates that a string field matches a given regular expression.
  */
 
-import type { DescMessage, Message } from "@bufbuild/protobuf";
-import { hasOption, getOption, create, ScalarType } from "@bufbuild/protobuf";
+import type { DescField, DescMessage, Message } from "@bufbuild/protobuf";
+import { hasOption, getOption, ScalarType } from "@bufbuild/protobuf";
 import type { ConstraintViolation } from "@spine-event-engine/proto";
-import { ConstraintViolationSchema } from "@spine-event-engine/proto";
-import { FieldPathSchema } from "@spine-event-engine/proto";
-import { TemplateStringSchema } from "@spine-event-engine/proto";
+import {
+  default_message,
+  PatternOptionSchema,
+  type PatternOption,
+} from "@spine-event-engine/proto/generated/spine/options_pb.js";
 import { ValidationOptions } from "./registry.js";
-import { MessageFields } from "../violation/contract.js";
-import type { PatternOption } from "@spine-event-engine/proto/generated/spine/options_pb.js";
+import { ValidationConfigurationError } from "./configuration-error.js";
+import { MessageFields, ValidationContext, ViolationFactory } from "../violation/contract.js";
+
+// Only declarations are cached. Every message value is checked against the expression.
+const expressions = new WeakMap<DescField, RegExp>();
 
 /**
  * Validates fields configured with the `(pattern)` option.
  */
 export const Pattern = {
   /**
-   * Creates the `(pattern)` violation representation for a failing field value.
+   * Checks one field using its regular expression and match mode.
    *
-   * @param typeName Type name reported by the violation.
-   * @param fieldName Failing field name.
-   * @param fieldValue String value that failed the expression.
-   * @param violationMessage Custom or default pattern message.
-   * @returns A pattern-specific constraint violation.
-   */
-  createViolation(
-    typeName: string,
-    fieldName: string,
-    fieldValue: unknown,
-    violationMessage: string,
-  ): ConstraintViolation {
-    return create(ConstraintViolationSchema, {
-      typeName,
-      fieldPath: create(FieldPathSchema, {
-        fieldName: [fieldName],
-      }),
-      fieldValue: undefined,
-      message: create(TemplateStringSchema, {
-        withPlaceholders: violationMessage,
-        placeholderValue: {
-          field: fieldName,
-          value: typeof fieldValue === "string" ? fieldValue : "",
-        },
-      }),
-      msgFormat: "",
-      param: [],
-      violation: [],
-    });
-  },
-
-  /**
-   * Tests a string against a configured regular expression.
-   *
-   * @param value Candidate string to test.
-   * @param regex Compiled expression from the option.
-   * @param patternOption Pattern configuration defining inversion and message.
-   * @returns Whether the candidate string satisfies the option.
-   */
-  validateValue(value: string, regex: string, patternOption: PatternOption): boolean {
-    if (typeof value !== "string") return false;
-    try {
-      const modifier = patternOption.modifier;
-      const flags = [
-        modifier?.caseInsensitive ? "i" : "",
-        modifier?.multiline ? "m" : "",
-        modifier?.dotAll ? "s" : "",
-        modifier?.unicode ? "u" : "",
-      ].join("");
-      return new RegExp(regex, flags).test(value);
-    } catch (error) {
-      (globalThis as { console?: { error: (...args: unknown[]) => void } }).console?.error(
-        `Invalid regex pattern: ${regex}`,
-        error,
-      );
-      return false;
-    }
-  },
-
-  /**
-   * Applies `(pattern)` expressions to configured string fields in a message.
-   *
-   * @param schema Descriptor containing pattern-configured fields.
+   * @param context Root type and path carried into diagnostics.
+   * @param schema Descriptor containing the field.
    * @param message Candidate message supplying string values.
+   * @param field String field declaring `(pattern)`.
    * @param violations Collection receiving pattern diagnostics.
    */
-  validate(schema: DescMessage, message: Message, violations: ConstraintViolation[]): void {
-    const patternOption = ValidationOptions.get("pattern");
-
-    for (const field of schema.fields) {
-      if (!hasOption(field, patternOption)) continue;
-      const patternValue = getOption(field, patternOption);
-      const regex = patternValue.regex;
-      const errorMsg =
-        patternValue.errorMsg || `The string must match the regular expression \`${regex}\`.`;
-      const fieldValue = MessageFields.read(message, field);
-      const entries: [string, unknown][] =
-        field.fieldKind === "list" && Array.isArray(fieldValue)
-          ? fieldValue.map((value, index) => [`${field.name}[${String(index)}]`, value])
-          : field.fieldKind === "scalar" && field.scalar === ScalarType.STRING
-            ? [[field.name, fieldValue]]
-            : [];
-      for (const [name, value] of entries) {
-        if (
-          typeof value !== "string" ||
-          (value === "" && field.fieldKind !== "list") ||
-          Pattern.validateValue(value, regex, patternValue)
-        )
-          continue;
-        violations.push(Pattern.createViolation(schema.typeName, name, value, errorMsg));
-      }
+  validate(
+    context: ValidationContext,
+    schema: DescMessage,
+    message: Message,
+    field: DescField,
+    violations: ConstraintViolation[],
+  ): void {
+    const extension = ValidationOptions.get("pattern");
+    if (!hasOption(field, extension)) return;
+    const option = getOption(field, extension);
+    let expression = expressions.get(field);
+    if (expression === undefined) {
+      expression = Pattern.compile(option, schema, field);
+      expressions.set(field, expression);
     }
+    const fieldValue = MessageFields.read(message, field);
+    const values = field.fieldKind === "list" ? fieldValue : [fieldValue];
+    if (!Array.isArray(values)) return;
+    for (const value of values) {
+      if (typeof value !== "string" || (value === "" && field.fieldKind !== "list")) continue;
+      if (expression.test(value)) continue;
+      violations.push(Pattern.violation(context, field, value, option));
+    }
+  },
+
+  /**
+   * Compiles the configured expression, requiring a full match by default.
+   *
+   * @param option Pattern declaration and modifiers.
+   * @param schema Descriptor reporting an invalid declaration.
+   * @param field Field reporting an invalid declaration.
+   * @returns A compiled regular expression for the field.
+   */
+  compile(option: PatternOption, schema: DescMessage, field: DescField): RegExp {
+    const kind = field.fieldKind;
+    if ((kind !== "scalar" && kind !== "list") || field.scalar !== ScalarType.STRING)
+      throw new ValidationConfigurationError({
+        code: "UNSUPPORTED_OPTION_TARGET",
+        option: "pattern",
+        typeName: schema.typeName,
+        fieldPath: [field.name],
+      });
+
+    const modifier = option.modifier;
+    const flags = [
+      modifier?.caseInsensitive ? "i" : "",
+      modifier?.multiline ? "m" : "",
+      modifier?.dotAll ? "s" : "",
+      modifier?.unicode ? "u" : "",
+    ].join("");
+    const source = modifier?.partialMatch
+      ? option.regex
+      : `(?<![\\s\\S])(?:${option.regex})(?![\\s\\S])`;
+    try {
+      // Check the declaration before wrapping it, since a wrapper can complete malformed syntax.
+      if (!modifier?.partialMatch) new RegExp(option.regex, flags);
+      return new RegExp(source, flags);
+    } catch (cause) {
+      throw new ValidationConfigurationError({
+        code: "INVALID_OPTION_VALUE",
+        option: "pattern",
+        typeName: schema.typeName,
+        fieldPath: [field.name],
+        cause,
+      });
+    }
+  },
+
+  /**
+   * Describes one string value rejected by a pattern.
+   *
+   * @param context Root type and path carried into the diagnostic.
+   * @param field Field whose value failed the expression.
+   * @param value Rejected string value.
+   * @param option Pattern declaration supplying the message and placeholders.
+   * @returns A pattern constraint violation.
+   */
+  violation(
+    context: ValidationContext,
+    field: DescField,
+    value: string,
+    option: PatternOption,
+  ): ConstraintViolation {
+    const modifier = option.modifier;
+    const names = [
+      modifier?.dotAll ? "dot_all" : undefined,
+      modifier?.caseInsensitive ? "case_insensitive" : undefined,
+      modifier?.multiline ? "multiline" : undefined,
+      modifier?.unicode ? "unicode" : undefined,
+      modifier?.partialMatch ? "partial_match" : undefined,
+    ].filter((name) => name !== undefined);
+    return ViolationFactory.create(context.atField(field), field, value, {
+      customMessage: option.errorMsg,
+      defaultMessage: getOption(PatternOptionSchema, default_message),
+      placeholders: {
+        "regex.pattern": option.regex,
+        "regex.modifiers": names.length ? `[${names.join(", ")}]` : "[]",
+      },
+    });
   },
 } as const;

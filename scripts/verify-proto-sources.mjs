@@ -152,7 +152,7 @@ const typeNameContractEdits = Object.freeze({
 });
 
 /**
- * Restores upstream bytes from the exact approved TargetFilters delta.
+ * Restores upstream bytes by reversing the approved edits for this Proto source.
  *
  * @param source Manifest entry with optional local adaptation.
  * @param contents Local Proto source bytes.

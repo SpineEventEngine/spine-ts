@@ -139,19 +139,6 @@ export const Distinct = {
   },
 
   /**
-   * Applies `(distinct)` validation to every field in a message descriptor.
-   *
-   * @param schema Descriptor whose fields are inspected for `(distinct)`.
-   * @param message Candidate message supplying collection values.
-   * @param violations Mutable collection receiving duplicate diagnostics.
-   */
-  validateAll(schema: DescMessage, message: Message, violations: ConstraintViolation[]): void {
-    const context = new ValidationContext(schema.typeName);
-    for (const field of schema.fields)
-      Distinct.validate(context, schema, message, field, violations);
-  },
-
-  /**
    * Extracts comparable elements from a list or map field value.
    *
    * @param field Collection descriptor that determines list or map handling.

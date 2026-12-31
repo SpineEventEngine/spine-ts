@@ -85,14 +85,18 @@ export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportRe
  * @param entityId Typed Agent identifier.
  * @param preferences Complete selected models.
  * @param pending Complete pending model calls.
- * @returns Validated detached attributes record.
+ * @returns Complete attributes record.
  */
 export function agentAttributes(
   entityId: SupportReplyAgentId,
   preferences: readonly ModelPreference[] = [],
   pending: readonly ModelCall[] = [],
 ): ActiveAgentRecord {
-  return AgentAttributes.record(AgentAttributes.id(entityInput(), entityId), preferences, pending);
+  return create(ActiveAgentRecordSchema, {
+    agent: AgentAttributes.id(entityInput(), entityId),
+    modelPreferences: [...preferences],
+    pendingModelCalls: [...pending],
+  });
 }
 
 /**

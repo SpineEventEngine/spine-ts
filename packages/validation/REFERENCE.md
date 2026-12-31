@@ -34,7 +34,9 @@ fully qualified Protobuf type name. Equivalent descriptors use the same rules.
 Registrations accumulate and apply to every validation of that schema. The
 object's `validate(message, context)` returns an array of `DetectedViolation`
 instances. `FieldViolation` takes a `TemplateString`, a relative `FieldPath`,
-and an optional value. `MessageViolation` takes a `TemplateString`. The
+and an optional value. For a list or map, pass a single offending member.
+Omit the value for a rule about the whole collection, such as its size.
+`MessageViolation` takes a `TemplateString`. The
 registry attaches the parent path and root type during conversion to
 `ConstraintViolation`.
 
@@ -43,18 +45,24 @@ an unresolved singular `Any` field, or `undefined`. It reads the lookup result
 from the current traversal, including when a rule uses an equivalent field
 descriptor. A failed validator is logged and contributes an
 empty array. Other validators and built-in checks continue.
+In `Validator 2 for X failed with TypeError.`, `2` is the registration number
+for type `X`, counting from one and including framework validators. The log
+omits the exception message because it can contain field values.
 
 The internal `./spi/schema-rules` entrypoint exports `SchemaRules`. Core calls
 `SchemaRules.register(onSchema)` once to install its convention callback. The
 callback runs once per fully qualified type name, before validators for a root or recursively
 checked nested message. `SchemaRules.supportsRequired(field)` and
-`SchemaRules.checkRequiredValue(message, field)` use the same value rule as
-explicit `(required)`. Explicit `required = false` prevents an implicit requirement.
+`SchemaRules.checkRequiredValue(message, field)` implement the explicit
+`(required)` rule. Core uses this rule for implicit IDs except for a present
+integer wrapper holding zero.
 
 Core recognizes Commands by the file name `commands.proto` or
 `*_commands.proto` and Entity states by `(entity)`. For these messages the
 first declared field is implicitly required if its type supports that rule.
-An empty string ID fails. The integer ID `0` is valid. An explicit
+An empty string ID fails. An integer ID can be `0`, including an integer
+wrapper such as `Int32Value` with value `0`. An explicit `(required) = true`
+on that wrapper rejects `0` as its default value. An explicit
 `(required) = false` disables the implicit rule for that field.
 
 The value check supports messages, enums, strings, bytes, lists and maps.
@@ -72,6 +80,12 @@ Unknown `Any` types are allowed by the general rule. Field paths use
 Proto names and omit list indexes and map keys. A required list or map with
 one or more invalid members yields one violation at the collection field.
 
+By default, `(pattern)` matches the entire string. For example, `[0-9]{5}`
+accepts `12345` and rejects `abc12345xyz`. Set `modifier.partial_match` to
+allow a match within a longer string. A malformed expression is a configuration
+error.
+
 `(when)` uses the shared `@spine-event-engine/time` provider and compares
-timestamps with nanosecond precision. Registry validator exceptions are logged
-and do not become input violations.
+timestamps with nanosecond precision. Invalid input such as month 13 produces
+a violation at the affected field. A broken clock or an invalid option
+declaration is a runtime or configuration error.

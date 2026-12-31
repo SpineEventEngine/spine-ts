@@ -275,3 +275,12 @@ approved decisions and the implementation.
 - prose_close, documentation_reviewer, gpt-6-luna medium.
 - style_close, style_maintainability_reviewer, gpt-6-sol medium.
 - release_security, security_reviewer, gpt-6-sol high, at release readiness.
+
+The additional foundation checks cover the semantics and overhead of pattern
+validation, Struct presence, invalid date values and the published API text.
+Retain the assigned implementation profiles for generation, Agent history and
+storage. The explicit gpt-6-sol medium pattern_rules implementer handles the
+pattern contract and removal of the obsolete descriptor adapter. date_rules
+uses the same explicit profile for invalid input dates. Root checks presence
+and documentation. Rechecks use clean contexts and two passes under the same
+specialist profiles (behavior_final, api_final, text_final).

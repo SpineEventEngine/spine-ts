@@ -102,7 +102,9 @@ typed same-directory rejection companion. An eligible Entity state gets a
 same-directory `_query.ts` companion. Either companion imports core at runtime,
 so the model must declare `@spine-event-engine/core` in its direct runtime
 `package.json` dependencies when either is generated. Models with neither
-companion do not need this dependency for generation.
+companion do not need this dependency for generation. Interface companions
+import `MessageInterfaces` at runtime. Declare `@spine-event-engine/base` in
+the model's direct runtime dependencies when generating them.
 
 Entity schemas retain their original export name and additionally export a
 type under that name. The type checks the identifier and Entity kind in class

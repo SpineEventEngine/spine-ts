@@ -62,7 +62,7 @@ import { Distinct } from "../options/distinct.js";
 import { NestedValidation } from "../options/validate.js";
 import { Goes } from "../options/goes.js";
 import { Choice } from "../options/choice.js";
-import { ValidationOrchestration, type FieldValidator } from "./orchestration.js";
+import type { FieldValidator } from "./orchestration.js";
 import { MessageFields, ValidationContext } from "../violation/contract.js";
 import { ValidationOptions } from "../options/registry.js";
 import { ValidatorRegistry } from "../registry/validator-registry.js";
@@ -83,9 +83,20 @@ const fieldValidators: readonly FieldValidator[] = [
       Required.validate(context, schema, message, field, violations);
     },
   },
-  ValidationOrchestration.adaptAllFieldsValidator((schema, message, violations) => {
-    Pattern.validate(schema, message, violations);
-  }),
+  {
+    /**
+     * Applies `(pattern)` to the current field.
+     *
+     * @param context Violation location for the validated message.
+     * @param schema Descriptor containing the field.
+     * @param message Candidate message being validated.
+     * @param field Current field descriptor.
+     * @param violations Collection receiving validation failures.
+     */
+    validate(context, schema, message, field, violations) {
+      Pattern.validate(context, schema, message, field, violations);
+    },
+  },
   {
     /**
      * Applies `(min)` and `(max)` to the current field.
@@ -206,8 +217,7 @@ export type { FieldPath } from "@spine-event-engine/proto";
  * Validators using the standard `ConstraintViolation` structure retain the root entry type, a complete path of
  * Proto field names, and a descriptor-packed offending value when one exists.
  * Their diagnostic is always present; an option without a custom or default
- * message produces an empty template string. `(pattern)` diagnostics use its
- * documented pattern-specific representation; see the package validation contract for details.
+ * message produces an empty template string.
  *
  * Currently supported validation options:
  * - `(required)` — validates supported presence targets

@@ -384,7 +384,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     if (!this.#open) return Promise.reject(new Error("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.input, entityId);
-      const next = AgentAttributes.snapshot(attributes);
+      const next = AgentAttributes.checked(attributes);
       AgentAttributes.requireIdentity(next, key);
       await this.activeAgentRows().write(next);
     });

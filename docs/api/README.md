@@ -312,10 +312,10 @@ dispatcher adapters that execute aggregate command assignees in framework
 transactions and execute projection subscribers. Aggregate command execution
 requires `command.id` so produced events can carry a contract-valid command
 origin; missing IDs reject before
-mutation or storage. Aggregate execution commits traceability and current state
-before attempting one outgoing Event bus handoff. The bus handoff awaits
-recipient Inbox writes; a publication failure is contained and reported without
-rerunning a successful Command. Generated entity-class assembly creates default repositories
+mutation or storage. The Aggregate repository writes the current state and
+then the enabled state and Event histories. After the Spine transaction ends,
+EventBus stores each emitted Event before routing it to recipient Inboxes.
+A publication failure is reported without rerunning the successful Command. Generated entity-class assembly creates default repositories
 through an Application containing a Bounded Context builder with `add(EntityClass)`,
 after importing the generated bootstrap. This
 implementation does not invoke query handlers, run durable delivery catch-up, expose a
@@ -367,8 +367,8 @@ Event route uses a compatible producer ID, then a compatible first field.
 A packed enum producer ID carries only a member name and number, so it cannot
 show which enum declared it. A producer ID of `-1` cannot identify a `uint64`
 Entity. In both cases the route uses the Event's first field if its type matches.
-See the [server reference example](../../packages/server/REFERENCE.md#message-valued-entity-ids).
 Otherwise the application must specify a route.
+See the [server reference example](../../packages/server/REFERENCE.md#message-valued-entity-ids).
 The repository loads the Process Manager from its storage. After saving the
 result, it posts returned Commands and emits domain Events.
 

@@ -51,8 +51,10 @@ and descriptor. Treat returned messages as read-only and clone before editing.
 
 ## String conversion
 
-`Stringifiers.forMessage(schema)` uses compact Proto JSON. Conversion of a
-message containing `Any` uses `KnownTypes.descriptors()` to expand the payload.
+The default `Stringifiers.forMessage(schema)` converter uses compact Proto JSON.
+It consults the linked application catalog on every conversion, even for
+messages without `Any` fields. For `Any` it uses `KnownTypes.descriptors()`
+to expand the payload.
 `Stringifiers.forField(field)` supports singular scalar, enum, bytes and message
 fields. It rejects lists and maps. Numeric text is canonical and range checked.
 A `StringifierRegistry` adds or replaces a message converter and otherwise uses

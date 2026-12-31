@@ -589,9 +589,8 @@ observe it. When posting fails, the internal signal publisher logs and contains
 the failure, the command client is not notified, and no retry is currently
 promised. Managed aggregate command handlers use
 `EntityTransaction.commit()` to validate the final state whenever the Version
-advances. When
-that transaction is rejected, repository execution raises a validation error
-before traceability events or latest state are stored. If it escapes command
+advances. If validation fails, the repository reports the error before
+writing the current state or either history. If it escapes command
 service processing, the service maps it to
 `COMMAND_STATE_TRANSITION_VALIDATION_FAILED` with packed `ValidationError`
 details. Ordinary Entity Inbox reception instead passes the post-handler error to
@@ -724,9 +723,9 @@ return independently closeable handles, and clone stored values so later caller
 mutation cannot affect stored records. Payloads must remain cloneable, which
 preserves byte arrays used by packed Protobuf `Any` payloads.
 
-Aggregate latest-state, optional state history, and traceability event-journal
-storage use the shared entity-storage provider seam. Aggregate loading uses the
-latest persisted state; it never reconstructs state by snapshot-plus-replay.
+The Aggregate repository writes the current state first, then the enabled
+state and Event histories. It loads the latest persisted state directly.
+Loading an Aggregate requires no Event replay.
 The framework stores pending and delivered `InboxMessage` records. With remote
 storage, the application worker reads a shard page, calls the handlers and
 sets a retention deadline on each newly delivered message. It sends those

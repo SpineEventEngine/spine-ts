@@ -7,7 +7,10 @@ an npm token. Never add a token fallback.
 2. Run `pnpm verify:release` locally. It audits all dependencies and then the
    production dependencies before building. The PR workflow runs the same
    command, prepares the archives, and transfers them to a fresh Node-only job
-   for an offline publication trial.
+   for an offline publication trial. The PR workflow also tests the packed
+   validation library in Node.js and Chrome. To run this check locally, build
+   the packages, install Chromium with `pnpm --dir examples/message-board/web exec playwright install chromium`
+   and run `pnpm check:validation` from the repository root.
 3. A human merges the pull request.
 4. `publish.yml` runs for the `master` push. It uses npm `11.16.0` to publish
    the tested package archives with OIDC authentication and provenance.
@@ -29,9 +32,9 @@ In npm's UI, configure the GitHub trusted publisher for each package. Use organi
 `SpineEventEngine`, repository `spine-ts`, filename `publish.yml` only,
 environment `gh-actions-environment`, and allowed action `npm publish`.
 
-- `@spine-event-engine/ai`, `@spine-event-engine/ai-vercel-ax`, `@spine-event-engine/auth`, `@spine-event-engine/client-node`, `@spine-event-engine/client-react`, `@spine-event-engine/client-web`, `@spine-event-engine/core`, `@spine-event-engine/delivery-client`
+- `@spine-event-engine/ai`, `@spine-event-engine/ai-vercel-ax`, `@spine-event-engine/auth`, `@spine-event-engine/base`, `@spine-event-engine/client-node`, `@spine-event-engine/client-react`, `@spine-event-engine/client-web`, `@spine-event-engine/core`, `@spine-event-engine/delivery-client`
 - `@spine-event-engine/delivery-server`, `@spine-event-engine/deployment`, `@spine-event-engine/deployment-gce`, `@spine-event-engine/deployment-gke`, `@spine-event-engine/proto`, `@spine-event-engine/proto-tools`
-- `@spine-event-engine/server`, `@spine-event-engine/storage`, `@spine-event-engine/storage-datastore`, `@spine-event-engine/storage-postgres`, `@spine-event-engine/storage-mysql`, `@spine-event-engine/testing`, `@spine-event-engine/transport`
+- `@spine-event-engine/server`, `@spine-event-engine/storage`, `@spine-event-engine/storage-datastore`, `@spine-event-engine/storage-postgres`, `@spine-event-engine/storage-mysql`, `@spine-event-engine/testing`, `@spine-event-engine/time`, `@spine-event-engine/transport`, `@spine-event-engine/validation`
 
 ## Publishing a new package for the first time
 

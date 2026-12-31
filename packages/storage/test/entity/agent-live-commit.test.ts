@@ -39,6 +39,28 @@ import { agentAttributes } from "./agent-live-fixtures.js";
 import { conversation } from "./agent-history-fixtures.js";
 
 describe("independent Agent persistence", () => {
+  it("rejects invalid attributes passed directly to the storage adapter", async () => {
+    const factory = new InMemoryStorageFactory();
+    const layout = sourceEntityInput();
+    const commits = EntityCommitStorageFactories.create(factory, layout);
+    const id = createAgentId();
+    const attributes = agentAttributes(id);
+    const preference = create(ModelPreferenceSchema, {
+      kind: AiModelKind.GENERATION,
+      selection: { case: "inheritRepositoryDefault", value: create(EmptySchema) },
+    });
+    attributes.modelPreferences.push(preference, preference);
+    try {
+      await expect(commits.writeAgentAttributes(id, attributes)).rejects.toThrow(
+        "unique supported kinds",
+      );
+      expect((await commits.readAgentCurrent(id)).attributes).toBeUndefined();
+    } finally {
+      await commits.close();
+      await factory.close();
+    }
+  });
+
   it("captures active attributes before asynchronous storage work", async () => {
     const factory = new InMemoryStorageFactory();
     const layout = sourceEntityInput();

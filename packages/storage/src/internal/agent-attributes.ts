@@ -12,14 +12,9 @@
  * the License.
  */
 
-import { clone, create, type Message } from "@bufbuild/protobuf";
+import { clone, type Message } from "@bufbuild/protobuf";
 import { Validate } from "@spine-event-engine/validation";
-import {
-  AiModelKind,
-  type AgentId,
-  type ModelCall,
-  type ModelPreference,
-} from "@spine-event-engine/proto/agent";
+import { AiModelKind, type AgentId } from "@spine-event-engine/proto/agent";
 import {
   ActiveAgentRecordSchema,
   type ActiveAgentRecord as ProtoActiveAgentRecord,
@@ -66,20 +61,12 @@ interface AgentAttributesAccess {
   text(agent: AgentId): string;
 
   /**
-   * Checks a record received from storage without copying it.
+   * Checks a decoded or prepared record without copying it.
    *
-   * @param record An independently decoded record.
+   * @param record A decoded or prepared record.
    * @returns The same record after successful validation.
    */
   checked(record: ActiveAgentRecord): ActiveAgentRecord;
-
-  /**
-   * Captures a validated record before asynchronous storage access.
-   *
-   * @param record Validated Agent attributes.
-   * @returns An independent copy.
-   */
-  snapshot(record: ActiveAgentRecord): ActiveAgentRecord;
 
   /**
    * Validates and detaches a complete attributes image.
@@ -87,19 +74,6 @@ interface AgentAttributesAccess {
    * @returns Independent validated attributes.
    */
   copy(record: ActiveAgentRecord): ActiveAgentRecord;
-
-  /**
-   * Creates a complete attributes image.
-   * @param agent Complete typed Agent identity.
-   * @param preferences Complete model selections.
-   * @param pending Complete pending model calls.
-   * @returns Detached attributes record.
-   */
-  record(
-    agent: AgentId,
-    preferences: readonly ModelPreference[],
-    pending: readonly ModelCall[],
-  ): ActiveAgentRecord;
 
   /**
    * Verifies the body identity against its bounded physical slot.
@@ -110,7 +84,7 @@ interface AgentAttributesAccess {
 }
 
 /**
- * Captures and compares complete framework-maintained Agent attributes.
+ * Validates and captures complete framework-maintained Agent attributes.
  */
 export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   group: new StorageGroup("spine_agent_attributes"),
@@ -183,44 +157,13 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   },
 
   /**
-   * Captures a validated record before asynchronous storage access.
-   *
-   * @param record Validated Agent attributes.
-   * @returns An independent copy.
-   */
-  snapshot(record: ActiveAgentRecord): ActiveAgentRecord {
-    return clone(ActiveAgentRecordSchema, record);
-  },
-
-  /**
-   * Checks and copies a record when reading shared in-memory data.
+   * Checks and copies a record before asynchronous writes or shared memory reads.
    *
    * @param record Stored or prepared record.
    * @returns An independent validated copy.
    */
   copy(record: ActiveAgentRecord): ActiveAgentRecord {
-    return this.snapshot(this.checked(record));
-  },
-
-  /**
-   * Creates a validated complete attributes image.
-   * @param agent Typed Agent identity.
-   * @param preferences Complete next model selections.
-   * @param pending Complete next pending calls.
-   * @returns Detached record.
-   */
-  record(
-    agent: AgentId,
-    preferences: readonly ModelPreference[],
-    pending: readonly ModelCall[],
-  ): ActiveAgentRecord {
-    return this.copy(
-      create(ActiveAgentRecordSchema, {
-        agent,
-        modelPreferences: [...preferences],
-        pendingModelCalls: [...pending],
-      }),
-    );
+    return clone(ActiveAgentRecordSchema, this.checked(record));
   },
 
   /**

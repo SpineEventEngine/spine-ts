@@ -37,12 +37,11 @@ import {
   BytesValueSchema,
   Int32ValueSchema,
   FileDescriptorProtoSchema,
+  StructSchema,
   StringValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import { validate, ValidationConfigurationError, Violations } from "../src/index.js";
-import { ValidationOrchestration } from "../src/traversal/orchestration.js";
 import { ValidationContext, ViolationFactory } from "../src/violation/contract.js";
-import { ConstraintViolationSchema } from "@spine-event-engine/proto";
 import { TemplateStringSchema } from "@spine-event-engine/proto";
 import {
   AddressSchema,
@@ -85,6 +84,12 @@ describe("ValidationConfigurationError", () => {
 });
 
 describe("validation contract kernel", () => {
+  it("checks Struct fields as JSON objects and preserves the message form inside Value", () => {
+    expect(Presence.hasMessageValue(StructSchema, { theme: "dark" })).toBe(true);
+    expect(Presence.hasMessageValue(StructSchema, {})).toBe(false);
+    expect(Presence.hasMessageValue(StructSchema, create(StructSchema))).toBe(false);
+  });
+
   it("detects unknown message fields in singular, list, and map requirements", () => {
     const field = NestedValidationContainersSchema.field.singular;
     const unknown = fromBinary(LeafSchema, new Uint8Array([0x98, 0x06, 0x01]));
@@ -119,168 +124,6 @@ describe("validation contract kernel", () => {
         }),
       } as never),
     ).toBe("$& $1 $$; ${fieldXvalue}; ${field.value.extra}; done");
-  });
-
-  it("normalizes legacy nested, repeated, and map diagnostics through the common envelope", () => {
-    const message = create(RequiredFieldsSchema, {
-      name: "Ada",
-      tags: ["duplicate"],
-      scores: { primary: 7 },
-    });
-    const violations = [] as ReturnType<typeof ViolationFactory.create>[];
-    const context = ValidationContext.create(RequiredFieldsSchema);
-    const adapter = ValidationOrchestration.adaptAllFieldsValidator((_schema, _message, output) => {
-      output.push(
-        create(ConstraintViolationSchema, {
-          fieldPath: { fieldName: ["tags", "0", "nested"] },
-          message: { withPlaceholders: "Legacy list diagnostic." },
-        }),
-      );
-    });
-
-    adapter.validate(
-      context,
-      RequiredFieldsSchema,
-      message,
-      RequiredFieldsSchema.field.tags,
-      violations,
-      undefined as never,
-    );
-    expect(violations[0]).toMatchObject({
-      typeName: RequiredFieldsSchema.typeName,
-      fieldPath: { fieldName: ["tags", "nested"] },
-      message: { withPlaceholders: "Legacy list diagnostic." },
-    });
-    expect(anyUnpack(defined(violations[0]?.fieldValue), StringValueSchema)?.value).toBe(
-      "duplicate",
-    );
-
-    const mapAdapter = ValidationOrchestration.adaptAllFieldsValidator(
-      (_schema, _message, output) => {
-        output.push(
-          create(ConstraintViolationSchema, {
-            fieldPath: { fieldName: ["scores", "primary", "nested"] },
-          }),
-        );
-      },
-    );
-    mapAdapter.validate(
-      context,
-      RequiredFieldsSchema,
-      message,
-      RequiredFieldsSchema.field.scores,
-      violations,
-      undefined as never,
-    );
-    expect(violations[1]?.fieldPath?.fieldName).toEqual(["scores", "nested"]);
-    expect(anyUnpack(defined(violations[1]?.fieldValue), Int32ValueSchema)?.value).toBe(7);
-  });
-
-  it("resolves bracketed list indexes and keeps only Proto field names in diagnostics", () => {
-    const message = create(RequiredFieldsSchema, { tags: ["first", "second"] });
-    const field = RequiredFieldsSchema.field.tags;
-    const legacy = create(ConstraintViolationSchema, {
-      fieldPath: { fieldName: ["tags[1]", "address", "city"] },
-      message: { withPlaceholders: "Invalid nested value." },
-    });
-    const normalized = ValidationOrchestration.normalize(
-      ValidationContext.create(RequiredFieldsSchema),
-      message,
-      field,
-      legacy,
-    );
-
-    expect(normalized.fieldPath?.fieldName).toEqual(["tags"]);
-    expect(anyUnpack(defined(normalized.fieldValue), StringValueSchema)?.value).toBe("second");
-    expect(normalized.message?.withPlaceholders).toBe("Invalid nested value.");
-  });
-
-  it("keeps nested singular field names and does not invent a missing collection element", () => {
-    const message = create(RequiredFieldsSchema, {
-      address: { city: "Lisbon" },
-      scores: { primary: 7 },
-    });
-    const context = ValidationContext.create(RequiredFieldsSchema);
-    const nested = ValidationOrchestration.normalize(
-      context,
-      message,
-      RequiredFieldsSchema.field.address,
-      create(ConstraintViolationSchema, {
-        fieldPath: { fieldName: ["address", "city"] },
-      }),
-    );
-    const absent = ValidationOrchestration.normalize(
-      context,
-      message,
-      RequiredFieldsSchema.field.scores,
-      create(ConstraintViolationSchema, {
-        fieldPath: { fieldName: ["scores", "absent", "nested"] },
-      }),
-    );
-
-    expect(nested.fieldPath?.fieldName).toEqual(["address", "city"]);
-    expect(anyUnpack(defined(nested.fieldValue), AddressSchema)).toEqual(message.address);
-    expect(absent.fieldPath?.fieldName).toEqual(["scores", "nested"]);
-    expect(absent.fieldValue).toBeUndefined();
-  });
-
-  it("keeps collection paths when a legacy diagnostic omits an element index or map key", () => {
-    const message = create(RequiredFieldsSchema, {
-      tags: ["first", "second"],
-      scores: { primary: 7 },
-    });
-    const context = ValidationContext.create(RequiredFieldsSchema);
-    const diagnostics = [
-      { field: RequiredFieldsSchema.field.tags, path: ["tags"] },
-      { field: RequiredFieldsSchema.field.tags, path: ["other"] },
-      { field: RequiredFieldsSchema.field.scores, path: ["scores"] },
-      { field: RequiredFieldsSchema.field.scores, path: ["scores", "absent"] },
-    ];
-    for (const { field, path } of diagnostics) {
-      const normalized = ValidationOrchestration.normalize(
-        context,
-        message,
-        field,
-        create(ConstraintViolationSchema, { fieldPath: { fieldName: path } }),
-      );
-      expect(normalized.fieldPath?.fieldName).toEqual([field.name]);
-      expect(normalized.fieldValue).toBeUndefined();
-    }
-  });
-
-  it("retains nested message paths and custom placeholders from a legacy diagnostic", () => {
-    const message = create(RequiredFieldsSchema, { address: { city: "Lisbon" } });
-    const normalized = ValidationOrchestration.normalize(
-      ValidationContext.create(RequiredFieldsSchema),
-      message,
-      RequiredFieldsSchema.field.address,
-      create(ConstraintViolationSchema, {
-        fieldPath: { fieldName: ["address", "city"] },
-        message: {
-          withPlaceholders: "City ${custom} rejected.",
-          placeholderValue: { custom: "Lisbon" },
-        },
-      }),
-    );
-    expect(normalized.fieldPath?.fieldName).toEqual(["address", "city"]);
-    expect(normalized.message?.placeholderValue.custom).toBe("Lisbon");
-    expect(anyUnpack(defined(normalized.fieldValue), AddressSchema)).toEqual(message.address);
-  });
-
-  it("normalizes legacy message-level diagnostics without inventing a field value", () => {
-    const violations = [] as ReturnType<typeof ViolationFactory.create>[];
-    ValidationOrchestration.appendMessageViolation(
-      ValidationContext.create(RequiredFieldsSchema),
-      create(ConstraintViolationSchema, {
-        message: { withPlaceholders: "Legacy message diagnostic." },
-      }),
-      violations,
-    );
-
-    expect(violations).toHaveLength(1);
-    expect(violations[0]?.typeName).toBe(RequiredFieldsSchema.typeName);
-    expect(violations[0]?.fieldPath?.fieldName).toEqual([]);
-    expect(violations[0]?.fieldValue).toBeUndefined();
   });
 
   it("keeps the root type and Proto field path while packing a primitive value", () => {

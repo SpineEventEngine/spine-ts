@@ -106,9 +106,6 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
-      '@spine-event-engine/base':
-        specifier: 2.0.0-snapshot.40
-        version: link:../../../packages/base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.40
         version: link:../../../packages/core
@@ -374,9 +371,6 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
-      '@spine-event-engine/base':
-        specifier: 2.0.0-snapshot.40
-        version: link:../../../packages/base
       '@spine-event-engine/example-message-board-model':
         specifier: 2.0.0-snapshot.40
         version: link:../model
@@ -439,9 +433,6 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
-      '@spine-event-engine/base':
-        specifier: 2.0.0-snapshot.40
-        version: link:../../../packages/base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.40
         version: link:../../../packages/core
@@ -458,9 +449,6 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
-      '@spine-event-engine/base':
-        specifier: 2.0.0-snapshot.40
-        version: link:../../../packages/base
       '@spine-event-engine/example-message-board-model':
         specifier: 2.0.0-snapshot.40
         version: link:../model

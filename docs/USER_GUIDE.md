@@ -160,7 +160,9 @@ validation package does not register that convention by itself.
 Core recognizes Commands by the file name `commands.proto` or
 `*_commands.proto` and Entity states by `(entity)`. For these messages the
 first declared field is implicitly required if its type supports that rule.
-An empty string ID fails. The integer ID `0` is valid. An explicit
+An empty string ID fails. An integer ID can be `0`, including an integer
+wrapper such as `Int32Value` with value `0`. An explicit `(required) = true`
+on that wrapper rejects `0` as its default value. An explicit
 `(required) = false` disables the implicit rule for that field.
 
 A field marked `(validate) = true` triggers nested validation. An empty

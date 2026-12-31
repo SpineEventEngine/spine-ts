@@ -61,7 +61,8 @@ export class FieldViolation extends DetectedViolation {
    *
    * @param message Template describing the violated constraint.
    * @param path Field names relative to the registered schema.
-   * @param value Optional offending value for internal diagnostics.
+   * @param value Optional offending value. For a list or map, supply one member
+   *   or omit this argument when reporting the entire collection.
    */
   constructor(message: TemplateString, path: FieldPath, value?: unknown) {
     super(message);

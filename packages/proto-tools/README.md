@@ -122,8 +122,12 @@ file and import it. Raw Proto dependencies without a Spine model manifest use
 plain Protobuf-ES generation.
 
 Packages that generate interface companions or compose a model registry need
-`@spine-event-engine/base` as a direct runtime dependency. Packages that declare
-Entity states need `@spine-event-engine/core` for the generated schema types.
+`@spine-event-engine/base` as a direct runtime dependency. The generated Entity schema
+refers to a type from `@spine-event-engine/core/codegen/entity-state.js` so
+the TypeScript compiler can check the ID and Entity kind. This type reference
+disappears from the compiled JavaScript. Generated query and rejection
+companions also import code from `@spine-event-engine/core` at runtime.
+Declare it as a direct dependency in packages that use these companions.
 
 If an authored Entity still sets `(entity).visibility`, generation prints a
 warning with the Proto filename and line. The setting has no effect at runtime.

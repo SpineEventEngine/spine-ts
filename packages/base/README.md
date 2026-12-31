@@ -47,7 +47,8 @@ const converter = Stringifiers.forMessage(UserIdSchema);
 console.log(metadata.fileName, converter.toString(create(UserIdSchema, { value: "ava" })));
 ```
 
-`Stringifiers` uses compact Proto JSON. `StringifierRegistry` lets an application
+The default `Stringifiers` converter uses compact Proto JSON and requires a
+linked application catalog even for messages without `Any` fields. `StringifierRegistry` lets an application
 register a different reversible mapping for a generated message. Use the same
 mapping when writing a key or column and constructing its query operand.
 

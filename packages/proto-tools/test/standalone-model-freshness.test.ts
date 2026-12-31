@@ -169,7 +169,6 @@ it("reports legacy visibility on generation and an unchanged cache hit", () => {
     warning.mockClear();
     ProtoGeneration.generate(staged, {
       livePackageRoot: root,
-      runInterfacePhase: () => undefined,
     });
     expect(warning).toHaveBeenCalledWith(
       expect.stringContaining(`${join(root, "proto/example.proto")}:7:3: Example`),

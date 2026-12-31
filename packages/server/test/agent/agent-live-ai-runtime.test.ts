@@ -288,6 +288,56 @@ describe("live Agent AI execution", () => {
     ).toBe(false);
   });
 
+  it.each(["success", "failure"] as const)(
+    "rejects a %s outcome after the backend catches a failed reply history write",
+    async (outcome) => {
+      const storageError = new Error("Cannot save the provider reply.");
+      let failed = false;
+      const fixture = await liveGeneration(
+        `T-caught-audit-${outcome}`,
+        async (execution) => {
+          const call = await generationCall(execution);
+          await execution.control.reserveTransport(call.id, 5, 5);
+          try {
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
+            });
+          } catch (error) {
+            expect(error).toBe(storageError);
+          }
+          if (outcome === "success")
+            return { ok: true as const, value: create(ProposedSupportReplySchema) };
+          return {
+            ok: false as const,
+            failure: await execution.control.recordFailure("UNAVAILABLE", false),
+          };
+        },
+        {
+          onAppend: (entries) => {
+            if (
+              !failed &&
+              entries.some(
+                (entry) =>
+                  entry.item.case === "systemEvent" &&
+                  AnyPacker.tryUnpack(entry.item.value.message, CallToModelProviderFinishedSchema),
+              )
+            ) {
+              failed = true;
+              throw storageError;
+            }
+          },
+        },
+      );
+
+      await expect(fixture.invoke()).rejects.toBe(storageError);
+      expect(failed).toBe(true);
+      expect(
+        fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
+      ).toBe(false);
+    },
+  );
+
   it.each(["start", "finish", "failed write"] as const)(
     "waits for an in-progress call %s audit before operation outcome",
     async (phase) => {

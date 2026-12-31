@@ -86,9 +86,11 @@ describe("(when) collection and temporal contract", () => {
       { year: 2024, month: 4, day: 31 },
     ];
     for (const date of invalidDates) {
-      expect(() =>
-        validate(TimeValidationSchema, create(TimeValidationSchema, { futureDate: date })),
-      ).toThrow("Invalid local date-time");
+      expect(
+        validate(TimeValidationSchema, create(TimeValidationSchema, { futureDate: date })).map(
+          (violation) => violation.fieldPath?.fieldName,
+        ),
+      ).toEqual([["future_date"]]);
     }
 
     const invalidTimes = [
@@ -99,14 +101,14 @@ describe("(when) collection and temporal contract", () => {
       { nano: 1_000_000_000 },
     ];
     for (const time of invalidTimes) {
-      expect(() =>
+      expect(
         validate(
           TimeValidationSchema,
           create(TimeValidationSchema, {
             pastDateTime: { date: { year: 2024, month: 1, day: 1 }, time },
           }),
-        ),
-      ).toThrow("Invalid local date-time");
+        ).map((violation) => violation.fieldPath?.fieldName),
+      ).toEqual([["past_date_time"]]);
     }
   });
 
@@ -121,12 +123,12 @@ describe("(when) collection and temporal contract", () => {
         }),
       ),
     ).toEqual([]);
-    expect(() =>
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, { futureDate: { year: 1900, month: 2, day: 29 } }),
-      ),
-    ).toThrow("Invalid local date-time");
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["future_date"]]);
   });
 
   it("reads the clock once per scalar and collection element", () => {
@@ -152,16 +154,26 @@ describe("(when) collection and temporal contract", () => {
     expect(reads).toBe(3);
   });
 
-  it("rejects year and offset ranges and hides unsafe zone input", () => {
+  it("does not report a malformed clock value as a field violation", () => {
+    ValidationClock.set(() => ({ seconds: 0n, nanos: -1 }));
     expect(() =>
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, { whenPastTimestamp: { seconds: 1n } }),
+      ),
+    ).toThrow(RangeError);
+  });
+
+  it("rejects year and offset ranges and hides unsafe zone input", () => {
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, {
           futureDate: { year: 1_000_000_000, month: 1, day: 1 },
         }),
-      ),
-    ).toThrow(RangeError);
-    expect(() =>
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["future_date"]]);
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, {
@@ -170,30 +182,23 @@ describe("(when) collection and temporal contract", () => {
             offset: { amountSeconds: 64_801 },
           },
         }),
-      ),
-    ).toThrow(RangeError);
-    let failures = 0;
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["future_offset_date_time"]]);
     for (const zone of ["x".repeat(256), "America/New_York\nleak"]) {
-      try {
-        validate(
-          TimeValidationSchema,
-          create(TimeValidationSchema, {
-            pastZonedDateTime: {
-              dateTime: { date: { year: 2024, month: 1, day: 1 } },
-              zone: { value: zone },
-            },
-          }),
-        );
-      } catch (error) {
-        failures++;
-        expect(error).toBeInstanceOf(RangeError);
-        expect((error as Error).message).toBe("Invalid zoned date-time");
-        expect((error as Error).message).not.toContain(zone);
-        expect((error as Error & { cause?: unknown }).cause).toBeUndefined();
-        expect(String(error)).not.toContain(zone);
-      }
+      const violations = validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, {
+          pastZonedDateTime: {
+            dateTime: { date: { year: 2024, month: 1, day: 1 } },
+            zone: { value: zone },
+          },
+        }),
+      );
+      expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+        ["past_zoned_date_time"],
+      ]);
+      expect(JSON.stringify(violations)).not.toContain(zone);
     }
-    expect(failures).toBe(2);
   });
 
   it("rejects otherwise-valid Spine years outside the JVM Timestamp instant range", () => {
@@ -204,8 +209,8 @@ describe("(when) collection and temporal contract", () => {
           zone: { value: "America/New_York" },
         },
       });
-    expect(() => validate(TimeValidationSchema, zoned(-999_999_999))).toThrow(RangeError);
-    expect(() => validate(TimeValidationSchema, zoned(999_999_999))).toThrow(RangeError);
+    expect(validate(TimeValidationSchema, zoned(-999_999_999))).toHaveLength(1);
+    expect(validate(TimeValidationSchema, zoned(999_999_999))).toHaveLength(1);
   });
 
   it("accepts JVM Timestamp bounds and rejects seconds outside them", () => {
@@ -219,18 +224,18 @@ describe("(when) collection and temporal contract", () => {
         }),
       ),
     ).toEqual([]);
-    expect(() =>
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, { whenPastTimestamp: { seconds: -62_135_596_801n } }),
-      ),
-    ).toThrow(RangeError);
-    expect(() =>
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["when_past_timestamp"]]);
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, { whenFutureTimestamp: { seconds: 253_402_300_800n } }),
-      ),
-    ).toThrow(RangeError);
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["when_future_timestamp"]]);
   });
 
   it("compares positive and negative offsets against the same instant", () => {
@@ -270,9 +275,9 @@ describe("(when) collection and temporal contract", () => {
       { year: 2024, month: 4, day: 31 },
       { year: 1900, month: 2, day: 29 },
     ]) {
-      expect(() =>
+      expect(
         validate(TimeValidationSchema, create(TimeValidationSchema, { futureDate: date })),
-      ).toThrow(RangeError);
+      ).toHaveLength(1);
     }
     ValidationClock.set(() => ({ seconds: 0n, nanos: 0 }));
     expect(
@@ -281,12 +286,12 @@ describe("(when) collection and temporal contract", () => {
         create(TimeValidationSchema, { futureDate: { year: 2000, month: 2, day: 29 } }),
       ),
     ).toEqual([]);
-    expect(() =>
+    expect(
       validate(
         TimeValidationSchema,
         create(TimeValidationSchema, { whenPastTimestamp: { seconds: 1n, nanos: 1_000_000_000 } }),
-      ),
-    ).toThrow(RangeError);
+      ).map((violation) => violation.fieldPath?.fieldName),
+    ).toEqual([["when_past_timestamp"]]);
   });
 
   it("uses Euclidean pre-epoch system clock division", () => {

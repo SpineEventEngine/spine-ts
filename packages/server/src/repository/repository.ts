@@ -5844,11 +5844,11 @@ class AgentLiveRunner {
           : undefined;
       if (prepared !== undefined) await loaded.commits.commit(this.entityCommit(loaded, prepared));
       if (prepared !== undefined) RepositoryHistoryInternals.committed(loaded, prepared, []);
-      const attributes = AgentAttributes.record(
-        expected?.agent ?? AgentAttributes.id(loaded.storageInput, this.entityId),
-        preferences,
-        pending,
-      );
+      const attributes = create(ActiveAgentRecordSchema, {
+        agent: expected?.agent ?? AgentAttributes.id(loaded.storageInput, this.entityId),
+        modelPreferences: [...preferences],
+        pendingModelCalls: [...pending],
+      });
       if (expected === undefined || !equals(ActiveAgentRecordSchema, expected, attributes))
         await loaded.commits.writeAgentAttributes(this.entityId, attributes);
       if (history.length > 0) {

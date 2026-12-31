@@ -35,9 +35,8 @@ There is one Agent instance per draft. It uses the same domain ID type as the
 Aggregate, but has a separate Entity state and repository.
 
 The following is an excerpt from [states.proto](proto/spine/examples/releasenotes/states.proto).
-Core requires a nonempty ID in the first field. The repository validates the
-ID against its schema during routing. The implicit presence check alone
-does not run nested validation.
+The first field holds the Agent's ID and must be nonempty. When the repository
+routes a signal, it also checks the ID against the rules in `ReleaseDraftId`.
 
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
