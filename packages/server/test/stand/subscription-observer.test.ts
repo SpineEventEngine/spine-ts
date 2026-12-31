@@ -18,6 +18,7 @@ import {
   BoolValueSchema,
   BytesValueSchema,
   DoubleValueSchema,
+  EnumValueSchema,
   FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
@@ -47,6 +48,12 @@ import { describe, expect, it } from "vitest";
 
 import { eventBusAccess, EventBus } from "../../src/bus/event-bus.js";
 import { SubscriptionObservers } from "../../src/stand/subscription-observer.js";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import {
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt64WrappedProjectSchema,
+} from "../../../core/test-fixtures/generated/identity_states_pb.js";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
   type ProjectOverview,
@@ -60,6 +67,54 @@ import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-
 let eventSequence = 0;
 
 describe("SubscriptionObservers", () => {
+  it("matches declared wrapper and enum IDs and emits their original representation", async () => {
+    for (const [schema, id] of [
+      [UInt64WrappedProjectSchema, (1n << 64n) - 1n],
+      [PhaseProjectSchema, ProjectPhase.REVIEWING],
+    ] as const) {
+      const bus = createSystemBus();
+      const received: SubscriptionUpdate[] = [];
+      const field = schema.fields[0];
+      if (field === undefined) throw new Error("Missing ID field.");
+      const packed = PackedIdentity.packField(field, id);
+      const subscription = filteredSubscription(schema, packed);
+      const observer = observeSubscription(
+        subscription,
+        bus,
+        (name) => (name === schema.typeName ? { schema, idField: "id" } : undefined),
+        (update) => received.push(update),
+      );
+      const mismatched: SubscriptionUpdate[] = [];
+      const wrongName =
+        schema === PhaseProjectSchema
+          ? observeSubscription(
+              filteredSubscription(
+                schema,
+                AnyPacker.pack(
+                  EnumValueSchema,
+                  create(EnumValueSchema, { name: "OTHER", number: ProjectPhase.REVIEWING }),
+                ),
+              ),
+              bus,
+              (name) => (name === schema.typeName ? { schema, idField: "id" } : undefined),
+              (update) => mismatched.push(update),
+            )
+          : undefined;
+      await postObservedStateChange(
+        bus,
+        schema,
+        create(schema, { id, title: "Selected" } as never),
+        packed,
+      );
+      expect(received).toHaveLength(1);
+      expect(entityUpdateId(received[0])).toEqual(packed);
+      expect(mismatched).toEqual([]);
+      observer?.unsubscribe();
+      wrongName?.unsubscribe();
+      await bus.close();
+    }
+  });
+
   it("matches message-valued Entity IDs and preserves their declared wire type", async () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];

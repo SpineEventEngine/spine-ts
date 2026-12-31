@@ -167,6 +167,17 @@ import {
   ProjectSchema,
 } from "../../test-fixtures/dist/generated/entity-metadata/project_states_pb.js";
 import { ProjectOverviewQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
+import {
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../../core/test-fixtures/generated/identity_states_pb.js";
+import {
+  PhaseProjectQuery,
+  UInt32WrappedProjectQuery,
+  UInt64WrappedProjectQuery,
+} from "../../../core/test-fixtures/generated/identity_states_query.js";
 import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import { ProjectWorkflowSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 // prettier-ignore
@@ -330,6 +341,12 @@ type TaskId = Message<"spine.examples.todo.TaskId"> & {
 };
 
 type TenantInput = string | TenantId;
+
+class Wrapped32Projection extends Projection<number, typeof UInt32WrappedProjectSchema> {}
+
+class Wrapped64Projection extends Projection<bigint, typeof UInt64WrappedProjectSchema> {}
+
+class PhaseProjection extends Projection<ProjectPhase, typeof PhaseProjectSchema> {}
 
 class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeTask(event: TaskCreated): void {
@@ -1945,6 +1962,50 @@ describe("SpineServices", () => {
       AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewSchema),
     ).toEqual(createState("task-1", "First"));
     expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 7 }));
+  });
+
+  it("reads generated wrapper and enum IDs through QueryService", async () => {
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("TypedIdentityQueries")
+        .add(
+          new Repository({ entityType: Wrapped32Projection, schema: UInt32WrappedProjectSchema }),
+        )
+        .add(
+          new Repository({ entityType: Wrapped64Projection, schema: UInt64WrappedProjectSchema }),
+        )
+        .add(new Repository({ entityType: PhaseProjection, schema: PhaseProjectSchema })),
+    );
+    const high32 = 0xffff_ffff;
+    const high64 = (1n << 64n) - 1n;
+    const cases = [
+      {
+        schema: UInt32WrappedProjectSchema,
+        id: high32,
+        query: UInt32WrappedProjectQuery.create().byId(high32).build().build(),
+      },
+      {
+        schema: UInt64WrappedProjectSchema,
+        id: high64,
+        query: UInt64WrappedProjectQuery.create().byId(high64).build().build(),
+      },
+      {
+        schema: PhaseProjectSchema,
+        id: ProjectPhase.REVIEWING,
+        query: PhaseProjectQuery.create().byId(ProjectPhase.REVIEWING).build().build(),
+      },
+    ] as const;
+    const handlers = registeredQueryHandlers(context);
+    for (const { schema, id, query } of cases) {
+      const state = create(schema, { id, title: "Selected" } as never);
+      await seedContextState(context, schema, state);
+      query.context = createActorContext();
+      const response = await handlers.read(query);
+      expect(response.response?.status?.status.case).toBe("ok");
+      expect(response.message).toHaveLength(1);
+      expect(AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), schema)).toEqual(
+        state,
+      );
+    }
   });
 
   it("reads message-typed IDs and rejects incompatible ID payloads through QueryService", async () => {

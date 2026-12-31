@@ -190,10 +190,20 @@ Suppose an application declares this Projection state:
 ```proto
 package spine.examples.messageboard;
 
+// A board message displayed to a reader.
 message MessageView {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the displayed message.
   MessageId id = 1 [(required) = true];
+
+  // Identifies the board on which the message appears.
   BoardId board = 2 [(column) = true];
+
+  // Identifies the user who posted the message.
   UserId author = 3 [(column) = true];
+
+  // Contains the displayed text.
   string text = 4;
 }
 ```

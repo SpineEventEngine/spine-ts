@@ -51,7 +51,7 @@ whose `spine-proto.json` it should read:
 
 The package also exposes `applicationProtoVitePlugin(packageRoot)` for Vite
 builds, development, and Vitest, and `applicationProtoEsbuildPlugin(packageRoot)`
-for custom Node builds. Both bind Core's `#spine-application-proto` import to the
+for custom Node builds. Both bind the base package's `#spine-application-proto` import to the
 generated catalog. The Node plugin also resolves native dependencies from their
 declared package chain at runtime. It processes each emitted JavaScript file,
 including split chunks and in-memory `outputFiles` from `write: false`; callers
@@ -117,10 +117,17 @@ Model generation uses one Buf plugin request with `strategy: all`, so authored
 interfaces can cover messages from different Proto directories. The plugin
 checks the fresh Protobuf-ES output in memory and returns one response with
 unique output paths. It rejects a Command or Entity state whose first field is
-a real `oneof` member, a list, a map, a prohibited scalar, or one of
+a real `oneof` member, a list, a map, `bool`, `bytes`, `float`, `double`, or one of
 `BoolValue`, `BytesValue`, `FloatValue`, `DoubleValue`, and `Struct` from
 `google.protobuf`. An optional field's synthetic `oneof` is allowed. A
 separate identifier message may contain a `oneof`.
+
+A first field can use `string`, an integer scalar (`int32`, `uint32`, `sint32`,
+`fixed32`, `sfixed32` or their 64-bit counterparts), the corresponding string
+or integer wrapper, an enum or a message such as `TaskId`. For example, an
+`UInt64Value` ID has type `bigint` on a generated state. The descriptor tells
+the query builder which wrapper to pack for `byId()`. The server and the
+subscription client recover the same value using that field declaration.
 
 The generated Entity query companion exposes equality, range, and order accessors for annotated
 scalar `bytes` columns. Their values are `Uint8Array` and use unsigned lexicographic byte order;

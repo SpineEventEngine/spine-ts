@@ -35,10 +35,12 @@ import {
   StringValueSchema,
   UInt32ValueSchema,
   UInt64ValueSchema,
+  isWrapperDesc,
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/base";
 import { Identifiers } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import {
   EventIdSchema,
   column,
@@ -596,7 +598,11 @@ export const ReceptorWire: Readonly<{
     const filters = create(TargetFiltersSchema, {
       ...(receptor.id === undefined || idField === undefined
         ? {}
-        : { idFilter: create(IdFilterSchema, { id: [this.pack(idField, receptor.id)] }) }),
+        : {
+            idFilter: create(IdFilterSchema, {
+              id: [this.packId(idField, receptor.id)],
+            }),
+          }),
       filter: receptor.conditions.map(({ field, value }) =>
         create(CompositeFilterSchema, {
           operator: CompositeFilter_CompositeOperator.ALL,
@@ -611,6 +617,25 @@ export const ReceptorWire: Readonly<{
       ),
     });
     return { case: "filters", value: filters };
+  },
+
+  /**
+   * Packs an Entity ID after checking the generated field value type.
+   *
+   * @param field The generated ID field descriptor.
+   * @param value The ID value selected by the receptor.
+   * @returns Wire identifier in the field's declared representation.
+   */
+  packId(field: DescField, value: unknown): Any {
+    if (field.fieldKind === "scalar" && !this.validScalarValue(field.scalar, value))
+      throw new TypeError("Entity ID does not match the generated scalar field.");
+    if (
+      field.fieldKind === "message" &&
+      !isWrapperDesc(field.message) &&
+      !isMessage(value, field.message)
+    )
+      throw new TypeError("Entity ID does not match the generated message field.");
+    return PackedIdentity.packField(field, value);
   },
 
   /**

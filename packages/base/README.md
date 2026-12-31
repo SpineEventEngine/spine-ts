@@ -1,8 +1,8 @@
 # Protobuf message utilities
 
 `@spine-event-engine/base` provides schema lookup, `google.protobuf.Any` packing,
-message interface tokens, and reversible string conversion. This README is for application developers. Coding agents can consult
-[the reference](REFERENCE.md) for the detailed API.
+message interface tokens, and reversible string conversion. See the
+[coding agent reference](REFERENCE.md) for all conversions.
 
 ## Install
 
@@ -12,7 +12,7 @@ This package is an experimental snapshot. Use the same snapshot for all Spine pa
 pnpm add @spine-event-engine/base@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
 ```
 
-## Start with a generated message
+## Packing and unpacking a generated message
 
 ```ts
 import { create } from "@bufbuild/protobuf";
@@ -31,7 +31,7 @@ matches. `tryUnpack()` returns `undefined` for mismatched names or malformed
 bytes. Repeated reads of one envelope and schema share the decoded message;
 clone the result before editing it.
 
-## Find schemas and convert IDs
+## Schema lookup and ID conversion
 
 `KnownTypes.instance()` resolves names from the linked application Proto catalog.
 `AnyPacker.unpack(packed)` uses that catalog when no schema is supplied. An

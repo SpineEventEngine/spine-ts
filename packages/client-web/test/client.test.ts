@@ -17,11 +17,14 @@ import {
   AnySchema,
   BoolValueSchema,
   BytesValueSchema,
+  EnumValueSchema,
   FieldMaskSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
   TimestampSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -105,6 +108,12 @@ import {
 } from "../../server/test-fixtures/generated/repository-routing/project_events_pb.js";
 import { CreateProjectSchema } from "../../server/test-fixtures/generated/repository-routing/project_commands_pb.js";
 import "../../server/test-fixtures/generated/proto-module.js";
+import {
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../core/test-fixtures/generated/identity_states_pb.js";
 import {
   GetProjectOverview_QuerySchema,
   GetProjectOverview_ResponseSchema,
@@ -856,6 +865,77 @@ describe("Client", () => {
       expect(removed).toEqual(["project-1"]);
     });
     expect(errors).toEqual(["state failed", "removal failed"]);
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("decodes wrapper and enum removals to generated state ID values", async () => {
+    let wire: Subscription | undefined;
+    const pending = Array.from({ length: 3 }, () => Promise.withResolvers<SubscriptionUpdate>());
+    const removed: unknown[] = [];
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "typed-ids" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () =>
+          (async function* () {
+            for (const next of pending) yield await next.promise;
+            await new Promise<never>(() => undefined);
+          })(),
+      ),
+    });
+    const high32 = 0xffff_ffff;
+    const high64 = (1n << 64n) - 1n;
+    const handle = await client.asGuest().createSubscription([
+      state(UInt32WrappedProjectSchema)
+        .byId(high32)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+      state(UInt64WrappedProjectSchema)
+        .byId(high64)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+      state(PhaseProjectSchema)
+        .byId(ProjectPhase.REVIEWING)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+    ]);
+    await handle.activate();
+    const ids = [
+      AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: high32 })),
+      AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: high64 })),
+      AnyPacker.pack(EnumValueSchema, create(EnumValueSchema, { name: "REVIEWING", number: 2 })),
+    ];
+    for (const [index, next] of pending.entries()) {
+      next.resolve(
+        create(SubscriptionUpdateSchema, {
+          subscription: requireValue(wire, "typed ID wire"),
+          targetIndex: index,
+          update: {
+            case: "entityUpdates",
+            value: create(EntityUpdatesSchema, {
+              update: [{ id: ids[index], kind: { case: "noLongerMatching", value: true } }],
+            }),
+          },
+        }),
+      );
+    }
+    await vi.waitFor(() => {
+      expect(removed).toEqual([high32, high64, ProjectPhase.REVIEWING]);
+    });
     await handle.cancel();
     await client.close();
   });

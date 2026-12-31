@@ -63,6 +63,7 @@ class PackedIdentityComparison {
     if (field.fieldKind !== "message")
       throw new TypeError("Entity ID field must be scalar or message-valued.");
     const schema = field.message;
+    if (schema.typeName === AnySchema.typeName) return clone(AnySchema, value as Any);
     if (schema.typeName === StringValueSchema.typeName)
       return Identifiers.pack("string", value as string);
     if (schema.typeName === Int32ValueSchema.typeName)
@@ -74,6 +75,77 @@ class PackedIdentityComparison {
     if (schema.typeName === UInt64ValueSchema.typeName)
       return Identifiers.pack("uint64", value as bigint);
     return Identifiers.pack(schema as MessageSchema, value as Message);
+  }
+
+  /**
+   * Decodes an Entity ID according to its declared first field.
+   *
+   * @param field Entity ID field descriptor.
+   * @param packed Wire identifier to decode.
+   * @returns Generated field value, or undefined for a different representation.
+   */
+  unpackField(field: DescField, packed: Any): unknown {
+    if (field.fieldKind === "enum") {
+      const value = AnyPacker.tryUnpack(packed, EnumValueSchema);
+      const member = field.enum.values.find(
+        (candidate) => candidate.number === value?.number && candidate.name === value.name,
+      );
+      return member?.number === 0 ? undefined : member?.number;
+    }
+    if (field.fieldKind === "scalar") return this.#unpackScalar(field.scalar, packed);
+    if (field.fieldKind !== "message") return undefined;
+    const schema = field.message;
+    if (schema.typeName === AnySchema.typeName) return packed;
+    const scalar = this.#wrapperKind(schema.typeName);
+    if (scalar === undefined) return AnyPacker.tryUnpack(packed, schema as MessageSchema);
+    if (scalar === "string") return Identifiers.unpack("string", packed);
+    if (scalar === "int32" || scalar === "uint32") return Identifiers.unpack(scalar, packed);
+    return Identifiers.unpack(scalar, packed);
+  }
+
+  /**
+   * Maps a wrapper message to its generated scalar value type.
+   *
+   * @param name Full wrapper type name.
+   * @returns Scalar ID kind when the wrapper is supported.
+   */
+  #wrapperKind(name: string): "string" | "int32" | "uint32" | "int64" | "uint64" | undefined {
+    if (name === StringValueSchema.typeName) return "string";
+    if (name === Int32ValueSchema.typeName) return "int32";
+    if (name === UInt32ValueSchema.typeName) return "uint32";
+    if (name === Int64ValueSchema.typeName) return "int64";
+    if (name === UInt64ValueSchema.typeName) return "uint64";
+    return undefined;
+  }
+
+  /**
+   * Decodes a primitive field from the wrapper selected by its wire type.
+   *
+   * @param scalar Declared scalar wire type.
+   * @param packed Wire identifier.
+   * @returns Generated scalar value when the wrapper matches.
+   */
+  #unpackScalar(scalar: ScalarType, packed: Any): unknown {
+    switch (scalar) {
+      case ScalarType.STRING:
+        return Identifiers.unpack("string", packed);
+      case ScalarType.INT32:
+      case ScalarType.SINT32:
+      case ScalarType.SFIXED32:
+        return Identifiers.unpack("int32", packed);
+      case ScalarType.UINT32:
+      case ScalarType.FIXED32:
+        return Identifiers.unpack("uint32", packed);
+      case ScalarType.INT64:
+      case ScalarType.SINT64:
+      case ScalarType.SFIXED64:
+        return Identifiers.unpack("int64", packed);
+      case ScalarType.UINT64:
+      case ScalarType.FIXED64:
+        return Identifiers.unpack("uint64", packed);
+      default:
+        return undefined;
+    }
   }
 
   /**
@@ -310,6 +382,11 @@ export const PackedIdentity: Readonly<{
    * Packs a validated Entity ID field with its declared representation.
    */
   packField(field: DescField, value: unknown): Any;
+
+  /**
+   * Decodes a packed ID through its declared Entity field.
+   */
+  unpackField(field: DescField, packed: Any): unknown;
 
   /**
    * Builds a prefix-independent lookup key.

@@ -162,3 +162,38 @@ Use the revision in each temporary review record for the reviewed scope.
 The security reviewer uses the configured security_reviewer role with explicit
 gpt-6-sol high for final readiness. The desktop does not separately expose
 the runtime model for each reviewer. Check the CLI model in its output.
+
+The first complete review at d45297270 identified eight corrections.
+Use explicit gpt-6-sol medium implementer assignments, continuing by functional
+area after previous workers became unavailable. Code and focused tests only.
+
+- id_round_a covers field-based ID conversion through core, server services,
+  subscription observation, client-web and client-node. No repository.ts changes.
+- validate_round_a covers validation, including wrappers and the scope of
+  unknown Any lookups for oneofs and collection members.
+- agent_round_a covers Agent version advancement and model failure boundaries
+  in repository.ts (Agent classes only), agent runtime and Agent tests.
+- Root coordinates edits in the same file sequentially, implementing the
+  read-scope fix and avoiding duplicate work on restored state before dispatching
+  agent_round_a. Other work covers generator checks, SQL preparation, the
+  Event Store limit example and documentation.
+
+- docs_round_a is an explicit gpt-6-sol medium implementer assignment for
+  docs/api/README.md, docs/architecture/README.md, docs/USER_GUIDE.md and
+  packages/server/REFERENCE.md from the first whole-branch review.
+
+The first whole-branch review corrections cover all eight runtime findings,
+the documentation findings and the record-limit example. The additional
+wrapper round trip distinguished wrapped collection entries from singular
+primitive fields. Read failures in a detached CallModel reach the publisher,
+outside the completed Inbox reception. Checks include new load, version,
+generation, failure, subscription, query and validation cases.
+
+For the corrected surfaces, dispatch fresh review contexts with the existing
+roles and explicit profiles. The role and configured profile are the available
+evidence when no separate runtime fields are exposed.
+
+- corrected_api, typescript_api_docs_reviewer, gpt-6-sol medium.
+- corrected_runtime, performance_reliability_reviewer, gpt-6-sol medium.
+- corrected_style, style_maintainability_reviewer, gpt-6-sol medium.
+- corrected_docs, documentation_reviewer, gpt-6-luna medium.

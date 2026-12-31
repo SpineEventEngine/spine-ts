@@ -1,6 +1,6 @@
 # @spine-event-engine/server reference
 
-This reference gives coding agents the detailed server contracts. For an introduction and examples, start with the
+This reference gives application developers the detailed server contracts. For an introduction and examples, start with the
 [server README](README.md).
 
 ## Testing entry point
@@ -855,7 +855,7 @@ try {
 ```
 
 The generated record declares `ApproveProjectSchema` as the input and
-`ScheduleProjectSchema` as the emitted Command schema; registry ingestion, not
+`ScheduleProjectSchema` as the posted Command schema; registry ingestion, not
 manual decorator materialization, constructs the output-bearing metadata.
 Application builds emit the record to `generated/spine-metadata.js` and import
 `generated/spine-bootstrap.js` before `build()` selects registered classes.
@@ -899,17 +899,26 @@ Generated writer output is an unversioned receiver collection and records
 command substitutions explicitly. The ingestor rejects retired versioned
 registry shapes with an instruction to regenerate.
 
-### Stand subscription registry
+## Stand subscription registry
 
 Each built context also has one `StandSubscriptionRegistry`. By default the
 builder creates a storage-backed registry from the resolved context
-`StorageFactory` (the factory configured in its Application environment). Its physical `StorageGroup` derives from the logical Bounded Context name, so two contexts using one factory keep distinct definitions. An injected `StorageSubscriptionRegistry` takes an explicit group as its third constructor argument and prepares its captured factory and context. It stores one `spine.client.SubscriptionRecord` under each
-explicit `SubscriptionId`. A complete custom implementation can instead be
+`StorageFactory` (the factory configured in its Application environment).
+Its physical `StorageGroup` derives from the Bounded Context name, so two
+Bounded Contexts using one factory keep distinct definitions.
+
+An injected `StorageSubscriptionRegistry` takes an explicit group as its third
+constructor argument and prepares its captured factory and storage context.
+It stores one `spine.client.SubscriptionRecord` under each explicit
+`SubscriptionId`. A complete custom implementation can instead be
 supplied with `withSubscriptionRegistry(registry)`; responsibility transfers to
 the builder on the first build attempt.
 
-`SubscriptionService` streams are live notifications. Each subscriber receives its admitted filtered updates in order, but there is no replay, exactly-once, or cluster-wide completeness guarantee. A standalone Server defaults to the
-persistent registry. In a group of managed server replicas, the framework starts
+`SubscriptionService` streams are live notifications. Each subscriber receives
+its admitted filtered updates in order, but there is no replay, exactly-once,
+or cluster-wide completeness guarantee.
+
+A standalone Server defaults to the persistent registry. In a group of managed server replicas, the framework starts
 and closes each child Server and accepts only every context's actual
 `InMemorySubscriptionRegistry`; a persistent or custom registry is rejected
 and the assembled child is closed before READY. Durable logical bindings remain
@@ -985,9 +994,11 @@ configuration and Datastore custom record storage registered for
 `SubscriptionRecord` are used by the registry. The registry uses one
 record-storage handle, while the context closes the registry.
 
+## Entity decorators and versions
+
 `Entity` is the state base class. `Aggregate`, `Projection`,
 `ProcessManager`, and `Agent` identify the four entity families. Agent state
-declares canonical Proto kind `ENTITY` and uses the same Spine `Version`.
+declares Proto kind `AGENT` and uses the same Spine `Version`.
 Handler decorators are
 `@Assign`, `@Command`, `@React`, and `@Subscribe`. A command-accepting
 handler uses `@Throws(GeneratedRejection)` to declare its possible domain
@@ -1034,13 +1045,15 @@ state. Other input messages and primitive values fail handler generation.
 
 Every Entity exposes the generated Spine `Version` message, starting at number
 zero. A dispatch that produces Events or changes state or lifecycle advances it
-once; no-op and rejected dispatches do not. Repositories restore and persist the
-full Version, including its timestamp, across current state, history, and Stand.
+once; no-op and rejected dispatches do not. Each saved version is validated,
+including an Event-only turn whose state fields did not change. Repositories
+restore and persist the full Version, including its timestamp, across current
+state, history, and Stand.
 
 ## Agent execution
 
 Agents extend `Agent<Id, typeof StateSchema>`. The state declares Proto kind
-`ENTITY`; IDs, state, Version, validation and routing use the normal Entity
+`AGENT`; IDs, state, Version, validation and routing use the normal Entity
 contracts. Agents accept `@Assign`, `@React` and `@Command`, including declared
 rejections as inputs. They reject `@Subscribe` and Entity-state Apply handlers.
 The Agent runs only after an accepted signal. A model response or timer cannot
@@ -1122,12 +1135,36 @@ contacts no provider.
 1. The Agent save adds the call metadata to `pendingModelCalls` and saves the
    complete prepared Command and its triggering envelope in indexed history.
 2. After every required write succeeds, the framework posts the original Command
-   unchanged. A failed write leaves the input pending and posts nothing.
+   unchanged. A failed write posts no Command. The failed Inbox reception goes
+   to `DeliveryMonitor`; its default action marks the input delivered.
 3. The registered `AsyncCommandHandler` invokes the pinned `ModelRef`. It emits
    `ModelCallSucceeded` on success or the `ModelCallFailed` rejection on failure.
 
 The provider may still be running after the original Agent Inbox message
 becomes `DELIVERED`.
+
+```mermaid
+sequenceDiagram
+    participant Inbox
+    participant Agent
+    participant Storage
+    participant Monitor as DeliveryMonitor
+    participant Bus as CommandBus
+    participant Provider
+    Inbox->>Agent: Deliver input
+    Agent->>Storage: Save state, attributes, and history in order
+    alt Every required write succeeds
+        Storage-->>Agent: Saved
+        Agent->>Bus: Post CallModel
+        Bus->>Provider: Start asynchronous model call
+        Agent-->>Inbox: Complete reception
+    else A required write fails
+        Storage-->>Agent: Write error
+        Agent->>Monitor: Report failed reception
+        Monitor-->>Inbox: Choose acknowledgment or repeat
+        Note over Bus,Provider: No CallModel is posted
+    end
+```
 
 `modelCommands.create()` needs a definition registered in `.add(AgentClass,
 { ai: { models: [definition] } })`. The Agent and registration import that same
@@ -1156,11 +1193,20 @@ remote work or suppress a late reply.
 Current state, complete Agent attributes, and corresponding history save in
 separate ordered writes. Current state remains in the common `EntityRecord`;
 Agent attributes store its typed identity, preferences, and outstanding calls.
-A later write failure leaves earlier successful writes in place and sends
-the failed reception to `DeliveryMonitor`. Its default marks the Inbox input
-delivered. Persistent providers may load state and attributes
-together without promising an atomic snapshot. A request history
-entry retains exact Command identity, actor metadata, and causation.
+A later write failure leaves earlier successful writes in place. During Inbox
+delivery, the failed reception reaches `DeliveryMonitor`, whose default marks
+the input delivered. Persistent providers may load state and attributes
+together without promising an atomic snapshot. A request history entry retains
+exact Command identity, actor metadata, and causation.
+
+The saved pending call identifies an intended operation; it is not an Inbox row
+or evidence that the provider started. A failed Inbox reception follows the
+monitor decision above. After `CallModel` has been posted, a failed provider
+request emits `ModelCallFailed`. A local read or outcome-history write failure
+is reported through the asynchronous `SignalPublisher`; it does not emit a
+provider-failure rejection or ask `DeliveryMonitor` to repeat the original
+Inbox reception. An outcome write failure does not automatically call the
+provider again.
 
 There is no durable outgoing queue. Restarting the server does not resubmit
 a saved call. If the original input is still `TO_DELIVER`, ordinary Inbox
@@ -1372,6 +1418,11 @@ Applications can access the domain store with
 selects Events by `EventStreamQuery` time bounds, filters, and optional limit.
 It calls `observer.onCompleted()` only after a successful read. A later append
 with the same Event ID replaces the stored record.
+
+The limit selects stored records before the observer's producer filter. For
+example, if Event A arrives before Event B, a limit of one with a producer
+filter matching only B can yield no Events: storage selects A first. Use a
+later time bound or a larger caller-selected limit to inspect later records.
 
 ## Services, reads, and lifecycle
 

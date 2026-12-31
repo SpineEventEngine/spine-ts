@@ -2,8 +2,7 @@
 
 `@spine-event-engine/core` creates Command and Event envelopes, provides
 identifier codecs and domain rejection throwables, and describes Entity query
-columns. This README is for application developers. [The reference](REFERENCE.md)
-records the detailed API.
+columns. The [coding agent reference](REFERENCE.md) covers the API in detail.
 
 ## Install
 
@@ -13,7 +12,7 @@ This package is an experimental snapshot. Use the same snapshot for all Spine pa
 pnpm add @spine-event-engine/core@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
 ```
 
-## Start with a generated Command
+## Generated Commands
 
 Most applications post Commands through a client or a Bounded Context. When an
 integration needs an envelope directly, `SignalEnvelopes.command()` validates
@@ -62,7 +61,7 @@ use `@spine-event-engine/base`. For message constraints use
 `@spine-event-engine/validation`. For the shared clock use
 `@spine-event-engine/time`.
 
-## Query Projection state
+## Projection queries
 
 Normal `spine-proto generate` emits a `_query.ts` companion for eligible Aggregate, Projection,
 Process Manager, and Agent states. Todo's task-list projection declares the field a report can order by.
@@ -127,7 +126,7 @@ any application limits and available memory.
 An in-process handler materializes the same rows in memory without sending that
 collection over the network.
 
-## 🚫 Throw a generated domain rejection
+## Generated domain rejections
 
 The model generator creates typed rejection factories for top-level messages in
 an application's `*rejections.proto` files. Application code imports that
@@ -149,14 +148,14 @@ The generated factory validates the rejection message and returns a
 `RejectionThrowable`. The server package decides how a rejection is handled or
 published.
 
-## ⚠️ Keep framework behavior in framework packages
+## Framework dependencies
 
 Core provides signal and Entity query building blocks. It does not run Bounded Contexts,
 store entities, or send requests. Most applications use these helpers through
 the server, clients, and generated model code rather than assembling envelopes
 by hand.
 
-## 🔗 Learn more
+## Further reading
 
 - [Protobuf package](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/proto/README.md)
 - [Model-generation tools](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/proto-tools/README.md)

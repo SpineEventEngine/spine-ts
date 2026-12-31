@@ -15,6 +15,7 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import {
   DoubleValueSchema,
+  EnumValueSchema,
   FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
@@ -41,6 +42,12 @@ import {
   ProjectOverviewWithMetricsSchema,
   ProjectStatus,
 } from "../../core/test-fixtures/generated/project_states_pb.js";
+import {
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../core/test-fixtures/generated/identity_states_pb.js";
 
 function capturingTransport(topics: Topic[]): Transport {
   return {
@@ -107,6 +114,44 @@ function selectedValue(target: Target, index = 0): Any {
   if (value === undefined) throw new Error("Expected a packed filter value.");
   return value;
 }
+
+it("packs generated wrapper and enum IDs in Subscribe targets", async () => {
+  const topics: Topic[] = [];
+  const client = Client.usingTransport({ transport: capturingTransport(topics) });
+  const handle = await client.asGuest().createSubscription([
+    state(UInt32WrappedProjectSchema)
+      .byId(0xffff_ffff)
+      .observe(() => undefined),
+    state(UInt64WrappedProjectSchema)
+      .byId((1n << 64n) - 1n)
+      .observe(() => undefined),
+    state(PhaseProjectSchema)
+      .byId(ProjectPhase.REVIEWING)
+      .observe(() => undefined),
+  ]);
+  await handle.activate();
+  const targets = topics[0]?.target;
+  if (targets === undefined) throw new Error("Missing subscription targets.");
+  const ids = targets.map((target) => {
+    if (target.criterion.case !== "filters") throw new Error("Missing ID filter.");
+    const id = target.criterion.value.idFilter?.id[0];
+    if (id === undefined) throw new Error("Missing packed ID.");
+    return id;
+  });
+  const first = ids[0];
+  const second = ids[1];
+  const third = ids[2];
+  if (first === undefined || second === undefined || third === undefined)
+    throw new Error("Missing packed ID.");
+  expect(AnyPacker.unpack(first, UInt32ValueSchema).value).toBe(0xffff_ffff);
+  expect(AnyPacker.unpack(second, UInt64ValueSchema).value).toBe((1n << 64n) - 1n);
+  expect(AnyPacker.unpack(third, EnumValueSchema)).toMatchObject({
+    name: "REVIEWING",
+    number: 2,
+  });
+  await handle.cancel();
+  await client.close();
+});
 
 it("packs enum and scalar selections using the generated field types", async () => {
   const topics: Topic[] = [];

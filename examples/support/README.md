@@ -40,7 +40,7 @@ The Agent is a stateful Entity, separate from the ticket Aggregate. Both use the
 ```proto
 // Current reply request and its validated result for one support ticket.
 message SupportDraft {
-    option (entity).kind = ENTITY;
+    option (entity).kind = AGENT;
 
     // Ticket for which this reply was drafted.
     SupportTicketId id = 1;

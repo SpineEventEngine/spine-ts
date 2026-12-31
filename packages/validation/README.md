@@ -1,7 +1,7 @@
 # Protobuf validation
 
 `@spine-event-engine/validation` checks Protobuf messages against Spine field
-options. It works in browsers and Node.js. See the [API reference](REFERENCE.md)
+options. It works in browsers and Node.js. See the [coding agent reference](REFERENCE.md)
 for the available rules and error types.
 
 ## Install

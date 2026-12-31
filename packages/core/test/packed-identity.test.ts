@@ -61,6 +61,35 @@ describe("PackedIdentity", () => {
     expect(() => PackedIdentity.packField(boolean, true)).toThrow(/unsupported/);
   });
 
+  it("decodes wrapper, scalar and enum ID fields by their declared representation", () => {
+    const wrapped = { fieldKind: "message", message: UInt64ValueSchema } as unknown as DescField;
+    const scalar = { fieldKind: "scalar", scalar: ScalarType.FIXED32 } as DescField;
+    const enumeration = {
+      fieldKind: "enum",
+      enum: { values: [{ name: "READY", number: 2 }] },
+    } as unknown as DescField;
+    const high = (1n << 64n) - 1n;
+    expect(PackedIdentity.unpackField(wrapped, PackedIdentity.packField(wrapped, high))).toBe(high);
+    expect(PackedIdentity.unpackField(scalar, PackedIdentity.packField(scalar, 0xffff_ffff))).toBe(
+      0xffff_ffff,
+    );
+    expect(PackedIdentity.unpackField(enumeration, PackedIdentity.packField(enumeration, 2))).toBe(
+      2,
+    );
+    expect(
+      PackedIdentity.unpackField(
+        enumeration,
+        AnyPacker.pack(
+          EnumValueSchema,
+          create(EnumValueSchema, {
+            name: "OTHER",
+            number: 2,
+          }),
+        ),
+      ),
+    ).toBeUndefined();
+  });
+
   it("keeps invalid Any URLs and their payloads distinct in lookup keys", () => {
     const bytes = new Uint8Array([8, 1]);
     const first = create(AnySchema, { typeUrl: UserIdSchema.typeName, value: bytes });

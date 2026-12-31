@@ -155,8 +155,7 @@ Agent history entries use the per-type tenant table above.
 An Agent turn writes changed Entity state, replaces active attributes, then
 appends its audit entries. The three operations settle in order and can leave
 a completed prefix after a failure. `writeAgentAttributes()` replaces the
-complete active record. `appendAll()` on Agent history writes the audit group
-in a PostgreSQL transaction. An attributes-only turn need not advance the
+complete active record. An attributes-only turn need not advance the
 Entity Version. A saved pending call does not replay execution after restart.
 No database transaction remains open while a model request runs. Factory
 shutdown drains admitted operations before closing their retained connections.

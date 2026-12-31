@@ -68,10 +68,14 @@ export these symbols.
 
 ## Identifiers
 
-`Identifiers` packs and unpacks generated-message, string, `int32`, and
-`int64` identifiers in typed `Any` envelopes. A schema argument selects a
-message ID; a primitive kind selects the other forms. A packed message ID
-must have the expected full name when unpacked.
+`Identifiers` packs and unpacks generated messages and the primitive kinds
+`string`, `int32`, `uint32`, `int64` and `uint64` in typed `Any` envelopes.
+Pass a schema for a message ID. The packed type name must match that schema.
+
+Entity queries and subscriptions also have the first state field's descriptor.
+For example, `StringValue` appears as a string on the state, while an enum
+appears as a number. The descriptor determines whether to encode a number as
+an enum or an integer and how to decode a removal notification.
 
 ## Rejections
 

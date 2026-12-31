@@ -170,7 +170,7 @@ is small:
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
 message ReleaseNotesProgress {
-    option (entity).kind = ENTITY;
+    option (entity).kind = AGENT;
 
     // Identifies the draft for which this Agent prepares notes.
     ReleaseDraftId id = 1;

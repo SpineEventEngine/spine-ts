@@ -190,6 +190,8 @@ callbacks can request a full replacement through `onResynchronization`. In that 
 For a runnable mixed Event and state example, see the
 [To-Do client](../../examples/todo/scripts/smoke.mjs).
 
+## Generated Proto contracts
+
 Proto exports include message types, generated schemas, enum values and
 descriptors, and file descriptors for the
 validation, core signal envelope, actor/tenant/user/version context, time, net,
@@ -210,6 +212,15 @@ The curated Proto root also exports the integration wire contracts
 `BoundedContextOnline`, including their generated schemas and descriptors.
 Broker channels carry these exact Protobuf messages; they do not use JSON or
 V8 serialization.
+
+## Base, time, validation, and core exports
+
+| Package                          | Use                                                          |
+| -------------------------------- | ------------------------------------------------------------ |
+| `@spine-event-engine/base`       | Pack `Any` values and register generated message types.      |
+| `@spine-event-engine/time`       | Read the framework clock through `Time`.                     |
+| `@spine-event-engine/validation` | Validate messages and register application rules.            |
+| `@spine-event-engine/core`       | Use identifiers, signal envelopes, and rejection throwables. |
 
 Use `@spine-event-engine/base` for `AnyPacker`, `TypeRegistry`, `KnownTypes`
 and `StringifierRegistry`. Packing uses the `p/` prefix. Unpacking looks up
@@ -234,10 +245,11 @@ rejected-command payload forms and throwable stack from
 `EventContext.rejection`. Produced-signal publication is internal and
 best-effort: a publication failure is logged and does not change the client
 `Ack` or promise a retry.
-Core envelope construction exports include
-`AnyPacker.pack()`, `AnyPacker.unpack()`, `AnyPacker.tryUnpack()`,
-`SignalEnvelopes.command()`, `SignalEnvelopes.event()`, `SignalValidationOptions`, `PackCommandInput`, and
-`PackEventInput`.
+`AnyPacker.pack()`, `AnyPacker.unpack()`, and `AnyPacker.tryUnpack()` come from
+base. Core exports `SignalEnvelopes.command()`, `SignalEnvelopes.event()`,
+`SignalValidationOptions`, `PackCommandInput`, and `PackEventInput`.
+
+## Server declarations and Command outcomes
 
 Server exports include `BoundedContext`, `BoundedContextBuilder`,
 `ContextSpec`, `BoundedContextName`, `TenantMode`, `BoundedContextSnapshot`,
@@ -256,7 +268,8 @@ may prevent observation. Post failure is contained and logged by the internal
 signal publisher, is not visible to the command client, and is not currently
 retried. OK does not mean a state transition or rejection-event
 delivery succeeded. `CommandService.Post` still returns
-`COMMAND_VALIDATION_ERROR` with message `Command payload validation failed.` and
+`spine.core.CommandValidationError` with numeric `INVALID_COMMAND` code,
+message `Command payload validation failed.`, and
 packed `spine.validation.ValidationError` details when `CommandBus` rejects an
 invalid accepted command payload before dispatcher callbacks,
 including custom `addCommandDispatcher()` routes. For repository-backed
@@ -289,12 +302,12 @@ first asynchronous use. Custom indexes are configured on Application, including
 indexes using storage separate from the domain provider. Provider catalogs remain
 separate APIs.
 The full
-system-context runtime,
+System Context runtime,
 command-log repositories, system event taxonomy, tracing/monitors/debug UI, and
 broader JVM production runtime remain outside this public surface.
 Repositories with authentic
 explicit handler metadata still expose route-only `routeCommand()` /
-`routeEvent()` calculations, and built contexts install internal repository
+`routeEvent()` calculations, and built Bounded Contexts install internal repository
 dispatcher adapters that execute aggregate command assignees in framework
 transactions and execute projection subscribers. Aggregate command execution
 requires `command.id` so produced events can carry a contract-valid command
@@ -318,7 +331,7 @@ validates the row label, pending `TO_DELIVER` status, tenant, payload/schema,
 target state type name, and routed target ID.
 Pending and delivered `InboxMessage` rows are stored directly. Shard ownership
 is the only concurrent-delivery exclusion; there is no per-message claim or
-separate dedup record. Delivery checks delivered rows for duplicates. Handler
+separate duplicate-detection record. Delivery checks delivered rows for duplicates. Handler
 effects and the delivered-row compare-and-set are not one transaction, so a
 lost acknowledgement can redeliver after restart and downstream handling must
 be idempotent. `DeliveryMonitor` is the explicit failure-policy seam: by default
@@ -354,6 +367,8 @@ Event route uses a compatible producer ID, then a compatible first field.
 The repository loads the Process Manager from its storage. After saving the
 result, it posts returned Commands and emits domain Events.
 
+## Bounded Context read-side reset
+
 `BoundedContext.catchUpReadSide(options?)` is a process-local
 whole-read-side reset and dispatch maintenance helper. It is not the framework's
 Projection catch-up boundary. Each Projection repository clears its
@@ -366,6 +381,9 @@ Projection repository, entity IDs, or a starting time. It does not return a
 catch-up operation ID or implement durable progress, overlap admission, live
 event coordination, delivery jobs, schedulers, inbox lifecycle, retries,
 restart, resumption, or transport topology.
+
+## EventBus publication and partial failures
+
 Committed Entity, reactor, Process Manager, and System Events receive one
 first-publication attempt. A failed recipient or System append is reported
 through existing diagnostics and does not schedule another publication. Inbox
@@ -791,6 +809,8 @@ in milliseconds and accepts a positive safe integer. When acknowledging a
 message in application-managed storage, the framework checks that its saved contents still match the original
 read. Repeating a successful acknowledgement preserves its first retention deadline.
 
+## Entity metadata and transaction results
+
 Event import and aggregate importers are removed from the active plan by
 upstream ADR 0001 D1. Aggregate
 `@React` handlers are ordinary generated reactor handlers with
@@ -1119,6 +1139,9 @@ a separate local HTTP/2 service host over `SpineServices`; it does not broaden
 the work queue into command/event/import bus behavior, handler invocation,
 read-side execution, delivery, integration-broker behavior, or Spine `Ack`
 mapping.
+
+## Write-side signal intake
+
 Write-side signal intake exports include `SignalKind`, `SignalIntakeResult`,
 `SignalIntakeAccepted`, `SignalIntakeAcceptedFor`, `SignalIntakeFailure`,
 `SignalIntakeFailureCode`, `SignalIntakeFailureDetails`,
@@ -1136,6 +1159,8 @@ data. The surface is not Spine `Ack`, a command bus, event bus, import bus,
 filter chain, storage write, dispatcher, delivery mechanism, tenant/message
 validator, service, transport, or handler invocation.
 
+## Storage provider contracts
+
 Storage exports include `Storage`, `StorageContext`, `StorageFactory`,
 `StorageGroup`,
 `RecordStorage`, `RecordStorageOptions`, `RecordEntry`, `RecordSpec`, `RecordColumn`, `RecordQuery`,
@@ -1150,6 +1175,22 @@ record family on access by default. Pass `{ prepareOnAccess: false }` in
 the choice stays with that handle, and missing structures cause ordinary data
 operation failures. Custom factories reject the option until they implement
 the protected `onCreateUnprepared` hook.
+
+Adapters implementing Entity commits use the provider-only
+`EntityCommitStorage` handle. Its operations are:
+
+| Operation                                    | Provider responsibility                                                                                                                                                           |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `commit(input)`                              | Save `input.next` for `input.entityId` in `input.context`, then optional `states` and `diagnostics` for the supplied `entity` layout. Earlier writes may survive a later failure. |
+| `readAgentCurrent(entityId)`                 | Return current Entity state and complete Agent attributes, including absence.                                                                                                     |
+| `writeAgentAttributes(entityId, attributes)` | Replace the complete active Agent record.                                                                                                                                         |
+| `close()` and `closeIdle()`                  | Release resources after work settles or during assembly rollback.                                                                                                                 |
+
+The provider supplies an `EntityCommitStorageFactories.register()` creator for
+the factory it implements. Agent retained history uses a separate
+`AgentHistoryStorage` handle. See the [storage provider reference](../../packages/storage/REFERENCE.md)
+for the full provider contract.
+
 `RecordStorage` persists identified Protobuf records. Use
 `spec.queryBuilder().byId(...ids)` to select keys, or compare and order
 declared columns. A positive limit bounds one read. For example, the Inbox
@@ -1196,6 +1237,12 @@ A direct append does not route the Event. Calling `EventBus.post()` with the
 same ID stores the new value and runs routing again. Recipient Inbox
 deduplication is independent. Use `EventStore.read(query, observer)` to
 consume the selected Events in chronological order.
+
+The optional limit selects stored records before the observer's producer
+filter. If A arrives before B, a limit of one with a producer filter matching
+only B can yield no Events. The first stored record, A, consumed the limit.
+
+## Integration message channels
 
 The transport package exports only the private integration message-channel
 contracts used by each context's integration broker: `MessageChannel`,

@@ -313,7 +313,7 @@ message TicketList {
 
 // Current state of the Agent that drafts support replies.
 message ReplyAssistant {
-  option (entity).kind = ENTITY;
+  option (entity).kind = AGENT;
 
   // Identifies this Agent instance.
   ReplyAssistantId id = 1;
@@ -573,16 +573,16 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Column            | SQL type          | Source                                                                              | Example                                             |
-| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
-| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
-| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
-| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
-| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
-| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
-| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| Column            | SQL type          | Source                                                                              | Example                                                       |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | `["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                                 |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                                   |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event            |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                                    |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                           |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange                        |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID           |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `ID`. Writing the same ID again replaces
@@ -1114,16 +1114,16 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Column            | SQL type                   | Source                                                                              | Example                                             |
-| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
-| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
-| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
-| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
-| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
-| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
-| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| Column            | SQL type                   | Source                                                                              | Example                                                       |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | `["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                                 |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                                   |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event            |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                                    |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                           |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange                        |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID           |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `ID`. Writing the same ID again replaces
@@ -2103,7 +2103,7 @@ message TicketList {
 
 // Current state of the Agent that drafts support replies.
 message ReplyAssistant {
-  option (entity).kind = ENTITY;
+  option (entity).kind = AGENT;
 
   // Identifies this Agent instance.
   ReplyAssistantId id = 1;
@@ -2374,16 +2374,16 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Column            | SQL type          | Source                                                                              | Example                                             |
-| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
-| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
-| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
-| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
-| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
-| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
-| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| Column            | SQL type          | Source                                                                              | Example                                                       |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | `["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                                 |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                                   |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event            |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                                    |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                           |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange                        |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID           |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `ID`. Writing the same ID again replaces
@@ -2933,16 +2933,16 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Column            | SQL type                   | Source                                                                              | Example                                             |
-| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
-| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
-| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
-| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
-| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
-| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
-| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| Column            | SQL type                   | Source                                                                              | Example                                                       |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | `["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                                 |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                                   |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event            |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                                    |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                           |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange                        |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID           |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `ID`. Writing the same ID again replaces
@@ -3228,7 +3228,7 @@ components still issue creation SQL on first use, even for existing tables;
 retain the required privileges for those components.
 
 - [ ] **3. Use InnoDB for Agent history.** New tables default to InnoDB.
-      `AgentHistory.appendAll()` must be atomic within its one history table,
+      `AgentHistoryStorage.appendAll()` must be atomic within its one history table,
       so preparation checks that table's engine. Other ordinary record writes
       do not require a cross-table transaction. See the
       [provider reference](../packages/storage-mysql/REFERENCE.md).
@@ -4922,7 +4922,14 @@ In multitenant mode, Agent current, attributes, and history records described he
 Agent's tenant database or namespace. Their table/kind names repeat in each
 tenant destination.
 
-### How Agent record keys are calculated
+### Agent record keys
+
+For a message ID, the repository encodes a JSON pair containing the full
+Protobuf type name and the base64-encoded message bytes. For example, the
+`ReplyAssistantId` message containing `value = "assistant-7"` becomes
+`["example.support.ReplyAssistantId","Cgthc3Npc3RhbnQtNw=="]`. A custom
+conversion could instead produce `{"value":"assistant-7"}`. Those two
+conversions give different keys.
 
 In SQL, the state type selects the table. The repository converts the Agent
 instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
@@ -4941,11 +4948,16 @@ SELECT bytes FROM spine.support_reply_history WHERE "ID" = $1;
 The SQL record specification supplies the digest and the six query columns.
 RecordStorage serializes the complete `AgentHistoryEntry` and inserts it with
 those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
+
+### Write order and partial failures
+
 When a handler saves state and final history, it writes current state first,
 then state history, Entity Event history, active Agent data when changed, and
 Agent history as applicable. A later failure leaves completed writes in place;
 the failed reception reaches `DeliveryMonitor`, and saved-result signals are not
 emitted. The default monitor marks the failed Inbox input delivered.
+
+### Datastore Agent history indexes
 
 Datastore uses the full Protobuf state name.
 For example, `example.support.ReplyAssistant` uses the kind

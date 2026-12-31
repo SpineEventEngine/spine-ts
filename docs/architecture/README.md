@@ -217,8 +217,11 @@ and closes the private context and broker resources.
 
 `@spine-event-engine/validation` checks Protobuf messages without requiring core
 or server. `validate(schema, message)` traverses the root message and nested
-messages, including values inside a known `Any`. `Validate.message()` returns
-a sanitized result, and `Validate.check()` throws a `ValidationException` for
+messages, including values inside a known `Any`. It follows declared
+`(validate)` field and message options and returns raw diagnostics, which may
+include field values. Importing core also registers its implicit Command and
+Entity first-field rule. `Validate.message()` returns sanitized diagnostics for
+public responses, and `Validate.check()` throws a `ValidationException` for
 invalid input. `ValidationException.asMessage()` exposes the structured
 `spine.validation.ValidationError`.
 
@@ -284,16 +287,16 @@ Server metadata is pure and deterministic:
   option, and defaults to `false` for every Entity kind;
 - the first declared field becomes both the canonical entity ID field and the
   first-field routing hint for handler and repository code;
-- fields marked `(column) = true` are surfaced in descriptor order only for
-  projections and process managers.
+- singular fields marked `(column) = true` are surfaced in descriptor order for
+  Aggregates, Projections, Process Managers, and Agents.
 
 Copied `(is)` and `(every_is)` options remain Proto wire metadata. They are not
 entity metadata or inputs to repository routing or runtime topics.
 
 The entity extractor throws typed `DescriptorMetadataError` failures for non-entity
 schemas, unknown entity kinds, repeated/map column declarations, and other
-unsupported combinations in this implementation. Aggregate and generic entity
-column declarations are ignored to match the source option contract.
+unsupported combinations. `AGENT` identifies Agent state. The retained `ENTITY`
+enum value is not a fifth concrete Entity family.
 
 `EntityHandlers.define()` is the low-level explicit metadata constructor that
 remains public for framework tests and generated-registry ingestion. Ordinary application code should use bare
@@ -437,8 +440,9 @@ in the draft before handler comparison and persistence. These draft helpers do n
 events, write storage, or filter read-side queries. `requireActive()`
 is the local active-state guard: it rejects committed/rolled-back transactions
 and active drafts already marked archived or deleted with deterministic errors
-that do not include entity state payloads. `commit()` validates a changed final draft with `Validate.message()` before
-returning an accepted result. Validation failures return a rejected result and
+that do not include entity state payloads. `commit()` validates a final draft
+with `Validate.message()` when handling advances the version, including an
+Event-only turn whose state fields did not change. Validation failures return a rejected result and
 leave the transaction active for caller policy; rollback discards the draft.
 
 The metadata and validation classes do not execute routes or write storage.
@@ -574,7 +578,8 @@ failure and retry behavior. Build-time analysis accepts descriptor-verified
 top-level rejection inputs for event-consuming handlers, but not assignment
 inputs or normal emitted values. Generated rejection throwables are the
 sole domain-rule failure model used by services and the to-do example.
-`CommandService.Post` maps invalid payloads to `COMMAND_VALIDATION_ERROR`,
+`CommandService.Post` maps invalid payloads to a
+`spine.core.CommandValidationError` with numeric `INVALID_COMMAND` code,
 message `Command payload validation failed.`, and packed
 `spine.validation.ValidationError` details. A handled domain rejection instead
 rolls back state, schedules its typed event independently, and returns an OK

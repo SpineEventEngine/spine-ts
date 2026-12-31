@@ -349,6 +349,12 @@ await store.read(create(EventStreamQuerySchema), {
 });
 ```
 
+The limit applies to records in chronological order after the time and
+Event type filters. The Event Store then checks the producer ID and message
+fields of those records. Suppose two `TaskRenamed` Events came from A and B,
+in that order. With producer ID B and a limit of 1, the observer receives
+no Events. Only A was read. Without that limit it receives B.
+
 The Event Store derives its stored timestamp from the complete Event and its
 type from the packed message's full Protobuf name.
 
@@ -368,12 +374,66 @@ not open or allocate its grouped records. Current Entity loading always uses
 the current record, never retained history. Event history is diagnostic data,
 not a source for rebuilding current state.
 
-The provider SPI's Entity commit accepts the next current record and associated
-enabled state and diagnostic Entity-event histories, without an expected previous record.
-`commit()` returns `Promise<void>`: success resolves without a value and storage
-errors reject. There is no Entity conflict result. This changes the published
-`storage/provider` types for custom adapters; application APIs and persisted
-record layouts are unchanged.
+### Entity writes in a custom storage adapter
+
+A storage adapter registers a creator for each handle it provides. The
+following example forwards creation to the adapter's implementations.
+Register the Agent history creator only if the adapter supports Agents.
+
+```ts
+import type { StorageFactory } from "@spine-event-engine/storage";
+import {
+  AgentHistoryStorageFactories,
+  EntityCommitStorageFactories,
+  type AgentHistoryStorageFactory,
+  type EntityCommitStorageFactory,
+} from "@spine-event-engine/storage/provider";
+
+declare const factory: StorageFactory;
+declare const commits: EntityCommitStorageFactory;
+declare const histories: AgentHistoryStorageFactory;
+
+EntityCommitStorageFactories.register(factory, {
+  createEntityCommitStorage: (input) => commits.createEntityCommitStorage(input),
+});
+
+AgentHistoryStorageFactories.register(factory, {
+  createAgentHistoryStorage: (input) => histories.createAgentHistoryStorage(input),
+});
+```
+
+The repository opens an `EntityCommitStorage` through the first creator.
+Its `commit()` method receives the storage scope, the Entity storage layout,
+the ID, the new current record and any enabled histories. In the following
+example `prepared` contains the records for one saved version.
+
+```ts
+import type { Message } from "@bufbuild/protobuf";
+import type { EntityCommitInput, EntityCommitStorage } from "@spine-event-engine/storage/provider";
+
+declare const target: EntityCommitStorage;
+declare const prepared: EntityCommitInput<string, Message>;
+
+const { context, entity, entityId, next, states, diagnostics } = prepared;
+await target.commit({
+  context,
+  entity,
+  entityId,
+  next,
+  ...(states && { states }),
+  ...(diagnostics && { diagnostics }),
+});
+```
+
+`states` holds retained state versions. `diagnostics` holds the Entity's
+diagnostic Event history. `commit()` resolves without a value and rejects
+on failure. It takes no expected previous record.
+
+For an Agent, `readAgentCurrent(entityId)` loads current state and active
+attributes together. `writeAgentAttributes(entityId, attributes)` replaces
+the complete attributes record when the Agent changes it. The second creator
+opens a separate `AgentHistoryStorage`. Its `appendAll()` records exchanges
+and System Events for that Agent.
 
 The built-in providers capture prepared input before I/O and write current
 state, state history, then diagnostic Entity Events as independent records.

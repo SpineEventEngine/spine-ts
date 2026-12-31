@@ -647,11 +647,7 @@ export class SubscriptionObservers {
     const target = subscription.topic?.target[targetIndex];
     if (target?.criterion.case !== "filters") return { match: () => "state" };
     const filters = target.criterion.value;
-    const idField = SubscriptionObservers.#findField(state.schema, state.idField);
-    const identifiers = filters.idFilter?.id.map((value) => {
-      const id = SubscriptionObservers.#decodeId(value, idField?.message);
-      return SubscriptionObservers.#idKey(id, idField?.message);
-    });
+    const identifiers = filters.idFilter?.id.map((value) => PackedIdentity.key(value));
     const idKeys = identifiers === undefined ? undefined : new Set(identifiers);
     const predicate = SubscriptionObservers.#createPredicate(filters.filter, state.schema);
     return {
@@ -659,11 +655,9 @@ export class SubscriptionObservers {
        * Returns state when the new state matches, removal when only the previous state matched, or undefined otherwise.
        */
       match(update) {
-        if (
-          idKeys !== undefined &&
-          !idKeys.has(SubscriptionObservers.#idKey(update.id, idField?.message))
-        ) {
-          return undefined;
+        if (idKeys !== undefined) {
+          const packed = SubscriptionObservers.#packEntityId(state, update.id);
+          if (packed === undefined || !idKeys.has(PackedIdentity.key(packed))) return undefined;
         }
         if (predicate(update.state)) return "state";
         return update.previousState !== undefined && predicate(update.previousState)
@@ -807,17 +801,6 @@ export class SubscriptionObservers {
   }
 
   /**
-   * Decodes an Any identifier using its known field schema, preserving Any when that is the declared type.
-   */
-  static #decodeId(value: Any, schema: MessageSchema | undefined): unknown {
-    return schema === undefined
-      ? SubscriptionObservers.#unpackValue(value)
-      : schema.typeName === AnySchema.typeName
-        ? value
-        : AnyPacker.tryUnpack(value, schema);
-  }
-
-  /**
    * Decodes the ID from a lifecycle or state change using the observed Entity schema.
    *
    * @param state Observed Entity metadata.
@@ -826,8 +809,16 @@ export class SubscriptionObservers {
    */
   static #entityId(state: StandObservedState, packed: Any | undefined): unknown {
     if (packed === undefined) return undefined;
-    const schema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    return SubscriptionObservers.#unpackValue(packed, schema);
+    const field = state.schema.fields.find(
+      (candidate) => candidate.name === state.idField || candidate.localName === state.idField,
+    );
+    if (
+      field === undefined ||
+      (field.fieldKind === "scalar" &&
+        SubscriptionObservers.#otherScalarWrapper(field.scalar) !== undefined)
+    )
+      return SubscriptionObservers.#unpackValue(packed);
+    return PackedIdentity.unpackField(field, packed);
   }
 
   /**
@@ -860,23 +851,6 @@ export class SubscriptionObservers {
   ]);
 
   /**
-   * Builds a membership key with the same typed comparisons as Entity ID equality.
-   *
-   * @param value Decoded Entity ID.
-   * @param schema Declared message ID schema, when present.
-   * @returns A stable key for membership lookup.
-   */
-  static #idKey(value: unknown, schema?: MessageSchema): unknown {
-    if (schema !== undefined && SubscriptionObservers.#isMessage(value))
-      return `message:${PackedIdentity.key(AnyPacker.pack(schema, value))}`;
-    if (SubscriptionObservers.#isAny(value)) return `any:${PackedIdentity.key(value)}`;
-    if (value instanceof Uint8Array) return `bytes:${Buffer.from(value).toString("hex")}`;
-    if (typeof value === "string") return `string:${value}`;
-    if (typeof value === "number" && Object.is(value, -0)) return "number:-0";
-    return value;
-  }
-
-  /**
    * Compares protobuf messages and Any values by wire bytes, byte arrays by contents, and other values with Object.is.
    */
   static #equals(left: unknown, right: unknown, schema?: MessageSchema): boolean {
@@ -897,80 +871,37 @@ export class SubscriptionObservers {
   }
 
   /**
-   * Packs supported Entity identifier values into Any using the state ID field schema or matching protobuf wrapper.
+   * Packs an Entity ID with its declared state field representation.
+   *
+   * @param state Observed Entity metadata.
+   * @param id Generated field value.
+   * @returns Wire identifier when the field is registered.
    */
   static #packEntityId(state: StandObservedState, id: unknown): Any | undefined {
     if (SubscriptionObservers.#isAny(id)) return clone(AnySchema, id);
     const field = state.schema.fields.find(
       (candidate) => candidate.name === state.idField || candidate.localName === state.idField,
     );
-    if (field?.fieldKind === "message") {
-      return SubscriptionObservers.#isMessage(id)
-        ? AnyPacker.pack(field.message as MessageSchema, id)
-        : undefined;
+    if (field === undefined) return undefined;
+    if (field.fieldKind === "scalar") {
+      const wrapper = SubscriptionObservers.#otherScalarWrapper(field.scalar);
+      if (wrapper !== undefined)
+        return AnyPacker.pack(wrapper, create(wrapper, { value: id } as never));
     }
-    if (field?.fieldKind !== "scalar") return undefined;
-    return SubscriptionObservers.#packScalarId(field.scalar, id);
+    return PackedIdentity.packField(field, id);
   }
 
   /**
-   * Packs an Entity ID with the wrapper prescribed by its declared scalar type.
+   * Packs observed scalar fields outside the Entity ID field set.
    *
-   * @param scalar The declared ID scalar type.
-   * @param id The ID value to pack.
-   * @returns The packed ID, or nothing when the value does not match the type.
+   * @param scalar Declared scalar wire type.
+   * @returns Wrapper for a non-identifier scalar field.
    */
-  static #packScalarId(scalar: ScalarType, id: unknown): Any | undefined {
-    if (scalar === ScalarType.STRING && typeof id === "string")
-      return AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }));
-    if (scalar === ScalarType.BOOL && typeof id === "boolean")
-      return AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: id }));
-    if (scalar === ScalarType.BYTES && id instanceof Uint8Array)
-      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
-    if (typeof id === "number") return SubscriptionObservers.#packNumberId(scalar, id);
-    if (typeof id === "bigint") return SubscriptionObservers.#packBigIntId(scalar, id);
-    return undefined;
-  }
-
-  /**
-   * Packs a 32-bit or floating-point Entity ID with its declared scalar wrapper.
-   *
-   * @param scalar The declared ID scalar type.
-   * @param id The numeric ID value.
-   * @returns The packed ID, or nothing when this is not a numeric scalar type.
-   */
-  static #packNumberId(scalar: ScalarType, id: number): Any | undefined {
-    if (scalar === ScalarType.DOUBLE)
-      return AnyPacker.pack(DoubleValueSchema, create(DoubleValueSchema, { value: id }));
-    if (scalar === ScalarType.FLOAT)
-      return AnyPacker.pack(FloatValueSchema, create(FloatValueSchema, { value: id }));
-    if (scalar === ScalarType.UINT32 || scalar === ScalarType.FIXED32)
-      return AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: id }));
-    if (
-      scalar === ScalarType.INT32 ||
-      scalar === ScalarType.SINT32 ||
-      scalar === ScalarType.SFIXED32
-    )
-      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: id }));
-    return undefined;
-  }
-
-  /**
-   * Packs a 64-bit Entity ID with its declared signedness.
-   *
-   * @param scalar The declared ID scalar type.
-   * @param id The 64-bit ID value.
-   * @returns The packed ID, or nothing when this is not a 64-bit scalar type.
-   */
-  static #packBigIntId(scalar: ScalarType, id: bigint): Any | undefined {
-    if (scalar === ScalarType.UINT64 || scalar === ScalarType.FIXED64)
-      return AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: id }));
-    if (
-      scalar === ScalarType.INT64 ||
-      scalar === ScalarType.SINT64 ||
-      scalar === ScalarType.SFIXED64
-    )
-      return AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }));
+  static #otherScalarWrapper(scalar: ScalarType): MessageSchema | undefined {
+    if (scalar === ScalarType.BOOL) return BoolValueSchema;
+    if (scalar === ScalarType.BYTES) return BytesValueSchema;
+    if (scalar === ScalarType.FLOAT) return FloatValueSchema;
+    if (scalar === ScalarType.DOUBLE) return DoubleValueSchema;
     return undefined;
   }
 

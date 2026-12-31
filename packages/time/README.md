@@ -1,8 +1,8 @@
 # Time for Spine applications
 
 `@spine-event-engine/time` supplies one synchronous clock for framework and
-application runtime code. This README is for developers. Coding agents can consult
-[the reference](REFERENCE.md) for provider and precision details.
+application runtime code. The [coding agent reference](REFERENCE.md) explains clock providers
+and timestamp precision.
 
 ## Install
 

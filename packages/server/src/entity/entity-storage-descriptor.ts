@@ -16,7 +16,6 @@ import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { clone, create, ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
 import {
   AnySchema,
-  EnumValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
@@ -25,7 +24,6 @@ import {
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/base";
-import { Identifiers } from "@spine-event-engine/core";
 import { VersionSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -346,34 +344,10 @@ function unpackMessageId(record: EntityRecord, schema: DescriptorMessageSchema):
 }
 
 function unpackPrimitiveId(record: EntityRecord, field: DescField): PrimitiveId {
-  const kind = entityIdKind(field);
-  if (kind === "enum") {
-    if (field.fieldKind !== "enum") throw new Error("Entity enum ID field is invalid.");
-    const value =
-      record.entityId === undefined
-        ? undefined
-        : AnyPacker.tryUnpack(record.entityId, EnumValueSchema);
-    const member = field.enum.values.find(
-      (candidate) => candidate.number === value?.number && candidate.name === value.name,
-    );
-    if (member === undefined || member.number === 0)
-      throw new Error("EntityRecord ID does not match the Entity ID enum.");
-    return member.number;
-  }
-  const id =
-    record.entityId === undefined
-      ? undefined
-      : kind === "string"
-        ? Identifiers.unpack("string", record.entityId)
-        : kind === "int32"
-          ? Identifiers.unpack("int32", record.entityId)
-          : kind === "uint32"
-            ? Identifiers.unpack("uint32", record.entityId)
-            : kind === "uint64"
-              ? Identifiers.unpack("uint64", record.entityId)
-              : Identifiers.unpack("int64", record.entityId);
+  if (record.entityId === undefined) throw new Error("EntityRecord has no packed entity ID.");
+  const id = PackedIdentity.unpackField(field, record.entityId);
   if (id === undefined) throw new Error("EntityRecord ID does not match the Entity ID schema.");
-  return id;
+  return id as PrimitiveId;
 }
 
 type EntityRecordValue = Readonly<{

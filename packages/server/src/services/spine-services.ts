@@ -28,6 +28,7 @@ import {
   type Message,
 } from "@bufbuild/protobuf";
 import type { ReaderProofVerifier } from "@spine-event-engine/core/spi/reader-forwarding";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import {
   ReaderIdentities,
   type ReaderIdentity,
@@ -2065,7 +2066,7 @@ interface StateRoute {
   readonly columnFields: ReadonlyMap<string, DescField>;
   readonly context: BoundedContext;
   readonly entityFamily: EntityFamily;
-  readonly idField: MessageFieldInfo;
+  readonly idField: DescField;
   readonly kind: "state";
   readonly schema: MessageSchema;
   readonly typeName: string;
@@ -2074,15 +2075,6 @@ interface StateRoute {
    * Whether the Entity state is internal to the serving Bounded Context.
    */
   readonly internal: boolean;
-}
-
-/**
- * Proto field name and optional nested message schema used by query routing.
- */
-interface MessageFieldInfo {
-  readonly name: string;
-  readonly localName: string;
-  readonly message?: MessageSchema;
 }
 
 /**
@@ -2521,7 +2513,7 @@ function okStatus(): Status {
   ids: readonly (Any | undefined)[] | undefined,
   route: StateRoute,
 ): ContractError | undefined {
-  const schema = route.idField.message;
+  const schema = route.idField.message as MessageSchema | undefined;
   if (schema === undefined || ids === undefined) {
     return undefined;
   }
@@ -2696,8 +2688,7 @@ function createReadPlan(
  * @param route Registered target route with schema and tenancy.
  * @returns The typed Entity ID.
  */ function decodeQueryIdValue(value: Any, route: StateRoute): unknown {
-  const schema = route.idField.message;
-  return schema === undefined ? decodeAnyValue(value) : decodeAnyValue(value, schema);
+  return PackedIdentity.unpackField(route.idField, value) ?? decodeAnyValue(value);
 }
 
 /**
@@ -3144,22 +3135,15 @@ function validateSubscriptionPath(fieldPath: readonly string[], label: "field fi
       Code.InvalidArgument,
     );
   }
-  if (route.idField.message === undefined) {
-    return decodeAnyValue(value);
-  }
-
-  const decoded =
-    route.idField.message.typeName === AnySchema.typeName
-      ? value
-      : AnyPacker.tryUnpack(value, route.idField.message);
-  if (decoded === undefined) {
+  const decoded = PackedIdentity.unpackField(route.idField, value);
+  const schema = route.idField.message;
+  if (decoded === undefined && schema !== undefined) {
     throw new ConnectError(
-      `SubscriptionService.Subscribe id_filter values must pack ${route.idField.message.typeName}.`,
+      `SubscriptionService.Subscribe id_filter values must pack ${schema.typeName}.`,
       Code.InvalidArgument,
     );
   }
-
-  return decoded;
+  return decoded ?? decodeAnyValue(value);
 }
 
 /**
@@ -3362,11 +3346,11 @@ function packVersionedState<Schema extends MessageSchema>(
  */ function stateRouteIdField(
   schema: MessageSchema,
   idField: { readonly name?: string; readonly localName?: string } | undefined,
-): MessageFieldInfo {
+): DescField {
   const field =
-    findMessageField(schema, idField?.name ?? "") ??
-    findMessageField(schema, idField?.localName ?? "") ??
-    (schema.fields[0] as unknown as MessageFieldInfo | undefined) ??
+    schema.fields.find((candidate) => candidate.name === idField?.name) ??
+    schema.fields.find((candidate) => candidate.localName === idField?.localName) ??
+    schema.fields[0] ??
     undefined;
 
   if (field === undefined) {
