@@ -274,7 +274,7 @@ approved decisions and the implementation.
 - api_close, typescript_api_docs_reviewer, gpt-6-sol medium.
 - prose_close, documentation_reviewer, gpt-6-luna medium.
 - style_close, style_maintainability_reviewer, gpt-6-sol medium.
-- release_security, security_reviewer, gpt-6-sol high, at release readiness.
+- security_pv_final, security_reviewer, gpt-6-sol high, at release readiness.
 
 The additional foundation checks cover the semantics and overhead of pattern
 validation, Struct presence, invalid date values and the published API text.
@@ -296,3 +296,8 @@ history_dates as performance_reliability_reviewer with explicit gpt-6-sol
 medium and reference_final as documentation_reviewer with explicit
 gpt-6-luna medium. Recheck the corrections with local Opus 5.6 high using
 a separate clean process and a source snapshot.
+
+The final Agent regression cases cover both successful and failed pending
+writes, an outstanding start and invalid response byte accounting. Use a
+fresh performance_reliability_reviewer (pending_calls, explicit gpt-6-sol
+medium) and an independent fresh local Opus 5.6 high process for both passes.

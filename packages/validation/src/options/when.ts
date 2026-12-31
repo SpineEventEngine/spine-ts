@@ -329,6 +329,20 @@ export const When = {
   },
 
   /**
+   * Reads the time zone name from a Spine zoned date-time.
+   *
+   * @param value Zoned date-time containing the zone identifier.
+   * @returns The zone name for the Temporal lookup.
+   */
+  zoneName(value: Record<string, unknown>): string {
+    const zoneValue = When.object(value.zone).value;
+    const zone = typeof zoneValue === "string" ? zoneValue : "";
+    if (zone.length === 0 || !ZONE_IDENTIFIER.test(zone))
+      throw new InvalidTemporalValue("Invalid zoned date-time");
+    return zone;
+  },
+
+  /**
    * Converts a Spine zoned date-time through its named IANA time zone.
    *
    * @param value Zoned date-time record containing local date-time and zone.
@@ -337,10 +351,7 @@ export const When = {
   zonedDateTimeEpoch(value: Record<string, unknown>): bigint {
     const date = When.object(When.object(value.dateTime).date);
     const time = When.object(When.object(value.dateTime).time);
-    const zoneValue = When.object(value.zone).value;
-    const zone = typeof zoneValue === "string" ? zoneValue : "";
-    if (zone.length === 0 || !ZONE_IDENTIFIER.test(zone))
-      throw new InvalidTemporalValue("Invalid zoned date-time");
+    const zone = When.zoneName(value);
     const year = When.integer(date.year);
     const month = When.integer(date.month);
     const day = When.integer(date.day);

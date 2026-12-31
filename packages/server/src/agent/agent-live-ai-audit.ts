@@ -124,6 +124,15 @@ export class AgentLiveAiAudit {
   }
 
   /**
+   * Returns whether a local history write is still in progress.
+   *
+   * @returns True while at least one tracked write is outstanding.
+   */
+  hasPendingWrites(): boolean {
+    return this.#writes.size > 0;
+  }
+
+  /**
    * Awaits local history writes when execution ends before the adapter settles.
    *
    * @returns Completion after all started writes settle.

@@ -341,28 +341,42 @@ describe("live Agent AI execution", () => {
     },
   );
 
-  it.each(["start", "finish", "failed write", "early return"] as const)(
+  it.each([
+    "start",
+    "finish",
+    "failed write",
+    "early failure",
+    "early success",
+    "early start",
+    "early invalid receipt",
+  ] as const)(
     "waits for pending call history before saving the operation outcome (%s)",
     async (phase) => {
+      const early = phase.startsWith("early");
+      const failWrite = phase === "failed write" || phase === "early failure";
       const gate = deferred();
       const writing = deferred();
       const storageError = new Error("Cannot save the provider reply.");
       const fixture = await liveGeneration(
         "T-race",
         async (execution) => {
-          const call = await generationCall(execution);
+          const pending = generationCall(execution);
+          const value = create(ProposedSupportReplySchema, { replyText: "Ready" });
+          if (phase === "early start") return { ok: true, value };
+          const call = await pending;
           await execution.control.reserveTransport(call.id, 5, 5);
           const finish = execution.control.finishModelCall({
             ticketId: call.id,
+            ...(phase === "early invalid receipt" ? { receivedBytes: 6 } : {}),
             response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
           });
-          if (phase !== "early return") await finish;
-          return { ok: true, value: create(ProposedSupportReplySchema, { replyText: "Ready" }) };
+          if (!early) await finish;
+          return { ok: true, value };
         },
         {
           onAppend: async (entries) => {
             const target =
-              phase === "start"
+              phase === "start" || phase === "early start"
                 ? CallToModelProviderStartedSchema
                 : CallToModelProviderFinishedSchema;
             if (
@@ -374,24 +388,26 @@ describe("live Agent AI execution", () => {
             ) {
               writing.release();
               await gate.promise;
-              if (phase === "failed write" || phase === "early return") throw storageError;
+              if (failWrite) throw storageError;
             }
           },
         },
       );
       const invocation = fixture.invoke();
       await writing.promise;
-      if (phase !== "early return") fixture.controller.abort();
+      if (!early) fixture.controller.abort();
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(
         fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
       ).toBe(false);
       gate.release();
-      if (phase === "failed write" || phase === "early return") {
+      if (failWrite) {
         await expect(invocation).rejects.toBe(storageError);
         return;
       }
-      await expect(invocation).rejects.toThrow();
+      if (phase === "early invalid receipt") await expect(invocation).rejects.toThrow("credit");
+      else if (early) await invocation;
+      else await expect(invocation).rejects.toThrow();
       const events = fixture.events();
       const start = events.findIndex((event) =>
         AnyPacker.tryUnpack(event, CallToModelProviderStartedSchema),

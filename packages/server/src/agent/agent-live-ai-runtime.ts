@@ -542,6 +542,7 @@ export class AgentLiveAiRuntime implements AgentAi {
 
   /**
    * Executes a backend and records the outcome of interrupted calls.
+   * A call enters the attempts map only after its start has been recorded.
    *
    * @param run Authorized backend execution.
    * @param attempts Physical calls in this operation.
@@ -558,6 +559,7 @@ export class AgentLiveAiRuntime implements AgentAi {
     let outcome: AiBackendOutcome;
     try {
       outcome = await run();
+      if (outcome.ok && audit.hasPendingWrites()) await audit.waitForWrites();
     } catch (error) {
       if (AgentHistoryWriteErrors.is(error)) throw error;
       this.#operationFailure = this.classify(error, deadline);
