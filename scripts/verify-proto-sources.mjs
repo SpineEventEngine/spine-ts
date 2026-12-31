@@ -7,7 +7,18 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 const defaultRepoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
- * The one approved local change to a pinned upstream Proto source.
+ * The TS Entity kind that extends the JVM Entity option.
+ */
+export const agentKindAdaptation = Object.freeze({
+  path: "packages/proto/proto/spine/options.proto",
+  kind: "agent-kind",
+  before: "        ENTITY = 4;",
+  after:
+    "        ENTITY = 4;\n\n        // An Agent. This kind is specific to Spine TS.\n        AGENT = 5;",
+});
+
+/**
+ * The local FieldFilter requirement.
  */
 export const targetFiltersAdaptation = Object.freeze({
   path: "packages/proto/proto/spine/client/filters.proto",
@@ -150,6 +161,7 @@ const typeNameContractEdits = Object.freeze({
 export function restoreUpstreamSource(source, contents) {
   if (source.localAdaptation === undefined) return contents;
   const adaptation = [
+    agentKindAdaptation,
     targetFiltersAdaptation,
     queryServiceAdaptation,
     deliveryObservationAdaptation,
@@ -164,8 +176,8 @@ export function restoreUpstreamSource(source, contents) {
   let text = contents.toString("utf8");
   const edits = [
     ...contractEdits,
-    ...(adaptation === targetFiltersAdaptation
-      ? [targetFiltersAdaptation]
+    ...(adaptation === targetFiltersAdaptation || adaptation === agentKindAdaptation
+      ? [adaptation]
       : adaptation === queryServiceAdaptation
         ? [queryServiceAdaptation.method, queryServiceAdaptation.imports]
         : adaptation === deliveryObservationAdaptation
@@ -336,9 +348,12 @@ function validateSource(source, repoRoot, protoRoot, seenLocalPaths, failures) {
       typeof adaptation !== "object" ||
       Array.isArray(adaptation) ||
       !(
-        [targetFiltersAdaptation, queryServiceAdaptation, deliveryObservationAdaptation].some(
-          (candidate) => localPath === candidate.path && adaptation.kind === candidate.kind,
-        ) ||
+        [
+          agentKindAdaptation,
+          targetFiltersAdaptation,
+          queryServiceAdaptation,
+          deliveryObservationAdaptation,
+        ].some((candidate) => localPath === candidate.path && adaptation.kind === candidate.kind) ||
         (adaptation.kind === "type-name-contract" && localPath in typeNameContractEdits) ||
         adaptation.kind === "prefix-removal"
       ) ||

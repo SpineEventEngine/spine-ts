@@ -1,0 +1,69 @@
+/*
+ * Copyright 2026 CodeMatters, Lda.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file
+ * except in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+ * either express or implied. See the License for the specific language governing permissions
+ * and limitations under the License.
+ */
+
+syntax = "proto3";
+
+package spine.server.event;
+
+import "spine/options.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "EventStreamQueryProto";
+option java_package = "io.spine.server.event";
+
+import "google/protobuf/timestamp.proto";
+
+import "spine/server/event/event_filter.proto";
+
+// A query for events in an `EventStore`.
+//
+// If the query is empty, all the events are loaded.
+//
+message EventStreamQuery {
+    option (is).java_type = "EventStreamQueryMixin";
+
+    // Include events with the timestamp after this value.
+    //
+    // If this parameter is not specified, all events since the start of
+    // the history will be included.
+    //
+    google.protobuf.Timestamp after = 1;
+
+    // Include events with the timestamp before this value.
+    //
+    // If this parameter is not specified, all events till the end of
+    // the history will be included.
+    //
+    google.protobuf.Timestamp before = 2;
+
+    // Specification of `Event`s to be included into the resulting stream.
+    //
+    repeated EventFilter filter = 3;
+
+    // Set the limit on the maximum number of events returned in scope of a single query.
+    //
+    // If this parameter is not specified, the resulting set of events is not restricted in size.
+    //
+    Limit limit = 4;
+
+    // Definition of the query `LIMIT`.
+    //
+    // Sets the maximum number of events to return from an `EventStore`.
+    //
+    message Limit {
+
+        // How many records to return at maximum.
+        int32 value = 1 [(min).value = "1"];
+    }
+}

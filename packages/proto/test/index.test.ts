@@ -75,7 +75,7 @@ describe("@spine-event-engine/proto", () => {
     ) as ProtoSourceManifest;
 
     expect(manifest.schemaVersion).toBe(1);
-    expect(manifest.sources).toHaveLength(46);
+    expect(manifest.sources).toHaveLength(49);
 
     for (const source of manifest.sources) {
       const contents = readFileSync(resolve(source.localPath));
@@ -89,14 +89,14 @@ describe("@spine-event-engine/proto", () => {
       expect(actual).toBe(source.localAdaptation?.sha256 ?? source.sha256);
       if (source.localAdaptation !== undefined) {
         expect(source.localAdaptation.kind).toMatch(
-          /^(target-filters-require|query-service-execute|delivery-observation|type-name-contract|prefix-removal)$/u,
+          /^(agent-kind|target-filters-require|query-service-execute|delivery-observation|type-name-contract|prefix-removal)$/u,
         );
         expect(source.localAdaptation.sha256).not.toBe(source.sha256);
       }
     }
   });
 
-  it("pins the fresh upstream TypeScript option contract byte-for-byte", () => {
+  it("pins the JVM options and records the TS Agent kind separately", () => {
     const manifest = JSON.parse(
       readFileSync(resolve("packages/proto/proto/spine-sources.json"), "utf8"),
     ) as ProtoSourceManifest;
@@ -106,20 +106,22 @@ describe("@spine-event-engine/proto", () => {
 
     expect(source).toMatchObject({
       repository: "SpineEventEngine/base-libraries",
-      commit: "51cb428771e5af8a944675fb8e26e9eb2c3d0dfe",
+      commit: "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc",
       upstreamPath: "base/src/main/proto/spine/options.proto",
-      sha256: "894468a9ee427d4805accae79ef83cbdf5aacb09e41193b4d5cc965b3ede0ad9",
+      sha256: "28736b6fd90d805f42c629ffd26d1f8140d596bacb068c882b11505d810a4af0",
     });
+    expect(source?.localAdaptation?.kind).toBe("agent-kind");
+    expect(EntityOption_Kind.AGENT).toBe(5);
     expect(source?.sourceUrl).toBe(
       [
         "https://github.com/SpineEventEngine/base-libraries/blob/",
-        "51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
+        "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/options.proto",
       ].join(""),
     );
     expect(source?.rawUrl).toBe(
       [
         "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/",
-        "51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
+        "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/options.proto",
       ].join(""),
     );
   });
@@ -211,6 +213,10 @@ describe("@spine-event-engine/proto", () => {
         "EventContextSchema",
         "EventIdSchema",
         "EventSchema",
+        "EventFilterSchema",
+        "EventStreamQuerySchema",
+        "EventStreamQuery_LimitSchema",
+        "FieldFilterSchema",
         "EventValidationError",
         "EventValidationErrorSchema",
         "ExternalEventTypeSchema",

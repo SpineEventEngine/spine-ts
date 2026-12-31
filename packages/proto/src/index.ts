@@ -594,3 +594,17 @@ export const ConstraintViolationSchema: GenMessage<ConstraintViolation> =
 export * from "../generated/spine/core/bounded_context_pb.js";
 export * from "../generated/spine/server/integration/broker_pb.js";
 export * from "../generated/spine/server/transport/transport_pb.js";
+
+export { type FieldFilter, FieldFilterSchema } from "../generated/spine/base/field_filter_pb.js";
+
+export {
+  type EventFilter,
+  EventFilterSchema,
+} from "../generated/spine/server/event/event_filter_pb.js";
+
+export {
+  type EventStreamQuery,
+  type EventStreamQuery_Limit,
+  EventStreamQuerySchema,
+  EventStreamQuery_LimitSchema,
+} from "../generated/spine/server/event/event_stream_query_pb.js";

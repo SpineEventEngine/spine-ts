@@ -45,7 +45,8 @@ checksum, so compatibility-relevant changes fail closed.
 
 `spine/options.proto` retains the upstream Java options and the TypeScript
 `(is).ts_type` and `(every_is).ts_type` declarations. Its manifest entry records
-the removal of the type URL prefix option.
+the TS addition of `AGENT = 5` to `EntityOption.Kind`. The deprecated
+`type_url_prefix` option in the JVM source has no effect on type lookup.
 
 ## ⚠️ Original naming is preserved
 

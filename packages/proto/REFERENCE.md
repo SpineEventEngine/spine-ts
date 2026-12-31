@@ -98,3 +98,9 @@ names and `core/event.proto` omits the prefix option. Their entries include a
 separate checksum for each adapted file. The transport contract in
 `transport.proto` matches its upstream source byte for byte.
 See [source verification](proto/README.md) for how both checksums are verified.
+
+## Agent and Event Store descriptors
+
+The TS copy of `spine/options.proto` adds `AGENT = 5` to `EntityOption.Kind`. The source manifest records the upstream checksum and the exact local change. The descriptor verification step reverses that change before comparing the upstream contracts.
+
+The package root exports `EventStreamQuerySchema`, `EventFilterSchema` and `FieldFilterSchema` for direct Event Store reads. The optional timestamps `after` and `before` exclude Events at the respective boundary. Both fields retain the JVM names.

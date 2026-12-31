@@ -26,18 +26,22 @@
       }
     },
     {
+      "localPath": "packages/proto/proto/spine/base/field_filter.proto",
+      "repository": "SpineEventEngine/base-libraries",
+      "commit": "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc",
+      "upstreamPath": "base/src/main/proto/spine/base/field_filter.proto",
+      "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/base/field_filter.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/base/field_filter.proto",
+      "sha256": "f16024845a8a53de7222fd608bd6b6190d22f6d44d6e469b97da2b7c3433d0c8"
+    },
+    {
       "localPath": "packages/proto/proto/spine/base/field_path.proto",
-      "repository": "SpineEventEngine/base",
-      "commit": "43b55858c410eaf79fc594ca6f3f3eab0daca027",
+      "repository": "SpineEventEngine/base-libraries",
+      "commit": "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc",
       "upstreamPath": "base/src/main/proto/spine/base/field_path.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/base/blob/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/field_path.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/field_path.proto",
-      "sha256": "c4483fcf828a6aa9b0b4a73f290df0e8be669ed681316b4f4040a9c4fbbe8407",
-      "localAdaptation": {
-        "kind": "prefix-removal",
-        "removedTypeUrlPrefix": true,
-        "sha256": "5cac257ec28c6e57a365e772b5c5a7a912bbfa4a72670c47b735551de3312e53"
-      }
+      "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/base/field_path.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/base/field_path.proto",
+      "sha256": "6cb371d1924471db80bf8b0de67f5aabe7aa45b6c6b47e7d126f75ebb5b1f254"
     },
     {
       "localPath": "packages/proto/proto/spine/client/command_service.proto",
@@ -401,15 +405,14 @@
     {
       "localPath": "packages/proto/proto/spine/options.proto",
       "repository": "SpineEventEngine/base-libraries",
-      "commit": "51cb428771e5af8a944675fb8e26e9eb2c3d0dfe",
+      "commit": "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc",
       "upstreamPath": "base/src/main/proto/spine/options.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
-      "sha256": "894468a9ee427d4805accae79ef83cbdf5aacb09e41193b4d5cc965b3ede0ad9",
+      "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/options.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/options.proto",
+      "sha256": "28736b6fd90d805f42c629ffd26d1f8140d596bacb068c882b11505d810a4af0",
       "localAdaptation": {
-        "kind": "prefix-removal",
-        "removedTypeUrlPrefix": true,
-        "sha256": "2e0ba3dc745af8029de76c3fdc3a1e172a77f3ef4b13f29b53517ae3afcb24bb"
+        "kind": "agent-kind",
+        "sha256": "f20aab9f2da2dff18028b6f01f3d1cb795d0e652d86c7e4d87644ee7c4b728ca"
       }
     },
     {
@@ -497,6 +500,24 @@
       }
     },
     {
+      "localPath": "packages/proto/proto/spine/server/event/event_filter.proto",
+      "repository": "SpineEventEngine/core-jvm",
+      "commit": "27be376e77249ef1de868c43b8cef1b38c0d520f",
+      "upstreamPath": "server/src/main/proto/spine/server/event/event_filter.proto",
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/27be376e77249ef1de868c43b8cef1b38c0d520f/server/src/main/proto/spine/server/event/event_filter.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/27be376e77249ef1de868c43b8cef1b38c0d520f/server/src/main/proto/spine/server/event/event_filter.proto",
+      "sha256": "83a529a94288333050c7a5da6dac20f9a05e248f9ee0255b273a38e8ddaab4c6"
+    },
+    {
+      "localPath": "packages/proto/proto/spine/server/event/event_stream_query.proto",
+      "repository": "SpineEventEngine/core-jvm",
+      "commit": "27be376e77249ef1de868c43b8cef1b38c0d520f",
+      "upstreamPath": "server/src/main/proto/spine/server/event/event_stream_query.proto",
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/27be376e77249ef1de868c43b8cef1b38c0d520f/server/src/main/proto/spine/server/event/event_stream_query.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/27be376e77249ef1de868c43b8cef1b38c0d520f/server/src/main/proto/spine/server/event/event_stream_query.proto",
+      "sha256": "42b8d7e8a0dbe04cb114814957c5dad9c36daeb48a208e67fc537f465077c4de"
+    },
+    {
       "localPath": "packages/proto/proto/spine/server/integration/broker.proto",
       "repository": "SpineEventEngine/core-jvm",
       "commit": "0779b5fa42ca5cebd0d2935fc3a3489ab47846dc",
@@ -535,17 +556,12 @@
     },
     {
       "localPath": "packages/proto/proto/spine/string/template_string.proto",
-      "repository": "SpineEventEngine/base",
-      "commit": "43b55858c410eaf79fc594ca6f3f3eab0daca027",
+      "repository": "SpineEventEngine/base-libraries",
+      "commit": "26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc",
       "upstreamPath": "base/src/main/proto/spine/string/template_string.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/base/blob/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/string/template_string.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/string/template_string.proto",
-      "sha256": "39a78ec2e712c990c4f3efc2c839ef50a870a76a8d2e6ef01bd89b61c6653073",
-      "localAdaptation": {
-        "kind": "prefix-removal",
-        "removedTypeUrlPrefix": true,
-        "sha256": "9eb54fd130487c2de0c9556f86de62e0a8d746f820f878a4e6f385487d782d7c"
-      }
+      "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/string/template_string.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/26dd5d703b1a3a7e2c26eefd9bd2a4741aebecdc/base/src/main/proto/spine/string/template_string.proto",
+      "sha256": "05173341aa1acbf2db457328938b2576238f6bc2f9fc57b77da542ea0fe1b657"
     },
     {
       "localPath": "packages/proto/proto/spine/system/server/entity_log_events.proto",

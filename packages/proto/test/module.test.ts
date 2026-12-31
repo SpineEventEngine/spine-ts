@@ -30,6 +30,9 @@ import {
   ModelCallSucceededSchema,
 } from "../src/agent/index.js";
 import * as errorSchemas from "../generated/spine/base/error_pb.js";
+import * as fieldFilterSchemas from "../generated/spine/base/field_filter_pb.js";
+import * as eventFilterSchemas from "../generated/spine/server/event/event_filter_pb.js";
+import * as eventStreamQuerySchemas from "../generated/spine/server/event/event_stream_query_pb.js";
 import * as fieldPathSchemas from "../generated/spine/base/field_path_pb.js";
 import * as ackSchemas from "../generated/spine/core/ack_pb.js";
 import * as actorContextSchemas from "../generated/spine/core/actor_context_pb.js";
@@ -167,7 +170,7 @@ describe("spineProtoModule", () => {
       dependencies: [],
       moduleExport: "spineProtoModule",
     });
-    expect(manifest.protoFiles).toHaveLength(67);
+    expect(manifest.protoFiles).toHaveLength(70);
     expect(manifest.protoFiles).toContain("spine/client/subscription_validation.proto");
     expect(manifest.generationId).toEqual(expect.stringMatching(/\S/u));
     expect(
@@ -194,6 +197,9 @@ describe("spineProtoModule", () => {
   it("freezes its descriptor and every shipped Spine message schema inventory", () => {
     const shippedSchemas = [
       ...schemaNames(errorSchemas),
+      ...schemaNames(fieldFilterSchemas),
+      ...schemaNames(eventFilterSchemas),
+      ...schemaNames(eventStreamQuerySchemas),
       ...schemaNames(fieldPathSchemas),
       ...schemaNames(ackSchemas),
       ...schemaNames(actorContextSchemas),
