@@ -88,10 +88,9 @@ export interface AgentCurrentData {
 }
 
 /**
- * Captures prepared Entity records before provider I/O or a bounded retry.
+ * Captures prepared Entity records before provider I/O.
  *
- * Every retry reuses the same Entity ID, versions, and Event IDs; providers
- * never invoke the application handler to prepare a second mutation.
+ * The provider stops at the first failed write. Earlier writes remain visible.
  */
 export const EntityCommitSnapshots: Readonly<{
   /**

@@ -980,7 +980,8 @@ describe("packed external model consumer", () => {
           'import { UserIdSchema } from "@external/users-model/generated/external/users/v1/user_pb.js";',
           'import { EntityQuery } from "@spine-event-engine/core";',
           'import { ActorContextSchema } from "@spine-event-engine/proto";',
-          'import { ChatSchema, ChatViewSchema } from "@external/chat-model/generated/external/chat/v1/message_board_pb.js";',
+          "import { ChatSchema, ChatViewSchema } " +
+            'from "@external/chat-model/generated/external/chat/v1/message_board_pb.js";',
           "import { ChatViewQuery, ChatViewQueryColumns, ChatView_SegmentQuery, ChatView_SegmentQuery_2 } " +
             'from "@external/chat-model/generated/external/chat/v1/message_board_query.js";',
           'import { TaskRejected } from "@external/chat-model/generated/external/chat/v1/task_rejections.js";',

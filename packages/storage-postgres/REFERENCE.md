@@ -115,13 +115,11 @@ that the state-history write completed. Concurrent commits can interleave.
 These records do not share one SQL transaction. EventBus writes delivery
 Events through the separate Event Store path.
 
-After preparation succeeds, a PostgreSQL deadlock (`40P01`) or serialization
-failure (`40001`) during the ordered record writes triggers one replay of the
-captured input. A failure during preparation is not retried. Commit does not
-rerun the handler or create new
-versions or Event IDs. Each record write replaces the row with the same ID.
-A caller retry must reuse the original versions and Event IDs when it needs
-the same logical result. See the
+If PostgreSQL reports a deadlock (`40P01`) or serialization failure (`40001`),
+the adapter returns the error without replaying the writes. For example, if
+the current state was saved and the history write failed, the new state
+remains visible and no diagnostic Events are written for this commit.
+Each write replaces the row with the same ID. See the
 [shared storage contract](../storage/REFERENCE.md) for the provider SPI and
 cross-provider limits.
 

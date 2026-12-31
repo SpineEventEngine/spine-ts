@@ -187,11 +187,10 @@ Timestamp truncation reads the history family to identify expired records
 and deletes them individually. If a deletion fails, earlier deletions can
 remain in effect. Current state and history use separate writes.
 
-The internal Entity commit port writes current state, state history, then
-diagnostic Entity Events as independent records. A failure can leave a completed
-prefix on every engine. One classified deadlock retry replays captured input
-with unchanged versions and Event IDs. Standalone history operations remain
-separate; EventBus writes delivery Events through the separate Event Store path.
+The adapter saves current state, then state history, then diagnostic Entity
+Events. It stops on the first error, including a deadlock. For example, if
+the history write fails, the new state remains visible. The adapter does
+not repeat the sequence. EventBus writes Events to Event Store separately.
 
 ### Recent Events emitted by an Aggregate
 
@@ -240,9 +239,10 @@ the selected table. They never consult the former shared table.
 
 The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
-entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
-kind, record ID, conversation ID, timestamp, and payload. Three per-table
+`ID`, and the complete serialized entry in `bytes LONGBLOB`. Writing the same
+category and record ID for that Agent again replaces both the serialized entry
+and its indexed values. For example, if the timestamp changes, the next read
+shows the entry at its new position. Three per-table
 indexes support full, kind-filtered, and conversation pages. Schema preparation
 rejects a required index marked `INVISIBLE` on MySQL or `IGNORED` on MariaDB.
 Restore its visibility to make it available to the optimizer. Selector indexes

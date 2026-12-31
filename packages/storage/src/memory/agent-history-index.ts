@@ -104,7 +104,7 @@ export class AgentHistoryIndex {
   }
 
   /**
-   * Adds one already validated immutable entry to its indexed views.
+   * Adds the validated row to each view after removing any previous row.
    *
    * @param indexed Serialized row to append.
    */
@@ -198,7 +198,7 @@ export class AgentHistoryIndex {
   }
 
   /**
-   * Inserts one immutable record at its sorted position.
+   * Inserts the serialized row at its current position in the sort order.
    */
   #insert(records: IndexedEntry[], entry: IndexedEntry): void {
     records.splice(this.#firstNotOlder(records, entry.indexKey), 0, entry);

@@ -16,7 +16,10 @@ import { create, toBinary, type Message } from "@bufbuild/protobuf";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { Identifiers } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
-import { ActiveAgentRecordSchema } from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
+// prettier-ignore
+import {
+  ActiveAgentRecordSchema,
+} from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import {
   EntityRecordSchema,
   type EntityRecord,

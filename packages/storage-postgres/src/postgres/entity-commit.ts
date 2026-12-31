@@ -323,8 +323,8 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   }
 
   /**
-   * Acquires only the requested Agent record family.
-   * @param family Selects active attributes or audit history.
+   * Opens the Agent attributes for this repository on first access.
+   *
    * @returns Retained record handles.
    */
   private agentRecords(): PostgresCommitRecords<I, S> {

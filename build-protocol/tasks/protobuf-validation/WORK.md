@@ -145,3 +145,20 @@ queue and Stand references, history materialization, release checklist and
 the runtime test slice. All 82 live database and emulator checks and two
 additional SQL Agent checks passed. The isolated generation fixture no longer
 exposes transient Proto files to the concurrent authored-source check.
+
+The recheck accepted corrections to SQL write-failure semantics, Agent
+history replacement, index documentation and removed parameters. Keep draft
+creation private to the module. A protected method would introduce a new
+overridable method on all Entity classes. The API reviewer confirmed the
+group-write comment was already accurate. Both reviewers withdrew those
+findings after discussion.
+
+## Whole-branch review
+
+The requested independent review sequence is two fresh general/critic rounds
+with gpt-6.3-astra high (whole_branch_a and whole_branch_b, explicit model and
+reasoning) followed by a fresh local Claude Max process for Opus 5.6 high.
+Use the revision in each temporary review record for the reviewed scope.
+The security reviewer uses the configured security_reviewer role with explicit
+gpt-6-sol high for final readiness. The desktop does not separately expose
+the runtime model for each reviewer. Check the CLI model in its output.

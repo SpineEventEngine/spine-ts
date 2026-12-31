@@ -109,9 +109,11 @@ ordering-key boundary and positive byte limit. Omitting the byte limit adds no
 provider-contract default. A configured byte limit counts the sum of serialized
 `AgentHistoryEntry` wrapper lengths, excluding provider framing. A page reports
 whether older entries remain; if the first entry exceeds a configured byte
-limit, the read rejects. Limits never remove stored entries. Identical repeated appends
-are accepted, while different content with the same category and record ID
-is rejected. `AgentHistoryConformance` runs reusable view, order, paging,
+limit, the read rejects. Limits never remove stored entries.
+
+For the same Agent, a later write with the same category and ID replaces the
+previous entry. `appendAll()` applies the group atomically within one history.
+`AgentHistoryConformance` runs reusable view, order, paging,
 scope, and retention checks for adapter implementations. The memory provider
 retains entries across handles sharing a backend during the process lifetime;
 it does not provide restart durability.

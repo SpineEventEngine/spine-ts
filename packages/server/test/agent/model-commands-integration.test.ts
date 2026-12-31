@@ -1834,10 +1834,15 @@ describe("Agent model Commands", () => {
         }),
       }),
     });
+    const monitor = vi.spyOn(DeliveryMonitor.prototype, "onReceptionFailure");
     try {
       await context.commandBus().post(command);
       await expect(serverEnvironmentAccess.whenDeliveryIdle(environment)).resolves.toBeUndefined();
       expect(failedCommit).toHaveBeenCalledOnce();
+      expect(monitor).toHaveBeenCalledOnce();
+      expect(monitor.mock.calls[0]?.[0].error).toMatchObject({
+        message: "injected active Agent save failure",
+      });
       const inbox = serverEnvironmentAccess.coreDelivery(environment).inbox;
       const rows = await inbox.read(ShardIndex.single());
       expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
@@ -1845,6 +1850,7 @@ describe("Agent model Commands", () => {
       expect(history.items.some((entry) => entry.item.case === "modelRequest")).toBe(false);
       expect(executed).not.toHaveBeenCalled();
     } finally {
+      monitor.mockRestore();
       await application.close();
     }
   });

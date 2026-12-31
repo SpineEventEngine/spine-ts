@@ -19,7 +19,10 @@ import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { ActiveAgentRecordSchema } from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
+// prettier-ignore
+import {
+  ActiveAgentRecordSchema,
+} from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import { EntityCommitStorageFactories } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import {

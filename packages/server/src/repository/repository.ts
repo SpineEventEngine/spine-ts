@@ -2718,33 +2718,6 @@ const RepositoryReception = {
       throw receptionObservation.recordPostHandlerFailure(error);
     }
   },
-
-  /**
-   * Prepares current Entity state for a mandatory repository commit.
-   *
-   * @param repository Entity repository registration.
-   * @param entityId Entity identifier.
-   * @param entity Entity whose state and lifecycle are committed.
-   * @param version Version recorded with the state.
-   * @returns The packed current record.
-   */
-  packRecord(
-    repository: RepositoryView,
-    entityId: unknown,
-    entity: object,
-    version: Version,
-  ): Promise<EntityRecord> {
-    return this.required(() =>
-      EntityRecords.pack(
-        repository.stateSchema,
-        entityId,
-        RepositoryEntities.repositoryState(entity) as Message,
-        version,
-        RepositoryEntities.repositoryLifecycle(entity),
-        repository.idField,
-      ),
-    );
-  },
 };
 
 /**
@@ -3160,11 +3133,8 @@ class AggregateExecutionSupport {
     diagnostics: readonly Event[] = events,
   ): Promise<EntityRecord> {
     const versionMessage = RepositoryEntities.repositoryVersion(loaded.entity);
-    const record = await RepositoryReception.packRecord(
-      this.#repository,
-      entityId,
-      loaded.entity,
-      versionMessage,
+    const record = await RepositoryReception.required(() =>
+      RepositoryEntities.packRecord(this.#repository, entityId, loaded.entity, versionMessage),
     );
     await RepositoryReception.required(async () => {
       try {
@@ -4688,7 +4658,7 @@ class ProcessManagerExecutionSupport {
   }
 
   /**
-   * Saves changed state and records the Events in the configured histories.
+   * Stores changed state and records the Events in the configured histories.
    *
    * @param loaded Process Manager and commit storage.
    * @param producedEvents Domain Events emitted during this reception.
@@ -4708,11 +4678,8 @@ class ProcessManagerExecutionSupport {
       return true;
     }
     const entityId = (loaded.entity as { readonly id: unknown }).id;
-    const record = await RepositoryReception.packRecord(
-      this.#repository,
-      entityId,
-      loaded.entity,
-      version,
+    const record = await RepositoryReception.required(() =>
+      RepositoryEntities.packRecord(this.#repository, entityId, loaded.entity, version),
     );
     await RepositoryReception.required(async () => {
       try {
@@ -5615,14 +5582,14 @@ class AgentLiveRunner {
   }
 
   /**
-   * Commits the observed state/preferences image and its final audit atomically.
+   * Stores the Agent turn before publishing its outgoing signals.
    *
    * @param expected Expected persisted value or version.
    * @param loaded Current Entity and retained storage for this turn.
    * @param preferences Current or staged model preferences.
    * @param produced Declared outgoing signals.
    * @param commands Handler-bound model Command construction.
-   * @returns Completion after the conditional state, preferences, and final audit commit.
+   * @returns Completion after saving the turn and handing off its signals.
    */
   private async complete(
     loaded: LoadedRepositoryEntity,
@@ -5839,14 +5806,14 @@ class AgentLiveRunner {
   }
 
   /**
-   * Applies final conditional state and preference mutation under the observed Version.
+   * Stores changed state, then changed Agent attributes and the final audit group.
    *
-   * @param expected Expected persisted value or version.
+   * @param expected Previously loaded Agent attributes.
    * @param history Retained history entries or history port.
    * @param loaded Current Entity and retained storage for this turn.
    * @param preferences Current or staged model preferences.
    * @param pending Calls remaining pending after this transition.
-   * @returns The atomic conditional commit result for the observed version.
+   * @returns Completion after all required writes succeed.
    */
   private async commit(
     loaded: LoadedRepositoryEntity,
@@ -5858,14 +5825,7 @@ class AgentLiveRunner {
     let prepared: EntityRecord | undefined;
     try {
       prepared = RepositoryEntities.repositoryChanged(loaded.entity)
-        ? EntityRecords.pack(
-            this.repository.stateSchema,
-            this.entityId,
-            RepositoryEntities.repositoryState(loaded.entity) as Message,
-            RepositoryEntities.repositoryVersion(loaded.entity),
-            RepositoryEntities.repositoryLifecycle(loaded.entity),
-            this.repository.idField,
-          )
+        ? RepositoryEntities.packRecord(this.repository, this.entityId, loaded.entity)
         : undefined;
       if (prepared !== undefined) await loaded.commits.commit(this.entityCommit(loaded, prepared));
       if (prepared !== undefined) RepositoryHistoryInternals.committed(loaded, prepared, []);
@@ -5882,7 +5842,7 @@ class AgentLiveRunner {
       }
     } catch (error) {
       RepositoryHistoryInternals.uncertain(loaded.entity);
-      throw receptionObservation.recordPostHandlerFailure(error);
+      throw error;
     }
     if (prepared !== undefined) this.publishAgentChange(loaded, prepared);
   }
@@ -8029,6 +7989,31 @@ Object.freeze(EntityInvocation);
  * Internal repository entities operations.
  */
 const RepositoryEntities = {
+  /**
+   * Prepares current Entity state for a mandatory repository commit.
+   *
+   * @param repository Entity repository registration.
+   * @param entityId Entity identifier.
+   * @param entity Entity whose state and lifecycle are committed.
+   * @param version Version recorded with the state.
+   * @returns The packed current record.
+   */
+  packRecord(
+    repository: RepositoryView,
+    entityId: unknown,
+    entity: object,
+    version: Version = RepositoryEntities.repositoryVersion(entity),
+  ): EntityRecord {
+    return EntityRecords.pack(
+      repository.stateSchema,
+      entityId,
+      RepositoryEntities.repositoryState(entity) as Message,
+      version,
+      RepositoryEntities.repositoryLifecycle(entity),
+      repository.idField,
+    );
+  },
+
   /**
    * Opens Entity storage and binds diagnostic history to the restored instance.
    *
@@ -13327,7 +13312,7 @@ const InboxDelivery = {
   },
 
   /**
-   * Delivers one Agent receptor and its conditional save before Inbox acknowledgement.
+   * Invokes one Agent receptor and saves the result before reporting delivery.
    *
    * @param repository Registered Agent repository.
    * @param runtime Bounded Context services.
