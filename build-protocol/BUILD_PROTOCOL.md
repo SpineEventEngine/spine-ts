@@ -18,6 +18,8 @@ before recording them. Check the diff for untranslated text before committing.
 In Russian chat, proposals, review questions and reports, use the English
 domain terms `command`, `event`, `domain event`, `System Event`, `rejection`,
 `query`, `subscription`, `envelope`, `producer ID`, `draft` and `model provider`.
+Use `list` and `map` for collection types in Russian text. Keep `repeated`
+when referring to the Protobuf field declaration.
 Use the established names of Spine concepts, including Entity, Aggregate,
 Projection, Process Manager, Agent, Bounded Context, Event Store and Inbox.
 Keep API identifiers unchanged. Name the concrete message or value when
