@@ -106,9 +106,10 @@ describe("internal fixture Buf boundary", () => {
   it("rolls back a different invalid server fixture column", async () => {
     const root = process.cwd();
     const live = join(root, "packages/server/test-fixtures");
-    const stage = mkdtempSync(join(live, ".fixture-query-test-"));
+    const stage = realpathSync(mkdtempSync(join(tmpdir(), "spine-fixture-query-test-")));
     const executable = prepareProtoToolsBootstrap(root);
     try {
+      symlinkSync(join(live, "node_modules"), join(stage, "node_modules"), "junction");
       for (const name of ["package.json", "spine-proto.json", "proto"])
         cpSync(join(live, name), join(stage, name), { recursive: true });
       await generateProtoFixtures(executable, stage, stage, "server");
