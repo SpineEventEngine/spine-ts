@@ -81,7 +81,8 @@ test("glob and rimraf retain named traversal and deletion APIs", async () => {
   const rimrafRequire = createRequire(gaxRequire.resolve("rimraf"));
   const rimraf = rimrafRequire("rimraf");
   const globCjs = rimrafRequire("glob");
-  const globEsm = await import(esmEntry(rimrafRequire.resolve("glob"), "/commonjs/", "/esm/"));
+  // Node's module-sync condition resolves both loaders to the same entry in glob 15.
+  const globEsm = await import(pathToFileURL(rimrafRequire.resolve("glob")).href);
   const directory = mkdtempSync(join(tmpdir(), "spine-dependency-"));
   try {
     writeFileSync(join(directory, "remove.tmp"), "remove");

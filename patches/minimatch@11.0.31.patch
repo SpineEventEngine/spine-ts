@@ -1,0 +1,88 @@
+diff --git a/dist/commonjs/index.d.ts b/dist/commonjs/index.d.ts
+index ae2c97b1eccfa83638e829030bc7851ce3c86d2f..b22aa3bdfc88b1ef3f775bf1b3df7ff33c901334 100644
+--- a/dist/commonjs/index.d.ts
++++ b/dist/commonjs/index.d.ts
+@@ -204,4 +204,5 @@ export declare class Minimatch {
+ export { escape } from './escape.js';
+ export { unescape } from './unescape.js';
+ export type { Form };
++export default minimatch;
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/dist/commonjs/index.js b/dist/commonjs/index.js
+index 3054a140f2e03f2f5bea72dc6c1e48914738e8a0..da1cd5d68929fc9702d89dbd9016402e6f0f665e 100644
+--- a/dist/commonjs/index.js
++++ b/dist/commonjs/index.js
+@@ -2079,4 +2079,7 @@ Object.defineProperty(exports, "unescape", { enumerable: true, get: function ()
+ exports.minimatch.Minimatch = Minimatch;
+ exports.minimatch.escape = escape_js_1.escape;
+ exports.minimatch.unescape = unescape_js_1.unescape;
++Object.assign(exports.minimatch, exports);
++exports.minimatch.default = exports.minimatch;
++module.exports = exports.minimatch;
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/dist/esm/index.d.ts b/dist/esm/index.d.ts
+index ae2c97b1eccfa83638e829030bc7851ce3c86d2f..b22aa3bdfc88b1ef3f775bf1b3df7ff33c901334 100644
+--- a/dist/esm/index.d.ts
++++ b/dist/esm/index.d.ts
+@@ -204,4 +204,5 @@ export declare class Minimatch {
+ export { escape } from './escape.js';
+ export { unescape } from './unescape.js';
+ export type { Form };
++export default minimatch;
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/dist/esm/index.js b/dist/esm/index.js
+index 42f014ce387aa2861acf01e8c225ec462c436fd3..516905e9cb3d1881e1a749be38ee4205f2a79032 100644
+--- a/dist/esm/index.js
++++ b/dist/esm/index.js
+@@ -2068,4 +2068,5 @@ export { unescape } from './unescape.js';
+ minimatch.Minimatch = Minimatch;
+ minimatch.escape = escape;
+ minimatch.unescape = unescape;
++export default minimatch;
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/package.json b/package.json
+index b220b5981ad14ac817daff3173dca9c4c3ffdda1..77316615a02dc0d72b1875beac5b9c971b505fec 100644
+--- a/package.json
++++ b/package.json
+@@ -7,7 +7,7 @@
+     "type": "git",
+     "url": "git+ssh://git@github.com/isaacs/minimatch.git"
+   },
+-  "main": "./dist/commonjs/index.min.js",
++  "main": "./dist/commonjs/index.js",
+   "types": "./dist/commonjs/index.d.ts",
+   "exports": {
+     "./package.json": "./package.json",
+@@ -26,17 +26,13 @@
+       }
+     },
+     ".": {
+-      "module-sync": {
+-        "types": "./dist/esm/index.d.ts",
+-        "default": "./dist/esm/index.min.js"
+-      },
+       "import": {
+         "types": "./dist/esm/index.d.ts",
+-        "default": "./dist/esm/index.min.js"
++        "default": "./dist/esm/index.js"
+       },
+       "require": {
+         "types": "./dist/commonjs/index.d.ts",
+-        "default": "./dist/commonjs/index.min.js"
++        "default": "./dist/commonjs/index.js"
+       }
+     }
+   },
+@@ -87,7 +83,7 @@
+     }
+   },
+   "type": "module",
+-  "module": "./dist/esm/index.min.js",
++  "module": "./dist/esm/index.js",
+   "dependencies": {
+     "@isaacs/nonrecursive-glob-match": "^1.1.14",
+     "brace-expansion": "^5.1.6"

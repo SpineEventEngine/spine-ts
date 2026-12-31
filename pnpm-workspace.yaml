@@ -9,11 +9,11 @@ packageExtensions:
     dependencies:
       "@mobrowser/cli": 2.18.0
 overrides:
-  # Firebase bundles Firestore with a grpc-js range that excludes its security fixes.
-  "@firebase/firestore>@grpc/grpc-js": 1.14.5
+  # Firebase and Google Cloud clients use the same patched grpc-js runtime.
+  "@grpc/grpc-js": 1.14.7
   # Patched releases; minimatch's legacy callable/default consumers are bridged by the pinned package patch.
-  minimatch: 11.0.10
-  glob: 14.0.6
+  minimatch: 11.0.31
+  glob: 15.0.20
   # MōBrowser CLI's ^0.5 range excludes the release fixing ZIP resource exhaustion and extraction advisories.
   "@mobrowser/cli>adm-zip": 0.6.1
   brace-expansion@1.1.18: 1.1.21
@@ -23,7 +23,7 @@ overrides:
   fast-xml-parser@5.12.0: 5.12.1
   fast-uri@3.1.8: 3.1.9
   ip-address@10.5.0: 10.7.1
-  js-yaml: 4.3.2
+  js-yaml: 4.3.3
   markdown-it@14.2.0: 14.3.3
   nanoid: 3.3.18
   postcss: 8.5.23
@@ -55,5 +55,5 @@ allowBuilds:
   protobufjs: false
 patchedDependencies:
   "@uiw/react-md-editor@4.2.3": patches/@uiw__react-md-editor@4.2.3.patch
-  minimatch@11.0.10: patches/minimatch@11.0.10.patch
+  minimatch@11.0.31: patches/minimatch@11.0.31.patch
   typedoc@0.28.19: patches/typedoc@0.28.19.patch
