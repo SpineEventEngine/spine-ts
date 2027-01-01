@@ -92,7 +92,7 @@ pending until all three have passed for that commit.
 - D1. The workspace version is 2.0.0-snapshot.40. TypeDoc, documentation
   examples and the release inventory cover the split package graph.
 
-## Signal processing under load
+## Initial signal processing measurements
 
 Four paired runs compared 3f50975b2 with the reviewed runtime at a9ee817f6.
 The order alternated between runs. Each run used 20 warm-up Commands and
@@ -109,3 +109,16 @@ in Commands per second.
 - Agent with a deterministic in-process backend. Throughput rose from
   42.19 to 225.06. Each run completed 120 Commands with 120 handler calls
   and 120 backend calls. This measurement excludes remote model latency.
+
+## Performance comparison requested on 1 January 2027
+
+The maintainer requested both tenancy modes on PostgreSQL and MySQL for
+future performance tests and 300 measured Commands per run. This documentation
+change records the requirement in the [performance standards](../../CODE_QUALITY.md#performance-standards).
+
+Compare the master baseline with c32fc3b9f for both Project creation and
+Agent reply drafting. After 20 warm-up Commands, measure 15 batches of 20.
+In multi-tenant runs, reuse the same IDs in two tenants with different
+payloads. Check each resulting state in its tenant. Report processing rates,
+batch latency and database driver calls including the Stand reads used to
+verify results. The Agent uses a local backend.

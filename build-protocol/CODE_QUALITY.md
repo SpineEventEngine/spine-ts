@@ -262,6 +262,18 @@ The final security review must check:
 
 ## Performance Standards
 
+Every database performance comparison must cover the same workload in all
+four configurations. Run PostgreSQL and MySQL in both single-tenant and
+multi-tenant mode. Report each result separately. An in-memory run can
+supplement these measurements.
+
+For Command workloads, measure 300 Commands per configuration per run.
+Exclude warm-up Commands from the count and timing. State the concurrency,
+how many tenants received Commands, what work the timer includes and how
+the test confirms that processing completed successfully. For example, when
+a Command causes an Aggregate to emit an Event that updates a Projection,
+check the resulting Projection for every Command in the correct tenant.
+
 Performance review must check:
 
 - unnecessary serialization/deserialization;
