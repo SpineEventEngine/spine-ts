@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,13 +18,13 @@ import { QuerySchema } from "@spine-event-engine/proto/client";
 import { describe, expect, it, vi } from "vitest";
 import { AgentLiveBudget } from "../../src/agent/agent-live-budget.js";
 import { AgentLiveReadRuntime } from "../../src/agent/agent-live-read-runtime.js";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { modelRequest } from "../../../storage/test/entity/agent-history-fixtures.js";
 
 const scope = {
   context: "Projects",
   tenant: "null",
-  repository: ProjectOverviewStateSchema.typeName,
+  repository: ProjectOverviewSchema.typeName,
   entity: "P-1",
 };
 const page = { entries: [], hasMore: false };
@@ -94,14 +94,14 @@ describe("live Agent reads", () => {
   it("validates typed query target and returns domain states without a saved snapshot", async () => {
     const reads = new AgentLiveReadRuntime(scope, new AgentLiveBudget({ recordedReads: 1 }));
     const query = create(QuerySchema, {
-      target: { type: ProjectOverviewStateSchema.typeName },
+      target: { type: ProjectOverviewSchema.typeName },
     });
-    const states = [create(ProjectOverviewStateSchema, { name: "current" })];
+    const states = [create(ProjectOverviewSchema, { name: "current" })];
     const live = vi.fn(() => Promise.resolve(states));
-    await expect(reads.query(ProjectOverviewStateSchema, query, live)).resolves.toBe(states);
+    await expect(reads.query(ProjectOverviewSchema, query, live)).resolves.toBe(states);
     expect(live).toHaveBeenCalledOnce();
     reads.finish();
-    await expect(reads.query(ProjectOverviewStateSchema, query, live)).rejects.toThrow("closed");
+    await expect(reads.query(ProjectOverviewSchema, query, live)).rejects.toThrow("closed");
     expect(live).toHaveBeenCalledOnce();
   });
 
@@ -133,7 +133,7 @@ describe("live Agent reads", () => {
     const reads = new AgentLiveReadRuntime(scope, new AgentLiveBudget({ recordedReads: 1 }));
     const query = create(QuerySchema, { target: { type: "different.State" } });
     const queryLive = vi.fn(() => Promise.resolve([]));
-    await expect(reads.query(ProjectOverviewStateSchema, query, queryLive)).rejects.toThrow(
+    await expect(reads.query(ProjectOverviewSchema, query, queryLive)).rejects.toThrow(
       "target type changed",
     );
     expect(live).not.toHaveBeenCalled();

@@ -1,0 +1,30 @@
+{
+  "name": "@spine-event-engine/time",
+  "version": "2.0.0-snapshot.40",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SpineEventEngine/spine-ts",
+    "directory": "packages/time"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "description": "Time providers and clocks for Spine applications.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "REFERENCE.md"
+  ],
+  "dependencies": {
+    "@bufbuild/protobuf": "2.12.1"
+  }
+}

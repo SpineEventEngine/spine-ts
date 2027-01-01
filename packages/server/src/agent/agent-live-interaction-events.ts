@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { create, type MessageShape } from "@bufbuild/protobuf";
-import { AnyPacker, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import {
   CommandIdSchema,
   EventIdSchema,
@@ -26,7 +27,6 @@ import {
 import {
   AgentOperationRefSchema,
   AiModelKind,
-  ModelRefSchema,
   type AgentOperationRef,
 } from "@spine-event-engine/proto/agent";
 import type { SignalMetadata } from "../runtime/signal-metadata.js";
@@ -111,7 +111,6 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
     const kind: unknown = Reflect.get(selected, "kind");
     if (kind !== AiModelKind.GENERATION && kind !== AiModelKind.DECISION)
       throw new TypeError("Agent interaction requires a selected model and kind.");
-    Validate.check(ModelRefSchema, selected.model);
     const sourceSignal = this.sourceRef(invocation);
     return Validate.check(
       AgentOperationRefSchema,
@@ -152,7 +151,6 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
     )
       throw new TypeError("Agent interaction producer differs from accepted recipient.");
     this.sourceRef(invocation);
-    Validate.check(schema, payload);
     const source = invocation.source;
     const origin =
       source.case === "command"

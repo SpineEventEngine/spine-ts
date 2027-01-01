@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,24 +14,24 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import {
-  ProjectStateSchema as NativeProjectStateSchema,
-  ProjectOverviewStateSchema as NativeProjectOverviewStateSchema,
+  ProjectSchema as NativeProjectStateSchema,
+  ProjectOverviewSchema as NativeProjectOverviewStateSchema,
 } from "./generated/entity-metadata/project_states_pb.js";
-import { ProcessManagerStateSchema as NativeProcessManagerStateSchema } from "./generated/entity-metadata/visibility_pb.js";
+import { QueueAssignmentSchema as NativeProcessManagerStateSchema } from "./generated/entity-metadata/visibility_states_pb.js";
 
-export type NativeProjectOverviewState = Message<"ProjectOverviewState"> & {
+export type NativeProjectOverviewState = Message<"ProjectOverview"> & {
   id: string;
   name: string;
   priority: number;
 };
 
-export type NativeProjectState = Message<"ProjectState"> & {
+export type NativeProjectState = Message<"Project"> & {
   id: string;
   name: string;
   archived: boolean;
 };
 
-export type NativeProcessManagerState = Message<"ProcessManagerState"> & {
+export type NativeProcessManagerState = Message<"QueueAssignment"> & {
   id: string;
   queue: string;
 };

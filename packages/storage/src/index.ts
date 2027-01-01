@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,7 +12,7 @@
  * the License.
  */
 
-export { EventStore, type EventStoreContext, type OnEventAccepted } from "./event/event-store.js";
+export { EventStore, type EventStoreContext, type EventObserver } from "./event/event-store.js";
 export type {
   EntityEventStorage,
   EntityStateHistoryStorage,

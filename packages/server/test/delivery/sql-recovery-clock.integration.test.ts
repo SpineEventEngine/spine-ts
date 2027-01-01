@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { EventSchema } from "@spine-event-engine/proto";
 import { InboxMessageSchema, ShardSessionRecordSchema } from "@spine-event-engine/proto/delivery";
 import type { StorageFactory } from "@spine-event-engine/storage";

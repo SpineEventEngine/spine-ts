@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -20,7 +20,8 @@ import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -57,13 +58,13 @@ import { boundedContextAccess } from "../../dist/context/bounded-context.js";
 import { EntityCreatedSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import { EntityOption_Kind } from "@spine-event-engine/proto/generated/spine/options_pb.js";
 import {
-  type ProjectState,
-  ProjectStateSchema,
+  type Project,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
-  type ProcessManagerState,
-  ProcessManagerStateSchema,
-} from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
+  type QueueAssignment,
+  QueueAssignmentSchema,
+} from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import {
@@ -471,7 +472,7 @@ describe("Wave 13 IntegrationBroker", () => {
         return false;
       }
 
-      onState(state: ProjectState): void {
+      onState(state: Project): void {
         void state;
       }
     }
@@ -483,7 +484,7 @@ describe("Wave 13 IntegrationBroker", () => {
           {
             kind: "state-subscription",
             methodName: "onState",
-            input: { schema: ProjectStateSchema },
+            input: { schema: ProjectSchema },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
@@ -554,13 +555,13 @@ describe("Wave 13 IntegrationBroker", () => {
     }
   });
   it("admits a local-only standalone typed state subscriber to a SUBSCRIBE source", async () => {
-    class SubscriptionSource extends ProcessManager<string, typeof ProcessManagerStateSchema> {}
+    class SubscriptionSource extends ProcessManager<string, typeof QueueAssignmentSchema> {}
     class LocalOnlySubscriber extends AbstractEventSubscriber {
       override takesEventsOfOtherContexts(): boolean {
         return false;
       }
 
-      onState(state: ProcessManagerState): void {
+      onState(state: QueueAssignment): void {
         void state;
       }
     }
@@ -568,7 +569,7 @@ describe("Wave 13 IntegrationBroker", () => {
       {
         receiverKind: "entity",
         receiverType: SubscriptionSource,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [],
       },
       {
@@ -578,7 +579,7 @@ describe("Wave 13 IntegrationBroker", () => {
           {
             kind: "state-subscription",
             methodName: "onState",
-            input: { schema: ProcessManagerStateSchema },
+            input: { schema: QueueAssignmentSchema },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },

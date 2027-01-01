@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -29,7 +29,7 @@ import type {
 } from "@spine-event-engine/storage/provider";
 import { maximumNativeQueryInteger, type DatastoreInboxMutations } from "./inbox-mutations.js";
 import { and, Datastore, or, PropertyFilter } from "@google-cloud/datastore";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   ColumnMappings,
@@ -535,9 +535,9 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
-   * Prepares an immutable row for comparison before deciding whether to write it.
+   * Prepares an encoded row for a grouped write.
    *
-   * @param record Expected immutable record.
+   * @param record Record to encode.
    * @returns Encoded row without a write-size check.
    */
   comparisonEntity(record: R): ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]> {
@@ -601,20 +601,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    */
   decodeTransactionEntity(entity: Record<string | symbol, unknown>): R {
     return this.#codec.decode(entity);
-  }
-
-  /**
-   * Reads a raw row after a single immutable transaction was aborted.
-   *
-   * @param key Complete native key to inspect.
-   * @returns Current encoded row or absence.
-   */
-  async readTransactionRow(
-    key: ReturnType<Datastore["key"]>,
-  ): Promise<Record<string | symbol, unknown> | undefined> {
-    return DatastoreResults.first(
-      await this.provider(() => this.client.get(key, wrappedReadOptions)),
-    );
   }
 
   /**

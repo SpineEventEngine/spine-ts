@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -27,8 +27,7 @@ message Place {
   // Identifies the place across later edits.
   PlaceId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Names the place while it is active.
@@ -63,8 +62,7 @@ message PlaceView {
   // Identifies the represented place.
   PlaceId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Names an active place.

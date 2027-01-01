@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,24 +12,19 @@
  * the License.
  */
 
-import { clone, toBinary, type Message } from "@bufbuild/protobuf";
-import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
+import { clone, type Message } from "@bufbuild/protobuf";
 import {
-  AgentHistoryKeys,
-  AgentHistoryRecords,
   AgentAttributes,
   type ActiveAgentRecord,
-  type AgentCommitInput,
   type AgentCurrentData,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { type Timestamp } from "@bufbuild/protobuf/wkt";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { eventStoreRecordSpec, EventStoreGroups } from "@spine-event-engine/storage/provider";
 import {
   disabledEventHistoryPort,
   disabledStateHistoryPort,
@@ -52,7 +47,6 @@ import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreRecordStorage, type DatastorePageCursor } from "./record-storage.js";
 import { AgentHistoryHash } from "./agent-history.js";
-import { NativeTransactions, type NativeRow } from "./transaction-rows.js";
 import type { Datastore } from "@google-cloud/datastore";
 
 /**
@@ -84,22 +78,7 @@ type CommitFamilies<I> = [
   RecordStorage<I, EntityRecord>,
   CommitStateRecords | undefined,
   CommitEventRecords | undefined,
-  CommitEventRecords | undefined,
 ];
-
-/**
- * Groups native record families in one live Agent transaction.
- *
- * @typeParam I Typed Entity identifier.
- */
-interface AgentCommitRows<I> {
-  current: DatastoreRecordStorage<I, EntityRecord>;
-  states?: DatastoreRecordStorage<unknown, EntityRecord>;
-  diagnostics?: DatastoreRecordStorage<unknown, Event>;
-  events?: DatastoreRecordStorage<unknown, Event>;
-  history: DatastoreRecordStorage<string, AgentHistoryEntry>;
-  attributes: DatastoreRecordStorage<string, ActiveAgentRecord>;
-}
 
 /**
  * Groups Entity current and optional history record families.
@@ -201,10 +180,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
 
   #diagnostics: CommitEventRecords | undefined;
 
-  #events: CommitEventRecords | undefined;
-
-  #history: DatastoreRecordStorage<string, AgentHistoryEntry> | undefined;
-
   #attributes: DatastoreRecordStorage<string, ActiveAgentRecord> | undefined;
 
   /**
@@ -230,10 +205,8 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
   ) {}
 
   /**
-   * Writes histories and delivery Events before the current Entity record.
-   *
-   * A failed save may leave a completed prefix. One transient retry repeats
-   * captured records with the same versions and Event IDs.
+   * Writes current state before its retained state and Entity event histories.
+   * A failed save may leave a completed prefix.
    *
    * @typeParam I Entity identifier type.
    * @typeParam S Entity state message type.
@@ -286,26 +259,21 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     return this.track(async () => {
       const id = this.input.id.clone(entityId);
       const key = AgentAttributes.id(this.input, id);
-      const rows = this.agentRows();
+      const rows = this.currentAgentRows();
       const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(key))}`;
       const currentKey = rows.current.transactionKey(id);
       const attributesKey = rows.attributes.transactionKey(slot);
-      const tx = rows.attributes.transaction();
-      try {
-        await tx.run();
-        const returned: unknown = (
-          await tx.get([currentKey, attributesKey], { wrapNumbers: true })
-        )[0];
-        if (!Array.isArray(returned))
-          throw new Error("Datastore Agent batch did not return an array.");
-        const entities = returned as Record<string | symbol, unknown>[];
-        const image = this.decodeCurrentBatch(entities, currentKey, attributesKey, key);
-        await tx.commit();
-        return image;
-      } catch (error) {
-        await tx.rollback().catch(() => undefined);
-        throw error;
-      }
+      const returned: unknown = (
+        await rows.current.client.get([currentKey, attributesKey], { wrapNumbers: true })
+      )[0];
+      if (!Array.isArray(returned))
+        throw new Error("Datastore Agent batch did not return an array.");
+      return this.decodeCurrentBatch(
+        returned as Record<string | symbol, unknown>[],
+        currentKey,
+        attributesKey,
+        key,
+      );
     });
   }
 
@@ -324,7 +292,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     attributesKey: ReturnType<Datastore["key"]>,
     agent: ReturnType<typeof AgentAttributes.id>,
   ): AgentCurrentData {
-    const rows = this.agentRows();
+    const rows = this.currentAgentRows();
     const currentEntity = entities.find((entity) =>
       rows.current.matchesTransactionKey(entity, currentKey),
     );
@@ -345,375 +313,85 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     if (attributes !== undefined) AgentAttributes.requireIdentity(attributes, agent);
     return {
       current,
-      attributes: attributes === undefined ? undefined : AgentAttributes.copy(attributes),
+      attributes: attributes === undefined ? undefined : AgentAttributes.checked(attributes),
     };
   }
 
   /**
-   * Commits Agent state, final audit, and attributes in one native transaction.
-   * @param input Captured live Agent transition.
-   * @returns Completion after a conditional group commits.
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
+   * Opens current state and active Agent data without acquiring history.
+   * @returns Native record handles for paired reads.
    */
-  commitAgent<I, S extends Message>(input: AgentCommitInput<I, S>): Promise<void> {
-    if (!this.#open) return Promise.reject(new Error("Entity commit storage is closed."));
-    return this.track(async () => {
-      const id = this.input.id.clone(input.entityId);
-      const key = AgentAttributes.id(this.input, id);
-      const expected =
-        input.expectedAttributes === undefined
-          ? undefined
-          : AgentAttributes.copy(input.expectedAttributes);
-      const next = AgentAttributes.copy(input.attributes);
-      AgentAttributes.requireIdentity(next, key);
-      const mutation = input.entityCommit && EntityCommitSnapshots.capture(input.entityCommit);
-      const history =
-        input.historyEntries?.map((entry) => AgentHistoryRecords.capture(key, entry)) ?? [];
-      this.validateAgent(id, input.expectedVersion, mutation);
-      const rows = this.agentRows(mutation as never);
-      await this.agentTransaction(
-        rows,
-        id,
-        input.expectedVersion,
-        expected,
-        next,
-        mutation,
-        history,
-      );
-    });
-  }
-
-  /**
-   * Acquires every missing native family before publishing retained references.
-   * @param mutation Optional Entity mutation requiring history families.
-   * @returns Native handles for one Agent commit.
-   */
-  private agentRows(mutation?: EntityCommitInput<unknown, Message>): AgentCommitRows<unknown> {
-    const acquired: { close(): void }[] = [];
+  private currentAgentRows(): {
+    current: DatastoreRecordStorage<unknown, EntityRecord>;
+    attributes: DatastoreRecordStorage<string, ActiveAgentRecord>;
+  } {
+    const current = this.native(this.#current ?? this.openRecords(this.input.recordSpec));
+    let attributes: DatastoreRecordStorage<string, ActiveAgentRecord>;
     try {
-      const rows = this.acquireAgentRows(mutation, acquired);
-      this.retainAgentRows(rows);
-      return rows;
-    } catch (error) {
-      const failures = this.closeGroup(acquired);
-      if (failures.length)
-        throw new AggregateError(
-          [error, ...failures],
-          "Datastore Agent family acquisition failed.",
+      attributes =
+        this.#attributes ??
+        this.native(
+          this.openRecords(
+            AgentAttributes.spec((value) => AgentHistoryHash.value(value)),
+            AgentAttributes.group,
+          ),
         );
+    } catch (error) {
+      if (this.#current === undefined) current.close();
       throw error;
     }
+    this.#current ??= current;
+    this.#attributes ??= attributes;
+    return { current, attributes };
   }
 
   /**
-   * Acquires only missing native Agent families without publishing partial acquisition.
-   * @param mutation Optional Entity mutation.
-   * @param acquired Collects newly opened handles for rollback.
-   * @returns Complete native family group.
+   * Opens only the active Agent record family for replacement.
+   * @returns Native active Agent record storage.
    */
-  private acquireAgentRows(
-    mutation: EntityCommitInput<unknown, Message> | undefined,
-    acquired: { close(): void }[],
-  ): AgentCommitRows<unknown> {
-    const current = this.native(
-      this.#current ?? this.openAgentRecord(this.input.recordSpec, undefined, acquired),
-    );
-    const { states, diagnostics, events } = this.agentMutationRows(mutation, acquired);
-    const history =
-      this.#history ??
-      this.openAgentRecord(
-        AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.groupFor(this.input.stateSchema.typeName),
-        acquired,
-      );
-    const attributes =
-      this.#attributes ??
-      this.openAgentRecord(
+  private activeAgentRows(): DatastoreRecordStorage<string, ActiveAgentRecord> {
+    if (this.#attributes !== undefined) return this.#attributes;
+    const storage = this.native(
+      this.openRecords(
         AgentAttributes.spec((value) => AgentHistoryHash.value(value)),
         AgentAttributes.group,
-        acquired,
-      );
-    return {
-      current,
-      states,
-      diagnostics,
-      events,
-      history,
-      attributes,
-    } as AgentCommitRows<unknown>;
+      ),
+    );
+    this.#attributes = storage;
+    return storage;
   }
 
   /**
-   * Acquires mutation families needed by the admitted Agent turn.
-   * @param mutation Optional changed Entity mutation.
-   * @param acquired Newly opened handles retained for rollback.
-   * @returns Optional mutation families.
-   */
-  private agentMutationRows(
-    mutation: EntityCommitInput<unknown, Message> | undefined,
-    acquired: { close(): void }[],
-  ): Pick<AgentCommitRows<unknown>, "states" | "diagnostics" | "events"> {
-    const stateLayout = stateHistorySpec(this.input.stateSchema);
-    const eventLayout = eventHistorySpec(this.input.stateSchema);
-    const states = mutation?.states?.length
-      ? this.native(
-          this.#states ?? this.openAgentRecord(stateLayout.spec, stateLayout.group, acquired),
-        )
-      : undefined;
-    const diagnostics = mutation?.diagnostics?.length
-      ? this.native(
-          this.#diagnostics ?? this.openAgentRecord(eventLayout.spec, eventLayout.group, acquired),
-        )
-      : undefined;
-    const events = mutation?.events?.length
-      ? this.native(
-          this.#events ??
-            this.openAgentRecord(
-              eventStoreRecordSpec,
-              EventStoreGroups.forContext(this.input.context.name),
-              acquired,
-            ),
-        )
-      : undefined;
-    return { states, diagnostics, events } as Pick<
-      AgentCommitRows<unknown>,
-      "states" | "diagnostics" | "events"
-    >;
-  }
-
-  /**
-   * Acquires one native record family and records its rollback obligation.
-   * @param spec Declarative record layout.
-   * @param group Optional physical family.
-   * @param acquired Newly opened handles.
-   * @returns Native record family.
-   * @typeParam Id Typed record identifier.
-   * @typeParam R Generated record.
-   */
-  private openAgentRecord<Id, R extends Message>(
-    spec: RecordSpec<Id, R>,
-    group: import("@spine-event-engine/storage").StorageGroup | undefined,
-    acquired: { close(): void }[],
-  ): DatastoreRecordStorage<Id, R> {
-    const port = this.openRecords(spec, group);
-    acquired.push(port);
-    return this.native(port);
-  }
-
-  /**
-   * Stores the complete acquired Agent group after every family succeeds.
-   * @param rows Complete native family group.
-   */
-  private retainAgentRows(rows: AgentCommitRows<unknown>): void {
-    this.#current ??= rows.current;
-    this.#states ??= rows.states as CommitStateRecords | undefined;
-    this.#diagnostics ??= rows.diagnostics as CommitEventRecords | undefined;
-    this.#events ??= rows.events as CommitEventRecords | undefined;
-    this.#history ??= rows.history;
-    this.#attributes ??= rows.attributes;
-  }
-
-  /**
-   * Checks the built-in native transaction capability.
-   * @param port Selected record family.
+   * Checks a record family's native transaction capability.
+   * @param port Record family to check.
    * @returns Native record family.
    * @typeParam Id Typed record identifier.
    * @typeParam R Generated record.
    */
   private native<Id, R extends Message>(port: RecordStorage<Id, R>): DatastoreRecordStorage<Id, R> {
     if (!(port instanceof DatastoreRecordStorage))
-      throw new Error("Live Agent commit requires native Datastore transactions.");
+      throw new Error("Agent storage requires native Datastore records.");
     return port as DatastoreRecordStorage<Id, R>;
   }
 
   /**
-   * Validates the Entity scope and exactly one next Version before I/O.
-   * @param id Captured Agent ID.
-   * @param version Initial Entity Version.
-   * @param mutation Optional prepared Entity mutation.
-   * @typeParam I Typed Entity identifier.
-   * @typeParam S Generated Entity state.
+   * Replaces complete active Agent data independently.
+   * @param entityId Typed Agent identifier.
+   * @param attributes Complete active Agent record.
+   * @returns Completion after replacement.
    */
-  private validateAgent<I, S extends Message>(
-    id: unknown,
-    version: number,
-    mutation?: EntityCommitInput<I, S>,
-  ): void {
-    if (!Number.isSafeInteger(version) || version < 0)
-      throw new TypeError("Agent commit requires a valid initial Entity Version.");
-    if (mutation === undefined) return;
-    this.validate(mutation);
-    if (
-      this.input.id.key(id) !== this.input.id.key(mutation.entityId) ||
-      mutation.next.version?.number !== version + 1
-    )
-      throw new Error("Agent commit requires the same Entity ID and one new Version.");
+  writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void> {
+    if (!this.#open) return Promise.reject(new Error("Entity commit storage is closed."));
+    return this.track(async () => {
+      const key = AgentAttributes.id(this.input, entityId);
+      const next = AgentAttributes.checked(attributes);
+      AgentAttributes.requireIdentity(next, key);
+      await this.activeAgentRows().write(next);
+    });
   }
 
   /**
-   * Executes a captured Agent transition in one native transaction.
-   * @param rows Retained native families.
-   * @param id Captured Agent ID.
-   * @param version Initial Entity version.
-   * @param expected Initial preference image.
-   * @param next Complete replacement attributes.
-   * @param mutation Optional Entity mutation.
-   * @param history Final audit entries.
-   * @typeParam I Typed Entity identifier.
-   * @typeParam S Generated Entity state.
-   * @returns Completion after the native transaction settles.
-   */
-  private async agentTransaction<I, S extends Message>(
-    rows: AgentCommitRows<unknown>,
-    id: unknown,
-    version: number,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-    mutation: EntityCommitInput<I, S> | undefined,
-    history: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    const tx = rows.attributes.transaction();
-    try {
-      await tx.run();
-      const staged: NativeRow[] = [];
-      await this.agentLocked(tx, staged, rows, id, version, expected, next, mutation, history);
-      for (const row of staged) tx.save(row);
-      await tx.commit();
-    } catch (error) {
-      await tx.rollback().catch(() => undefined);
-      throw error;
-    }
-  }
-
-  /**
-   * Checks both current images and stages the complete final group.
-   * @param tx Native transaction.
-   * @param staged Rows saved only after all checks pass.
-   * @param rows Retained native families.
-   * @param id Captured Agent identifier.
-   * @param version Initial Entity Version.
-   * @param expected Initial preference image.
-   * @param next Replacement preference record.
-   * @param mutation Optional Entity mutation.
-   * @param history Final audit entries.
-   * @typeParam I Typed Entity identifier.
-   * @typeParam S Generated Entity state.
-   * @returns Completion after all conditional rows are staged.
-   */
-  private async agentLocked<I, S extends Message>(
-    tx: ReturnType<Datastore["transaction"]>,
-    staged: NativeRow[],
-    rows: AgentCommitRows<unknown>,
-    id: unknown,
-    version: number,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-    mutation: EntityCommitInput<I, S> | undefined,
-    history: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    if (next.agent === undefined) throw new Error("Agent attributes identity is missing.");
-    const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(next.agent))}`;
-    const prior = await this.agentRead(tx, rows.attributes, slot);
-    if (prior !== undefined) AgentAttributes.requireIdentity(prior, next.agent);
-    if (!AgentAttributes.same(prior, expected))
-      throw new Error("Agent attributes changed during the live turn.");
-    const current = await this.agentRead(tx, rows.current, id);
-    if ((current?.version?.number ?? 0) !== version)
-      throw new Error("Agent initial Entity Version is no longer current.");
-    for (const record of mutation?.states ?? [])
-      await this.agentImmutable(tx, staged, this.requiredNative(rows.states), record);
-    for (const event of mutation?.diagnostics ?? [])
-      await this.agentImmutable(tx, staged, this.requiredNative(rows.diagnostics), event);
-    for (const event of mutation?.events ?? [])
-      await this.agentImmutable(tx, staged, this.requiredNative(rows.events), event);
-    if (mutation !== undefined) staged.push(rows.current.transactionEntity(mutation.next));
-    await this.appendAgentAudit(tx, staged, rows.history, history);
-    staged.push(rows.attributes.transactionEntity(next));
-  }
-
-  /**
-   * Records final Agent audit rows in the admitted native transaction.
-   * @param history Final Agent audit entries.
-   * @param staged Rows staged for atomic commit.
-   * @param storage Retained provider record family.
-   * @param tx Active native transaction.
-   * @returns Completion after final audit rows are staged.
-   */
-  private async appendAgentAudit(
-    tx: ReturnType<Datastore["transaction"]>,
-    staged: NativeRow[],
-    storage: DatastoreRecordStorage<string, AgentHistoryEntry>,
-    history: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    for (const entry of history) {
-      if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
-        throw new RangeError("Agent history order exceeds Datastore indexed-value capacity.");
-      await this.agentImmutable(tx, staged, storage, entry);
-    }
-  }
-
-  /**
-   * Reads a native row within the Agent transaction.
-   * @param tx Active native transaction.
-   * @param storage Retained record family.
-   * @param id Typed record identifier.
-   * @returns Decoded row or absence.
-   * @typeParam Id Typed record identifier.
-   * @typeParam R Generated record.
-   */
-  private async agentRead<Id, R extends Message>(
-    tx: ReturnType<Datastore["transaction"]>,
-    storage: DatastoreRecordStorage<Id, R>,
-    id: Id,
-  ): Promise<R | undefined> {
-    const raw = NativeTransactions.first(
-      (await tx.get(storage.transactionKey(id), { wrapNumbers: true })) as unknown,
-    ) as Record<string | symbol, unknown> | undefined;
-    return raw === undefined ? undefined : storage.decodeTransactionEntity(raw);
-  }
-
-  /**
-   * Checks one immutable final record before staging it.
-   * @param tx Active native transaction.
-   * @param staged Collected native rows.
-   * @param storage Retained record family.
-   * @param record Proposed immutable record.
-   * @typeParam Id Typed record identifier.
-   * @typeParam R Generated record.
-   * @returns Completion after the immutable row is checked and staged.
-   */
-  private async agentImmutable<Id, R extends Message>(
-    tx: ReturnType<Datastore["transaction"]>,
-    staged: NativeRow[],
-    storage: DatastoreRecordStorage<Id, R>,
-    record: R,
-  ): Promise<void> {
-    const row = storage.comparisonEntity(record);
-    const raw = NativeTransactions.first(
-      (await tx.get(row.key, { wrapNumbers: true })) as unknown,
-    ) as Record<string | symbol, unknown> | undefined;
-    if (raw === undefined) staged.push(storage.checkedTransactionEntity(row));
-    else if (!NativeTransactions.matchesPayload(raw, row))
-      throw new Error("Immutable Agent history record has divergent content.");
-  }
-
-  /**
-   * Checks an enabled native history family.
-   * @param storage Optional native family.
-   * @returns Enabled native record family.
-   * @typeParam Id Typed record ID.
-   * @typeParam R Generated record.
-   */
-  private requiredNative<Id, R extends Message>(
-    storage: DatastoreRecordStorage<Id, R> | undefined,
-  ): DatastoreRecordStorage<Id, R> {
-    if (storage === undefined) throw new Error("Agent Entity history storage is disabled.");
-    return storage;
-  }
-
-  /**
-   * Persists an admitted captured mutation and one safe retry.
+   * Persists an admitted captured mutation without replaying a completed prefix.
    *
    * @param prepared The immutable prepared mutation.
    * @returns Completion after the captured mutation is persisted.
@@ -721,13 +399,8 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @typeParam S Generated Entity state message type.
    */
   private async persist<I, S extends Message>(prepared: EntityCommitInput<I, S>): Promise<void> {
-    const [current, states, diagnostics, events] = this.openCommit(prepared);
-    try {
-      await this.apply(prepared, current, states, diagnostics, events);
-    } catch (error) {
-      if (!this.retryable(error)) throw error;
-      await this.apply(prepared, current, states, diagnostics, events);
-    }
+    const [current, states, diagnostics] = this.openCommit(prepared);
+    await this.apply(prepared, current, states, diagnostics);
   }
 
   /**
@@ -753,19 +426,10 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
         ? (this.#diagnostics ?? this.openRecords(diagnosticLayout.spec, diagnosticLayout.group))
         : undefined;
       if (diagnostics !== undefined && this.#diagnostics === undefined) acquired.push(diagnostics);
-      const events = input.events?.length
-        ? (this.#events ??
-          this.openRecords(
-            eventStoreRecordSpec,
-            EventStoreGroups.forContext(this.input.context.name),
-          ))
-        : undefined;
-      if (events !== undefined && this.#events === undefined) acquired.push(events);
       this.#current = current;
       this.#states ??= states;
       this.#diagnostics ??= diagnostics;
-      this.#events ??= events;
-      return [current as RecordStorage<I, EntityRecord>, states, diagnostics, events];
+      return [current as RecordStorage<I, EntityRecord>, states, diagnostics];
     } catch (error) {
       const failures = this.closeGroup(acquired);
       if (failures.length)
@@ -783,7 +447,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @param current Stores current Entity state.
    * @param states Stores state history when requested.
    * @param diagnostics Stores diagnostic Events when requested.
-   * @param events Stores delivery Events when requested.
    * @returns Completion after every requested record write.
    */
   private async apply<I, S extends Message>(
@@ -796,37 +459,11 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
         >
       | undefined,
     diagnostics: RecordStorage<import("@spine-event-engine/proto").EventId, Event> | undefined,
-    events: RecordStorage<import("@spine-event-engine/proto").EventId, Event> | undefined,
   ): Promise<void> {
-    if (states !== undefined)
-      for (const record of input.states ?? []) await immutable(states, record);
+    await current.write(input.next);
+    if (states !== undefined) for (const record of input.states ?? []) await states.write(record);
     if (diagnostics !== undefined)
-      for (const event of input.diagnostics ?? []) await immutable(diagnostics, event);
-    if (events !== undefined)
-      for (const event of input.events ?? []) await immutable(events, event);
-    const previous = await current.read(input.entityId);
-    if (
-      previous === undefined ||
-      !same(toBinary(EntityRecordSchema, previous), toBinary(EntityRecordSchema, input.next))
-    )
-      await current.write(input.next);
-  }
-
-  /**
-   * Determines whether a Datastore abort occurred through provider error causes.
-   *
-   * @param error Supplies the operation failure.
-   * @returns Whether one retry of the captured input is safe.
-   */
-  private retryable(error: unknown): boolean {
-    let current = error;
-    for (let depth = 0; depth < 4; depth += 1) {
-      if (typeof current !== "object" || current === null) return false;
-      const failure = current as { code?: unknown; cause?: unknown };
-      if (failure.code === 10) return true;
-      current = failure.cause;
-    }
-    return false;
+      for (const event of input.diagnostics ?? []) await diagnostics.write(event);
   }
 
   /**
@@ -886,18 +523,11 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @returns A cleanup failure, if any.
    */
   private closeRetained(): Error | undefined {
-    const ports = [
-      this.#events,
-      this.#diagnostics,
-      this.#states,
-      this.#history,
-      this.#attributes,
-      this.#current,
-    ].filter((port) => port !== undefined);
-    this.#events = undefined;
+    const ports = [this.#diagnostics, this.#states, this.#attributes, this.#current].filter(
+      (port) => port !== undefined,
+    );
     this.#diagnostics = undefined;
     this.#states = undefined;
-    this.#history = undefined;
     this.#attributes = undefined;
     this.#current = undefined;
     const failures = this.closeGroup(ports);
@@ -948,7 +578,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       (!this.input.eventHistory || !input.entity.eventHistory)
     )
       throw new Error("Entity commit cannot append event history when it is disabled.");
-    validateEvents(input.events ?? []);
   }
 }
 
@@ -1034,14 +663,14 @@ class StateHistory<I, S extends Message> implements EntityStateHistoryPort<I, S>
   ) {}
 
   /**
-   * Stores one immutable state-history record.
+   * Replaces one state-history record by ID.
    *
    * @param record Supplies the state-history record.
    * @returns Completion after the record is retained.
    */
   append(record: EntityRecord): Promise<void> {
     this.requireOpen();
-    return immutable(this.records, record);
+    return this.records.write(record);
   }
 
   /**
@@ -1222,14 +851,14 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
   ) {}
 
   /**
-   * Stores one immutable Entity Event-history record.
+   * Replaces one Entity Event-history record by ID.
    *
    * @param event Supplies the Event-history record.
    * @returns Completion after the Event is retained.
    */
   append(event: Event): Promise<void> {
     this.requireOpen();
-    return immutable(this.records, event);
+    return this.records.write(event);
   }
 
   /**
@@ -1314,39 +943,6 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
   }
 }
 
-/**
- * Stores a history record once and rejects divergent content for its ID.
- *
- * @typeParam I Record identifier type.
- * @typeParam R Stored Protobuf message type.
- * @param records Provides immutable history record storage.
- * @param record Supplies the history record to retain.
- * @returns Completion after the record is present.
- */
-async function immutable<I, R extends Message>(
-  records: RecordStorage<I, R>,
-  record: R,
-): Promise<void> {
-  const id = records.recordSpec.idValueIn(record);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (await records.compareAndSet(id, undefined, record)) return;
-    const existing = await records.read(id);
-    if (existing === undefined) continue;
-    if (
-      !same(
-        toBinary(records.recordSpec.recordType, existing),
-        toBinary(records.recordSpec.recordType, record),
-      )
-    )
-      throw new Error("Immutable history record has divergent content.");
-    return;
-  }
-  throw new Error("Immutable history record was not retained.");
-}
-
-function same(left: Uint8Array, right: Uint8Array): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
 function requireDepth(value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0)
     throw new Error("History depth must be a positive safe integer.");
@@ -1386,14 +982,6 @@ function timestampFilter(
   value: Timestamp,
 ): import("./record-storage.js").DatastoreRangeFilter {
   return { property, operator, value };
-}
-function validateEvents(events: readonly Event[]): void {
-  const ids = events.map((event) => event.id?.value);
-  if (
-    ids.some((id) => id === undefined || id.trim().length === 0) ||
-    new Set(ids).size !== ids.length
-  )
-    throw new Error("Entity commit requires non-blank unique delivery-event IDs.");
 }
 
 /**

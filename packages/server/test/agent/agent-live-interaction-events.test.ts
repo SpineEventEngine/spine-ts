@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   ModelSelectionChangedSchema,
@@ -32,7 +33,7 @@ import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-me
 import { SupportReplyDraftedSchema } from "../../test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" });
@@ -48,7 +49,7 @@ const source = SignalEnvelopes.command({
 const invocation: AgentLiveInvocation = {
   source: { case: "command", value: source },
   recipientId: recipient,
-  stateType: SupportReplyAgentStateSchema.typeName,
+  stateType: SupportReplyDraftSchema.typeName,
 };
 const operation = {
   operation: create(AiOperationIdSchema, { value: "live-operation" }),
@@ -67,11 +68,11 @@ describe("live Agent interaction facts", () => {
     const reference = AgentLiveInteractionEvents.operationRef(
       invocation,
       operation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       selected,
     );
     expect(AnyPacker.typeNameFrom(reference.agent?.typeName)).toBe(
-      SupportReplyAgentStateSchema.typeName,
+      SupportReplyDraftSchema.typeName,
     );
     expect(AnyPacker.typeNameFrom(reference.sourceSignal?.typeName)).toBe(
       DraftSupportReplySchema.typeName,
@@ -87,7 +88,7 @@ describe("live Agent interaction facts", () => {
     const reference = AgentLiveInteractionEvents.operationRef(
       invocation,
       operation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       selected,
     );
     const payload = create(ModelSelectionChangedSchema, {
@@ -124,7 +125,7 @@ describe("live Agent interaction facts", () => {
       AgentLiveInteractionEvents.operationRef(
         { ...invocation, stateType: "different.State" },
         operation,
-        SupportReplyAgentStateSchema,
+        SupportReplyDraftSchema,
         selected,
       ),
     ).toThrow("state type");
@@ -132,7 +133,7 @@ describe("live Agent interaction facts", () => {
       AgentLiveInteractionEvents.operationRef(
         { ...invocation, recipientId: create(AnySchema) },
         operation,
-        SupportReplyAgentStateSchema,
+        SupportReplyDraftSchema,
         selected,
       ),
     ).toThrow("typed Agent ID");
@@ -140,7 +141,7 @@ describe("live Agent interaction facts", () => {
       AgentLiveInteractionEvents.operationRef(
         { ...invocation },
         { ...operation, operation: create(AiOperationIdSchema) },
-        SupportReplyAgentStateSchema,
+        SupportReplyDraftSchema,
         selected,
       ),
     ).toThrow("operation and conversation");
@@ -148,7 +149,7 @@ describe("live Agent interaction facts", () => {
       AgentLiveInteractionEvents.operationRef(
         invocation,
         { ...operation, conversation: create(ConversationIdSchema) },
-        SupportReplyAgentStateSchema,
+        SupportReplyDraftSchema,
         selected,
       ),
     ).toThrow("operation and conversation");
@@ -158,7 +159,7 @@ describe("live Agent interaction facts", () => {
       AgentLiveInteractionEvents.operationRef(
         invocation,
         operation,
-        SupportReplyAgentStateSchema,
+        SupportReplyDraftSchema,
         invalidSelection,
       ),
     ).toThrow("selected model and kind");

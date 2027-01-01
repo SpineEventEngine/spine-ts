@@ -27,7 +27,7 @@ import { fileURLToPath, URL } from "node:url";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import {
   QueryIdSchema,
   QuerySchema,
@@ -57,7 +57,7 @@ import { CreateProjectSchema } from "../dist/generated/spine/server/testing/proj
 import { ProjectCreatedSchema } from "../dist/generated/spine/server/testing/project_events_pb.js";
 import {
   ProjectIdSchema,
-  ProjectStateSchema,
+  ProjectSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflow, projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 import { waitUntil } from "./project-subscription-wait.mjs";
@@ -828,7 +828,7 @@ try {
           id: create(TopicIdSchema, { value: `state-topic-${database}` }),
           target: [
             create(TargetSchema, {
-              type: ProjectStateSchema.typeName,
+              type: ProjectSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -839,7 +839,7 @@ try {
             create(QuerySchema, {
               id: create(QueryIdSchema, { value: `query-${database}` }),
               target: create(TargetSchema, {
-                type: ProjectStateSchema.typeName,
+                type: ProjectSchema.typeName,
                 criterion: {
                   case: "filters",
                   value: create(TargetFiltersSchema, {
@@ -855,7 +855,7 @@ try {
       const updates = subscription.updates[Symbol.asyncIterator]();
       const update = bounded(updates.next(), 15_000, "ProjectCreated event update");
       const stateUpdates = entitySubscription.updates[Symbol.asyncIterator]();
-      const stateUpdate = bounded(stateUpdates.next(), 15_000, "ProjectState Entity update");
+      const stateUpdate = bounded(stateUpdates.next(), 15_000, "Project Entity update");
       const outcome = await client
         .asGuest()
         .post(
@@ -879,7 +879,7 @@ try {
       assert.equal(stateReceived.value.update.update.case, "entityUpdates");
       const stateChange = stateReceived.value.update.update.value.update[0]?.kind;
       assert.equal(stateChange?.case, "state");
-      const state = AnyPacker.tryUnpack(stateChange.value, ProjectStateSchema);
+      const state = AnyPacker.tryUnpack(stateChange.value, ProjectSchema);
       assert.equal(state?.id?.organization?.code, organization);
       assert.equal(state?.id?.number, 1);
       assert.equal(state?.name, "transport-roadmap");

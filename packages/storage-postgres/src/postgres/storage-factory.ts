@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import type { TenantId } from "@spine-event-engine/proto";
 import {
   StorageFactory,
@@ -38,7 +38,6 @@ import {
   StoragePreparations,
   stateHistorySpec,
   eventHistorySpec,
-  eventStoreRecordSpec,
   EventStoreGroups,
   type EntityStoragePreparationInput,
   type StoragePreparationMode,
@@ -578,12 +577,6 @@ export class PostgresStorageFactory extends StorageFactory {
         const history = eventHistorySpec(input.stateSchema);
         await this.prepareRecordAdmitted(input.context, history.spec, history.group, mode);
       }
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-      );
     });
   }
 
@@ -648,12 +641,6 @@ export class PostgresStorageFactory extends StorageFactory {
         );
       await this.prepareRecordAdmitted(input.context, input.recordSpec, undefined, mode);
       await this.prepareEnabledAgentHistories(input, mode);
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-      );
       const audit = AgentHistoryRecords.sqlSpec(
         AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
       );
@@ -1205,42 +1192,11 @@ export class PostgresStorageFactory extends StorageFactory {
       input,
       (spec, group) => this.createPostgresRecordStorage(input.context, spec, group, false, false),
       () =>
-        this.createPostgresRecordStorage(
-          input.context,
-          AgentHistoryRecords.sqlSpec(
-            AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
-          ),
-          AgentHistoryRecords.groupFor(input.stateSchema.typeName),
-          false,
-          false,
-          false,
-          (table) => this.nativeAuditTable(table),
-        ),
-      () =>
         this.#commits.delete(registration.handle as PostgresEntityCommitStorage<unknown, Message>),
-      () => this.prepareAgentCommitAudit(input),
     );
     registration.handle = handle;
     if (!admitted) this.#commits.add(handle as PostgresEntityCommitStorage<unknown, Message>);
     return handle;
-  }
-
-  /**
-   * Prepares one atomic Agent audit through the factory's shared readiness cache.
-   *
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
-   * @param input Agent state type and tenant scope.
-   * @returns Completion after native history preparation.
-   */
-  private prepareAgentCommitAudit<I, S extends Message>(
-    input: import("@spine-event-engine/storage/provider").EntityStorageInput<I, S>,
-  ): Promise<void> {
-    const spec = AgentHistoryRecords.sqlSpec(
-      AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
-    );
-    const group = AgentHistoryRecords.groupFor(input.stateSchema.typeName);
-    return this.prepareAudit(input.context, spec, group, "create");
   }
 
   /**

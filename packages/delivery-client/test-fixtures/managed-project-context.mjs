@@ -19,8 +19,8 @@ import { registerSpineMetadata } from "@spine-event-engine/server/spi/handler-re
 import { CreateProjectSchema } from "@spine-event-engine/server-test-fixtures/entity/project_commands_pb.js";
 import { ProjectCreatedSchema } from "@spine-event-engine/server-test-fixtures/entity/project_events_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 
 /**
@@ -37,7 +37,7 @@ class ManagedProjectAggregate extends Aggregate {
   async createProject(command) {
     await ManagedProjectAggregate.onCreateProject?.(command);
     this.update((draft) => {
-      Object.assign(draft, create(ProjectStateSchema, { id: command.id, name: command.name }));
+      Object.assign(draft, create(ProjectSchema, { id: command.id, name: command.name }));
     });
     return create(ProjectCreatedSchema, { id: command.id, name: command.name });
   }
@@ -56,7 +56,7 @@ class ManagedProjectProjection extends Projection {
     this.update((draft) => {
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, { id: event.id, name: event.name, priority: 1 }),
+        create(ProjectOverviewSchema, { id: event.id, name: event.name, priority: 1 }),
       );
     });
   }
@@ -90,7 +90,7 @@ function aggregateReceiver() {
   return {
     receiverKind: "entity",
     receiverType: ManagedProjectAggregate,
-    stateSchema: ProjectStateSchema,
+    stateSchema: ProjectSchema,
     handlers: [
       {
         kind: "command-assignment",
@@ -111,7 +111,7 @@ function projectionReceiver() {
   return {
     receiverKind: "entity",
     receiverType: ManagedProjectProjection,
-    stateSchema: ProjectOverviewStateSchema,
+    stateSchema: ProjectOverviewSchema,
     handlers: [
       {
         kind: "event-subscription",

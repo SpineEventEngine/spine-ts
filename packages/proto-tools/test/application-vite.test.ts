@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -26,7 +26,7 @@ it("loads the application catalog through a transitive package in installed Vite
     const scoped = join(packages, "@spine-event-engine");
     mkdirSync(scoped, { recursive: true });
     mkdirSync(join(packages, "@bufbuild"), { recursive: true });
-    symlinkSync(realpathSync(join(workspace, "packages/core")), join(scoped, "core"), "dir");
+    symlinkSync(realpathSync(join(workspace, "packages/base")), join(scoped, "base"), "dir");
     symlinkSync(
       realpathSync(join(workspace, "packages/proto-tools")),
       join(scoped, "proto-tools"),
@@ -50,12 +50,12 @@ it("loads the application catalog through a transitive package in installed Vite
         name: "@example/wrapper",
         type: "module",
         exports: { ".": "./index.js" },
-        dependencies: { "@spine-event-engine/core": "1.0.0" },
+        dependencies: { "@spine-event-engine/base": "1.0.0" },
       }),
     );
     writeFileSync(
       join(wrapper, "index.js"),
-      'import { KnownTypes } from "@spine-event-engine/core";\nexport const files = () => KnownTypes.files();\n',
+      'import { KnownTypes } from "@spine-event-engine/base";\nexport const files = () => KnownTypes.files();\n',
     );
     writeFileSync(
       join(root, "package.json"),
@@ -87,7 +87,7 @@ it("loads the application catalog through a transitive package in installed Vite
       [
         'import { expect, it } from "vitest";',
         'import { files } from "@example/wrapper";',
-        'it("loads local Proto through Core", () => {',
+        'it("loads local Proto through Base", () => {',
         '  expect(files().some((file) => file.name === "example/local")).toBe(true);',
         "});",
         "",

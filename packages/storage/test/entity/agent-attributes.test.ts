@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   AiModelKind,
   CallModelSchema,
@@ -53,26 +53,11 @@ describe("Agent attributes identity and pending calls", () => {
   if (payload.call === undefined) throw new Error("Expected model call metadata.");
   const call = payload.call;
 
-  it("keeps a detached complete image and distinguishes absent from empty attributes", () => {
+  it("copies a complete attributes image", () => {
     const original = agentAttributes(id, [], [call]);
     const copy = AgentAttributes.copy(original);
     expect(copy).toEqual(original);
     expect(copy).not.toBe(original);
-    const mutableCall = clone(ModelCallSchema, call);
-    const created = AgentAttributes.record(agent, [], [mutableCall]);
-    if (mutableCall.id === undefined) throw new Error("Missing model call identity.");
-    mutableCall.id.value = "changed-after-record";
-    expect(created.pendingModelCalls[0]?.id?.value).toBe("call-1");
-    expect(AgentAttributes.same(undefined, undefined)).toBe(true);
-    expect(AgentAttributes.same(undefined, created)).toBe(false);
-    expect(AgentAttributes.same(created, undefined)).toBe(false);
-    expect(AgentAttributes.same(created, AgentAttributes.copy(created))).toBe(true);
-    expect(AgentAttributes.same(created, agentAttributes(id))).toBe(false);
-    const sameSizeDifferentCall = AgentAttributes.copy(created);
-    if (sameSizeDifferentCall.pendingModelCalls[0]?.id === undefined)
-      throw new Error("Missing model call identity.");
-    sameSizeDifferentCall.pendingModelCalls[0].id.value = "call-2";
-    expect(AgentAttributes.same(created, sameSizeDifferentCall)).toBe(false);
   });
 
   it("rejects duplicate pending IDs and calls targeting another typed Agent", () => {

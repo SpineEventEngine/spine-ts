@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -42,7 +42,7 @@ import { AgentHistoryHash, DatastoreAgentHistoryKinds } from "../src/datastore/a
 const emulatorHost = process.env.DATASTORE_EMULATOR_HOST;
 
 describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
-  it("preserves unknown entry and Agent fields and rejects changed immutable retries", async () => {
+  it("preserves unknown entry and Agent fields when replacing by ID", async () => {
     const client = new Datastore({ projectId: `spine-agent-unknown-${randomUUID()}` });
     const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
     const history = AgentHistoryStorageFactories.create(factory, scope);
@@ -76,7 +76,15 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
           AgentHistoryEntrySchema,
           Uint8Array.of(...toBinary(AgentHistoryEntrySchema, base), 0xa0, 0x06, 0x02),
         );
-        await expect(append(changed)).rejects.toThrow(/immutable|conflict/i);
+        await append(changed);
+        const changedPage = await history.read({
+          entityId: agentId,
+          view: { kind: "full" },
+          count: 1,
+        });
+        expect(
+          changedPage.entries[0] && toBinary(AgentHistoryEntrySchema, changedPage.entries[0]),
+        ).toEqual(toBinary(AgentHistoryEntrySchema, changed));
         const changedAgent = fromBinary(
           AgentIdSchema,
           Uint8Array.of(...toBinary(AgentIdSchema, id), 0xa0, 0x06, 0x02),
@@ -86,7 +94,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
           toBinary(AgentHistoryEntrySchema, entry),
         );
         nestedChange.agent = changedAgent;
-        await expect(append(nestedChange)).rejects.toThrow(/immutable|conflict/i);
+        await append(nestedChange);
       }
     } finally {
       history.close();
@@ -118,9 +126,9 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
         await expect(reopened.readModelRequest(agent, "missing")).resolves.toBeUndefined();
         const page = await reopened.read({ entityId: agent, view: { kind: "full" }, count: 10 });
         expect(page.entries).toHaveLength(1);
-        await expect(reopened.append(agent, modelRequest(callId, occurredAt(22n)))).rejects.toThrow(
-          /immutable|conflict/i,
-        );
+        await reopened.append(agent, modelRequest(callId, occurredAt(22n)));
+        const replacement = await reopened.readModelRequest(agent, callId);
+        expect(replacement?.item).toEqual(modelRequest(callId, occurredAt(22n)).item);
       } finally {
         reopened.close();
       }
@@ -246,7 +254,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     }
   }, 120_000);
 
-  it("rolls back a captured audit group when its later row conflicts", async () => {
+  it("replaces an existing row while saving the rest of an audit group", async () => {
     const client = new Datastore({ projectId: `spine-agent-batch-${randomUUID()}` });
     const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
     const history = AgentHistoryStorageFactories.create(factory, scope);
@@ -255,7 +263,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const conflicting = response("batch-conflict", "dialog", occurredAt(1_789_200_002n));
     try {
       await history.append("ticket", original);
-      await expect(history.appendAll("ticket", [first, conflicting])).rejects.toThrow();
+      await history.appendAll("ticket", [first, conflicting]);
       const page = await history.read({
         entityId: "ticket",
         view: { kind: "full" },
@@ -264,8 +272,12 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
       });
       expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
         "batch-conflict",
+        "batch-first",
       ]);
+      expect(page.entries[0]?.item).toEqual(conflicting.item);
       await history.appendAll("ticket", [original]);
+      const restored = await history.read({ entityId: "ticket", view: { kind: "full" }, count: 4 });
+      expect(restored.entries[0]?.item).toEqual(original.item);
     } finally {
       history.close();
       await factory.close();

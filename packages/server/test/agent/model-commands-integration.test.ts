@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,7 +16,9 @@ import { clone, create, isMessage, toBinary, type Message } from "@bufbuild/prot
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, RejectionThrowable, SignalEnvelopes, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { RejectionThrowable, SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   BoundedContextNameSchema,
@@ -50,7 +52,12 @@ import {
   type AiOperationId,
 } from "@spine-event-engine/proto/agent";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import type { EntityCommitStorage, EntityStorageInput } from "@spine-event-engine/storage/provider";
+import type {
+  AgentHistoryStorage,
+  AgentHistoryStorageInput,
+  EntityCommitStorage,
+  EntityStorageInput,
+} from "@spine-event-engine/storage/provider";
 import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import { Agent } from "../../src/entity/entity.js";
@@ -66,8 +73,8 @@ import { SignalPublisher } from "../../src/runtime/signal-publisher.js";
 import { observeProducedSignals, readAgentHistoryPage } from "../../src/testing/index.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
-  SupportReplyReviewAgentStateSchema,
+  SupportReplyDraftSchema,
+  SupportReplyReviewSchema,
   type SupportReplyAgentId,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
@@ -113,7 +120,7 @@ const proposal = AiModel.define({
   },
 });
 
-class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static invalidOutput: "command" | "event" | undefined;
 
   static invalidTransition = false;
@@ -323,7 +330,7 @@ function preparedModelCommand(
         id: create(AiOperationIdSchema, { value: callId }),
         replyContext: create(BoundedContextNameSchema, { value: replyContext }),
         agent: create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
         }),
         capability: { value: proposal.definition.name },
@@ -370,14 +377,14 @@ async function seedPreparedRequest(
   });
   const history = AgentHistoryStorageFactories.create(factory, {
     context: { name: contextName, multitenant: false },
-    stateTypeName: SupportReplyAgentStateSchema.typeName,
+    stateTypeName: SupportReplyDraftSchema.typeName,
     idText: (id: SupportReplyAgentId) =>
       Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
         "base64",
       ),
     agent: (entityId: SupportReplyAgentId) =>
       create(AgentIdSchema, {
-        stateTypeName: SupportReplyAgentStateSchema.typeName,
+        stateTypeName: SupportReplyDraftSchema.typeName,
         entityId: AnyPacker.pack(SupportReplyAgentIdSchema, entityId),
       }),
   });
@@ -412,6 +419,33 @@ class ObservedMemoryFactory extends InMemoryStorageFactory {
   }
 }
 
+class FailingModelHistoryFactory extends InMemoryStorageFactory {
+  readonly readFailure = new Error("saved request read failed");
+  readonly outcomeFailure = new Error("model outcome write failed");
+  failRead = false;
+  failOutcome = false;
+
+  protected override createAgentHistoryStorage<Id>(
+    input: AgentHistoryStorageInput<Id>,
+  ): AgentHistoryStorage<Id> {
+    const storage = super.createAgentHistoryStorage(input);
+    const read = storage.readModelRequest.bind(storage);
+    const append = storage.appendAll.bind(storage);
+    storage.readModelRequest = (id, callId) =>
+      this.failRead ? Promise.reject(this.readFailure) : read(id, callId);
+    storage.appendAll = (id, entries) =>
+      this.failOutcome &&
+      entries.some(
+        (entry) =>
+          entry.item.case === "systemEvent" &&
+          AnyPacker.typeName(entry.item.value.message) === AiOperationFinishedSchema.typeName,
+      )
+        ? Promise.reject(this.outcomeFailure)
+        : append(id, entries);
+    return storage;
+  }
+}
+
 function modelRepository(
   chainOnReply = false,
   unmatchedReply = false,
@@ -421,14 +455,14 @@ function modelRepository(
 ) {
   return new Repository({
     entityType: ModelCommandAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     ai: { models, ...(authorizeSelection ? { authorizeSelection } : {}) },
     handlers: new HandlerRegistryIngestor().ingest({
       receivers: [
         {
           receiverKind: "entity",
           receiverType: ModelCommandAgent,
-          stateSchema: SupportReplyAgentStateSchema,
+          stateSchema: SupportReplyDraftSchema,
           handlers: [
             {
               kind: "command-substitution",
@@ -493,6 +527,69 @@ function modelRepository(
 }
 
 describe("Agent model Commands", () => {
+  it.each(["read", "failed outcome", "successful outcome"])(
+    "reports a %s history failure as the original local error",
+    async (stage) => {
+      const factory = new FailingModelHistoryFactory();
+      const contextName = `LocalHistory${stage}`;
+      const id = create(SupportReplyAgentIdSchema, { ticketNumber: `T-${stage}` });
+      const command = preparedModelCommand(id, stage, contextName);
+      await seedPreparedRequest(factory, contextName, id, command);
+      const executed = vi.fn(() =>
+        stage === "successful outcome"
+          ? Promise.resolve()
+          : Promise.reject(new Error("provider failed")),
+      );
+      const registry = replyingRegistry("Unused", executed);
+      const environment = ServerEnvironment.newBuilder()
+        .under(EnvironmentType.Local, (configuration) => {
+          configuration.use({ storageFactory: factory });
+        })
+        .build();
+      const application = await Application.newBuilder()
+        .setServerEnvironment(environment)
+        .add(
+          BoundedContext.singleTenant(contextName)
+            .withAi(registry)
+            .persistSystemEvents()
+            .add(modelRepository()),
+        )
+        .build();
+      const [context] = application.contexts();
+      if (context === undefined) throw new Error("Expected a Bounded Context.");
+      const reported = vi.spyOn(SignalPublisher.prototype, "reportFailure");
+      const monitored = vi.spyOn(DeliveryMonitor.prototype, "onReceptionFailure");
+      const modelFailures: string[] = [];
+      const observer = observeProducedSignals(context, {
+        onEvent: (event) => {
+          if (AnyPacker.typeName(event.message) === ModelCallFailedSchema.typeName)
+            modelFailures.push(event.id?.value ?? "");
+        },
+      });
+      try {
+        factory.failRead = stage === "read";
+        factory.failOutcome = stage !== "read";
+        await context.commandBus().post(command);
+        await vi.waitFor(() => {
+          expect(reported).toHaveBeenCalledWith(
+            "command",
+            expect.objectContaining({ id: command.id }),
+            stage === "read" ? factory.readFailure : factory.outcomeFailure,
+          );
+        });
+        await serverEnvironmentAccess.whenDeliveryIdle(environment);
+        expect(executed).toHaveBeenCalledTimes(stage === "read" ? 0 : 1);
+        expect(modelFailures).toEqual([]);
+        expect(monitored).not.toHaveBeenCalled();
+      } finally {
+        observer.close();
+        reported.mockRestore();
+        monitored.mockRestore();
+        await application.close();
+      }
+    },
+  );
+
   it("rejects a model Command without saved prepared history before provider work", async () => {
     const executed = vi.fn();
     const denied = vi.fn(() => false);
@@ -539,7 +636,7 @@ describe("Agent model Commands", () => {
   });
 
   it.each(["default", "custom"])(
-    "monitors an invalid Agent transition with the %s reception action",
+    "restores the Agent ID after a handler clears it with the %s reception action",
     async (action) => {
       ModelCommandAgent.invalidTransition = true;
       ModelCommandAgent.inspections = 0;
@@ -581,19 +678,15 @@ describe("Agent model Commands", () => {
       try {
         await context.commandBus().post(command);
         await serverEnvironmentAccess.whenDeliveryIdle(environment);
-        expect(monitored).toHaveLength(1);
-        expect(monitored[0]).toMatchObject({ name: "TransitionValidationError" });
-        expect(ModelCommandAgent.inspections).toBe(action === "custom" ? 2 : 1);
+        expect(monitored).toEqual([]);
+        expect(ModelCommandAgent.inspections).toBe(1);
         const rows = await serverEnvironmentAccess
           .coreDelivery(environment)
           .inbox.read(ShardIndex.single());
         expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
         expect(
-          await context
-            .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
-            .then((rows) => rows[0]?.state),
-        ).toBeUndefined();
+          await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }),
+        ).toMatchObject([{ state: { id }, version: { number: 1 } }]);
       } finally {
         ModelCommandAgent.invalidTransition = false;
         monitor.mockRestore();
@@ -787,7 +880,7 @@ describe("Agent model Commands", () => {
       );
       const foreignState = clone(ModelCallSchema, payload.call);
       if (foreignState.agent === undefined) throw new Error("Missing Agent destination.");
-      foreignState.agent.stateTypeName = SupportReplyReviewAgentStateSchema.typeName;
+      foreignState.agent.stateTypeName = SupportReplyReviewSchema.typeName;
       await context.eventBus().post(eventFor(foreignState));
       await serverEnvironmentAccess.whenDeliveryIdle(environment);
       expect(ModelCommandAgent.replies).toBe(0);
@@ -798,7 +891,7 @@ describe("Agent model Commands", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0]?.state)
         )?.proposedReply,
       ).toBe("Trusted reply");
@@ -852,7 +945,7 @@ describe("Agent model Commands", () => {
       const statePayload =
         foreignState.message && AnyPacker.tryUnpack(foreignState.message, CallModelSchema);
       if (statePayload?.call?.agent === undefined) throw new Error("Missing prepared Agent ID.");
-      statePayload.call.agent.stateTypeName = SupportReplyReviewAgentStateSchema.typeName;
+      statePayload.call.agent.stateTypeName = SupportReplyReviewSchema.typeName;
       foreignState.message = AnyPacker.pack(CallModelSchema, statePayload);
       await expect(context.commandBus().post(foreignState)).rejects.toThrow(
         "Agent state type is not registered here",
@@ -936,7 +1029,7 @@ describe("Agent model Commands", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0]?.state)
         )?.proposedReply,
       ).toBe("Second question result");
@@ -956,7 +1049,7 @@ describe("Agent model Commands", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0]?.state)
         )?.proposedReply,
       ).toBe("First question result");
@@ -1144,7 +1237,7 @@ describe("Agent model Commands", () => {
           (
             await context
               .stand()
-              .queryVersioned(SupportReplyAgentStateSchema, { ids: [firstId] })
+              .queryVersioned(SupportReplyDraftSchema, { ids: [firstId] })
               .then((rows) => rows[0]?.state)
           )?.proposedReply,
         ).toBe("Scoped reply");
@@ -1152,7 +1245,7 @@ describe("Agent model Commands", () => {
           (
             await context
               .stand()
-              .queryVersioned(SupportReplyAgentStateSchema, { ids: [secondId] })
+              .queryVersioned(SupportReplyDraftSchema, { ids: [secondId] })
               .then((rows) => rows[0]?.state)
           )?.proposedReply,
         ).toBe("Scoped reply");
@@ -1609,6 +1702,13 @@ describe("Agent model Commands", () => {
 
   it("rejects a changed returned CallModel before saving or invoking the provider", async () => {
     const executed = vi.fn();
+    const observed: unknown[] = [];
+    const monitor = vi
+      .spyOn(DeliveryMonitor.prototype, "onReceptionFailure")
+      .mockImplementation((reception) => {
+        observed.push(reception.error);
+        return reception.markDelivered();
+      });
     const repository = modelRepository();
     const environment = ServerEnvironment.newBuilder()
       .under(EnvironmentType.Local, (configuration) => {
@@ -1644,17 +1744,21 @@ describe("Agent model Commands", () => {
     ModelCommandAgent.mutateReturned = true;
     try {
       await context.commandBus().post(command);
-      await expect(serverEnvironmentAccess.whenDeliveryIdle(environment)).rejects.toThrow(
-        "Returned CallModel was not constructed",
-      );
+      await serverEnvironmentAccess.whenDeliveryIdle(environment);
+      expect(observed).toEqual([
+        expect.objectContaining({
+          message: "Returned CallModel was not constructed by this Agent turn.",
+        }),
+      ]);
       const rows = await serverEnvironmentAccess
         .coreDelivery(environment)
         .inbox.read(ShardIndex.single());
-      expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("TO_DELIVER");
+      expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
       const history = await readAgentHistoryPage(context, repository, id, { pageSize: 20 });
       expect(history.items.some((entry) => entry.item.case === "modelRequest")).toBe(false);
       expect(executed).not.toHaveBeenCalled();
     } finally {
+      monitor.mockRestore();
       ModelCommandAgent.mutateReturned = false;
       await application.close();
     }
@@ -1759,7 +1863,7 @@ describe("Agent model Commands", () => {
     }
   });
 
-  it("leaves the input undelivered when its atomic Agent save fails", async () => {
+  it("monitors the input when its active Agent save fails", async () => {
     const ref = ModelRef.of("model-command-test", "v1");
     const registry = AiRegistry.create({ defaultModels: { generation: ref } });
     const executed = vi.fn();
@@ -1789,9 +1893,9 @@ describe("Agent model Commands", () => {
         input: EntityStorageInput<I, S>,
       ): EntityCommitStorage {
         const storage = super.createEntityCommitStorage(input);
-        storage.commitAgent = () => {
+        storage.writeAgentAttributes = () => {
           failedCommit();
-          return Promise.reject(new Error("injected atomic save failure"));
+          return Promise.reject(new Error("injected active Agent save failure"));
         };
         return storage;
       }
@@ -1822,19 +1926,23 @@ describe("Agent model Commands", () => {
         }),
       }),
     });
+    const monitor = vi.spyOn(DeliveryMonitor.prototype, "onReceptionFailure");
     try {
       await context.commandBus().post(command);
-      await expect(serverEnvironmentAccess.whenDeliveryIdle(environment)).rejects.toThrow(
-        "injected atomic save failure",
-      );
+      await expect(serverEnvironmentAccess.whenDeliveryIdle(environment)).resolves.toBeUndefined();
       expect(failedCommit).toHaveBeenCalledOnce();
+      expect(monitor).toHaveBeenCalledOnce();
+      expect(monitor.mock.calls[0]?.[0].error).toMatchObject({
+        message: "injected active Agent save failure",
+      });
       const inbox = serverEnvironmentAccess.coreDelivery(environment).inbox;
       const rows = await inbox.read(ShardIndex.single());
-      expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("TO_DELIVER");
+      expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
       const history = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       expect(history.items.some((entry) => entry.item.case === "modelRequest")).toBe(false);
       expect(executed).not.toHaveBeenCalled();
     } finally {
+      monitor.mockRestore();
       await application.close();
     }
   });
@@ -1996,11 +2104,8 @@ describe("Agent model Commands", () => {
       const delivered = await inbox.read(ShardIndex.single());
       expect(delivered.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
       expect(
-        await context
-          .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
-          .then((rows) => rows[0]?.state),
-      ).toBeUndefined();
+        await context.stand().queryVersioned(SupportReplyDraftSchema, { ids: [id] }),
+      ).toMatchObject([{ state: { id }, version: { number: 1 } }]);
       const request = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       const modelRequest = request.items.find((entry) => entry.item.case === "modelRequest");
       expect(modelRequest).toBeDefined();

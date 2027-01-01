@@ -3176,7 +3176,7 @@ function isEventIdRead(source, node, apiName) {
     apiName !== "EventIdSchema" ||
     !ts.isIdentifier(node) ||
     node.text !== "EventIdSchema" ||
-    !hasExactNamedImport(source, "@spine-event-engine/core", "AnyPacker") ||
+    !hasExactNamedImport(source, "@spine-event-engine/base", "AnyPacker") ||
     !hasExactNamedImport(source, "@spine-event-engine/proto", "EventIdSchema")
   )
     return false;

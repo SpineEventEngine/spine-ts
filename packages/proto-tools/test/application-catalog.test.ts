@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -223,6 +223,23 @@ describe("application descriptor catalog", () => {
     expect(readFileSync(join(root, "generated/application-proto.ts"), "utf8")).toBe(
       previousCatalog,
     );
+  });
+
+  it("accepts third-party commands.proto files without Spine Command targets", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-raw-commands-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@example/device": "1.0.0" });
+    const dependency = join(root, "node_modules/@example/device");
+    packageAt(dependency, "@example/device");
+    mkdirSync(join(dependency, "proto/device"), { recursive: true });
+    writeFileSync(
+      join(dependency, "proto/device/commands.proto"),
+      'syntax = "proto3"; package device; message SetPower { bool on = 1; }',
+    );
+    ApplicationCatalog.generate(root);
+    expect(
+      readFileSync(join(root, "generated/dependency-proto/device/commands_pb.ts"), "utf8"),
+    ).toContain("SetPowerSchema");
   });
 
   it("compiles independent raw dependency Proto closures separately", () => {

@@ -36,7 +36,7 @@ import {
 } from "@spine-event-engine/server";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { ProjectCreatedSchema } from "@spine-event-engine/server-test-fixtures/entity/project_events_pb.js";
-import { ProjectOverviewStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
+import { ProjectOverviewSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import { managedServerApplicationAccess } from "@spine-event-engine/server-test-fixtures/internal";
 import { registerSpineMetadata } from "@spine-event-engine/server/spi/handler-registry";
 import { createManagedProjectContext } from "./managed-project-context.mjs";
@@ -46,7 +46,7 @@ const thirdPartyDirectory = required("SPINE_T0210_THIRD_PARTY_DIRECTORY");
 const isManagedChild = process.env.SPINE_MANAGED_SERVER_CHILD === "true";
 const delivery = RemoteDelivery.connectTo({ endpoint });
 const strategy = UniformAcrossAllShards.forNumber(2);
-const ExternalStateSchema = ProjectOverviewStateSchema;
+const ExternalStateSchema = ProjectOverviewSchema;
 
 class ExternalProjectProjection extends Projection {
   onExternalProjectCreated(event) {

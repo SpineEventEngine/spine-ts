@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { EventStore } from "@spine-event-engine/storage";
 import {
   EventContextSchema,
@@ -46,18 +46,13 @@ describe("stored Event publication", () => {
     ]);
     const publisher = new SignalPublisher(new CommandBus(), events, events, "Tasks");
 
-    await expect(
-      publisher.publishCommittedEvent(committedEvent("committed-1")),
-    ).resolves.toBeUndefined();
+    await expect(publisher.publishEvent(committedEvent("committed-1"))).resolves.toBeUndefined();
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
   it("does not append or dispatch a System Event again after partial fanout", async () => {
-    const append = vi.fn<EventStore["acceptThenAppend"]>(async (event, accept) => {
-      await accept(event);
-      return event;
-    });
-    const store = { acceptThenAppend: append } as unknown as EventStore;
+    const append = vi.fn<EventStore["append"]>(() => Promise.resolve());
+    const store = { append } as unknown as EventStore;
     const first = vi.fn(() => Promise.resolve());
     const second = vi.fn(() => {
       throw new Error("recipient unavailable");
@@ -74,9 +69,26 @@ describe("stored Event publication", () => {
     expect(second).toHaveBeenCalledOnce();
   });
 
+  it("captures the System Event before returning to the caller", async () => {
+    const ids: string[] = [];
+    const append: EventStore["append"] = (event) => {
+      ids.push(event.id?.value ?? "");
+      return Promise.resolve();
+    };
+    const system = eventBusAccess.createSystemBus({ append } as unknown as EventStore, [
+      { messageSchemas: () => [EntityCreatedSchema], dispatch: () => Promise.resolve() },
+    ]);
+    const publisher = new SignalPublisher(new CommandBus(), system, system, "Tasks");
+    const event = systemCreatedEvent();
+    const completion = publisher.publishSystemEvent(event);
+    event.id = create(EventIdSchema, { value: "edited-after-publication" });
+    await completion;
+    expect(ids).toEqual(["created-task-1"]);
+  });
+
   it("contains an append failure without dispatching the System Event", async () => {
     const append = vi.fn(() => Promise.reject(new Error("storage unavailable")));
-    const store = { acceptThenAppend: append } as unknown as EventStore;
+    const store = { append } as unknown as EventStore;
     const dispatch = vi.fn(() => Promise.resolve());
     const system = eventBusAccess.createSystemBus(store, [
       { messageSchemas: () => [EntityCreatedSchema], dispatch },
@@ -102,7 +114,7 @@ describe("stored Event publication", () => {
     const publisher = new SignalPublisher(new CommandBus(), events, events, "Tasks");
     publisher.installLogger({ withMetadata } as never);
 
-    await publisher.publishCommittedEvent(committedEvent("logged-event"));
+    await publisher.publishEvent(committedEvent("logged-event"));
     expect(withMetadata).toHaveBeenCalledOnce();
     expect(withMetadata).toHaveBeenCalledWith({
       contextName: "Tasks",

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,7 @@
 
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   ActorContextSchema,
@@ -60,7 +60,7 @@ import {
 // prettier-ignore
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
   ProposedSupportReplySchema,
@@ -71,12 +71,12 @@ import type { AgentHistoryStorageInput } from "../../src/provider.js";
 
 export const scope: AgentHistoryStorageInput<string> = {
   context: { name: "Support", multitenant: false },
-  stateTypeName: SupportReplyAgentStateSchema.typeName,
+  stateTypeName: SupportReplyDraftSchema.typeName,
   idText: (ticketNumber) => JSON.stringify({ ticketNumber }),
   agent: (ticketNumber) => {
     if (!ticketNumber) throw new TypeError("Agent history Entity ID is required.");
     return create(AgentIdSchema, {
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       entityId: packed(
         SupportReplyAgentIdSchema,
         create(SupportReplyAgentIdSchema, { ticketNumber }),
@@ -155,7 +155,7 @@ export function event(id: string, time: Timestamp, system: boolean): AgentHistor
         create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeName: SupportReplyAgentStateSchema.typeName,
+            typeName: SupportReplyDraftSchema.typeName,
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
@@ -193,7 +193,7 @@ export function modelRequest(callId: string, time: Timestamp): AgentHistoryEntry
     id: create(AiOperationIdSchema, { value: callId }),
     replyContext: create(BoundedContextNameSchema, { value: "Support" }),
     agent: create(AgentIdSchema, {
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       entityId: packed(SupportReplyAgentIdSchema, ticket),
     }),
     capability: create(AiCapabilityNameSchema, { value: "draft-reply" }),

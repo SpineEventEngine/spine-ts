@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -35,10 +35,7 @@ message BoardMessage {
   option (entity).kind = AGGREGATE;
 
   // The identifier assigned to this message.
-  MessageId id = 1 [
-    (validate) = true,
-    (set_once) = true
-  ];
+  MessageId id = 1 [(validate) = true];
 
   // The board that contains the message.
   BoardId board = 2 [
@@ -67,10 +64,7 @@ message BoardMessageView {
   option (entity).kind = PROJECTION;
 
   // The identifier assigned to this message.
-  MessageId id = 1 [
-    (validate) = true,
-    (set_once) = true
-  ];
+  MessageId id = 1 [(validate) = true];
 
   // The board that contains the message.
   BoardId board = 2 [
@@ -104,10 +98,7 @@ message BoardStatisticsView {
   option (entity).kind = PROJECTION;
 
   // The board whose accepted posts are counted.
-  BoardId id = 1 [
-    (validate) = true,
-    (set_once) = true
-  ];
+  BoardId id = 1 [(validate) = true];
 
   // Number of accepted messages since the first post.
   uint64 message_count = 2;
@@ -145,10 +136,7 @@ message AnnouncementBoardView {
   option (entity).kind = PROJECTION;
 
   // The board whose latest announcement is displayed.
-  BoardId id = 1 [
-    (validate) = true,
-    (set_once) = true
-  ];
+  BoardId id = 1 [(validate) = true];
 
   // The identifier assigned to the latest announcement.
   MessageId message = 2 [

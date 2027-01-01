@@ -134,15 +134,16 @@ pnpm typecheck:build
 ## ✨ Supported records and queries
 
 The adapter performs record CRUD, payload-based compare-and-set, named-column
-queries, sort order, and explicit limits. Batches and
-Entity commits use independent ordered records on InnoDB, MyISAM, and Aria.
-A failed operation can leave its completed prefix; an identical Entity retry
-reuses prepared versions and Event IDs. It supports primitive and structured
-storage IDs. Declared columns support strings, booleans, integral Protobuf
-numbers, enums, bytes, messages, `Timestamp`, and `Version`. The provider-only
-live Agent commit is a separate InnoDB transaction: it conditionally checks
-the initial Entity version and complete model preferences before committing
-any changed state, final audit, and preferences together. Spine JVM JDBC does
+queries, sort order, and explicit limits. `writeAll()` writes records in input
+order. An Entity commit writes current state, state history, then diagnostic
+Entity Events as separate operations on InnoDB, MyISAM, and Aria.
+A failed operation can leave its completed prefix. The adapter does not retry
+the Entity write sequence. It supports primitive and structured storage IDs.
+Declared columns support strings, booleans, integral Protobuf numbers, enums,
+bytes, messages, `Timestamp`, and `Version`. The provider-only
+live Agent path writes changed state, complete active attributes, then an audit
+group as separate operations. A later failure can leave earlier writes in place.
+The audit group uses one InnoDB transaction. Spine JVM JDBC does
 not support `float` or `double` record columns, so this adapter rejects
 them too.
 
@@ -189,10 +190,20 @@ Suppose an application declares this Projection state:
 ```proto
 package spine.examples.messageboard;
 
+// A board message displayed to a reader.
 message MessageView {
-  MessageId id = 1 [(required) = true, (set_once) = true];
+  option (entity).kind = PROJECTION;
+
+  // Identifies the displayed message.
+  MessageId id = 1 [(required) = true];
+
+  // Identifies the board on which the message appears.
   BoardId board = 2 [(column) = true];
+
+  // Identifies the user who posted the message.
   UserId author = 3 [(column) = true];
+
+  // Contains the displayed text.
   string text = 4;
 }
 ```

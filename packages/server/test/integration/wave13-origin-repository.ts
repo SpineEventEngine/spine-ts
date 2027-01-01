@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -24,13 +24,13 @@ import {
   type SpineMetadata,
 } from "@spine-event-engine/server/spi/handler-registry";
 
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   type ReviewTaskAssigned,
   ReviewTaskAssignedSchema,
 } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 
-export const Wave13OriginStateSchema = ProjectOverviewStateSchema;
+export const Wave13OriginStateSchema = ProjectOverviewSchema;
 
 export class Wave13OriginProjection extends Projection<string, typeof Wave13OriginStateSchema> {
   static domesticContexts: EventContext[] = [];

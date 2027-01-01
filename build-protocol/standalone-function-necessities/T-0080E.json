@@ -12,15 +12,6 @@
     "rule": "standalone-function",
     "file": "packages/storage-datastore/src/datastore/entity-history.ts",
     "kind": "function-declaration",
-    "identity": "immutable()#1",
-    "name": "immutable",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore transaction boundary: immutable remains standalone because current and immutable history paths share the exact immutable transformation."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/entity-history.ts",
-    "kind": "function-declaration",
     "identity": "numberFilter()#1",
     "name": "numberFilter",
     "disposition": "necessity",
@@ -48,15 +39,6 @@
     "rule": "standalone-function",
     "file": "packages/storage-datastore/src/datastore/entity-history.ts",
     "kind": "function-declaration",
-    "identity": "same()#1",
-    "name": "same",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore transaction boundary: same remains standalone because current and immutable history paths share the exact same transformation."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/entity-history.ts",
-    "kind": "function-declaration",
     "identity": "timestampFilter()#1",
     "name": "timestampFilter",
     "disposition": "necessity",
@@ -70,15 +52,6 @@
     "name": "validateCommitEntityId",
     "disposition": "necessity",
     "reason": "TypeScript Datastore commit boundary: validateCommitEntityId remains standalone because current, state-history, and event-history writes share the exact validate commit entity id invariant."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/entity-history.ts",
-    "kind": "function-declaration",
-    "identity": "validateEvents()#1",
-    "name": "validateEvents",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore commit boundary: validateEvents remains standalone because current, state-history, and event-history writes share the exact validate events invariant."
   },
   {
     "rule": "standalone-function",
@@ -223,15 +196,6 @@
     "name": "sameDefault",
     "disposition": "necessity",
     "reason": "TypeScript MySQL schema boundary: sameDefault remains standalone because table inspection, query, and mutation paths share the exact same default rule."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-mysql/src/mysql/storage-factory.ts",
-    "kind": "function-declaration",
-    "identity": "sameEntity()#1",
-    "name": "sameEntity",
-    "disposition": "necessity",
-    "reason": "TypeScript MySQL factory boundary: sameEntity remains standalone because reopened Entity families share this exact identity comparison."
   },
   {
     "rule": "standalone-function",

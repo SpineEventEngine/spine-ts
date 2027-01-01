@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -26,6 +26,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { StandaloneModelGeneration } from "./generator.js";
 import { ProtoManifest } from "../index.js";
@@ -119,7 +120,7 @@ const LocalProtoGeneration = Object.freeze({
     const staging = mkdtempSync(join(tmpdir(), "spine-application-proto-"));
     try {
       LocalProtoGeneration.stage(staging, sources);
-      LocalProtoGeneration.compile(staging, local);
+      LocalProtoGeneration.compile(staging, local, "application");
       LocalProtoGeneration.warnLegacyVisibility(staging, protoRoot, local);
       LocalProtoGeneration.publish(root, staging, generatedRoot, local, sources);
     } finally {
@@ -154,7 +155,7 @@ const LocalProtoGeneration = Object.freeze({
       const staging = mkdtempSync(join(tmpdir(), "spine-raw-dependency-proto-"));
       try {
         LocalProtoGeneration.stage(staging, sources);
-        LocalProtoGeneration.compile(staging, [proto]);
+        LocalProtoGeneration.compile(staging, [proto], "dependency");
         LocalProtoGeneration.publish(root, staging, generatedRoot, [proto], sources);
       } finally {
         rmSync(staging, { recursive: true, force: true });
@@ -255,15 +256,18 @@ const LocalProtoGeneration = Object.freeze({
       copyFileSync(source.path, target);
     }
     writeFileSync(join(staging, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n");
-    const request = createRequire(import.meta.url);
-    const protocGenEs = request.resolve("@bufbuild/protoc-gen-es/bin/protoc-gen-es");
+    const plugin = import.meta.url.endsWith(".ts") ? "spine-generator.ts" : "spine-generator.js";
+    const spineGenerator = join(dirname(fileURLToPath(import.meta.url)), plugin);
     writeFileSync(
       join(staging, "buf.gen.yaml"),
       [
         "version: v2",
         "plugins:",
-        `  - local: ${protocGenEs}`,
+        "  - local:",
+        `      - ${process.execPath}`,
+        `      - ${spineGenerator}`,
         "    out: output",
+        "    strategy: all",
         "    opt:",
         "      - target=ts",
         "      - import_extension=js",
@@ -277,14 +281,19 @@ const LocalProtoGeneration = Object.freeze({
    *
    * @param staging Temporary Buf module directory.
    * @param local Canonical Proto paths to compile.
+   * @param source Distinguishes application models from third-party Proto dependencies.
    */
-  compile(staging: string, local: readonly string[]): void {
+  compile(staging: string, local: readonly string[], source: "dependency" | "application"): void {
     const request = createRequire(import.meta.url);
     const buf = request.resolve("@bufbuild/buf/bin/buf");
     const result = spawnSync(
       buf,
       ["generate", "--template", "buf.gen.yaml", ...local.flatMap((proto) => ["--path", proto])],
-      { cwd: staging, encoding: "utf8" },
+      {
+        cwd: staging,
+        encoding: "utf8",
+        env: { ...process.env, SPINE_PROTO_SCHEMA_SOURCE: source },
+      },
     );
     if (result.error !== undefined) throw result.error;
     if (result.status !== 0)

@@ -20,7 +20,6 @@ const repoRoot = new URL("..", import.meta.url).pathname;
 const checkerPath = new URL("./check-api-docs.mjs", import.meta.url).pathname;
 
 const expectedStorageProviderExports = [
-  "AgentCommitInput",
   "AgentCurrentData",
   "AgentHistoryConformance",
   "AgentHistoryConformanceAdapter",

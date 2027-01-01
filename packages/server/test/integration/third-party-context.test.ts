@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import { AiOperationStartedSchema, AgentOperationRefSchema } from "@spine-event-engine/proto/agent";
 import { QueueMonitorSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
@@ -58,32 +59,32 @@ import { TestTenantIndex, requireTenantDirectory } from "../tenant-index-fixture
 import { RecordingTransportFactory } from "./wave13-red-support.js";
 import { expectWave13ContractToCompile } from "./wave13-compile-contract.js";
 import {
-  ProjectStateSchema,
-  ProjectOverviewStateSchema,
-  type ProjectState,
+  ProjectSchema,
+  ProjectOverviewSchema,
+  type Project,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import type { GeneratedHandlerRegistry } from "../../src/handler/generated-handler-registry.js";
 
-const StateSchema = ProjectOverviewStateSchema;
-const SubscribedStateSchema = ProjectStateSchema;
+const StateSchema = ProjectOverviewSchema;
+const SubscribedStateSchema = ProjectSchema;
 class ExternalStateProjection extends Projection<string, typeof StateSchema> {
-  onExternalState(state: ProjectState): void {
+  onExternalState(state: Project): void {
     void state;
   }
 }
 class MissingStateProjection extends Projection<string, typeof StateSchema> {
-  onExternalState(state: ProjectState): void {
+  onExternalState(state: Project): void {
     void state;
   }
 }
 class RemoteStateProjection extends Projection<string, typeof StateSchema> {
-  onExternalState(state: ProjectState): void {
+  onExternalState(state: Project): void {
     void state;
   }
 }
 class QueryStateAggregate extends Aggregate<string, typeof SubscribedStateSchema> {}
 class QueryStateSubscriber extends Projection<string, typeof StateSchema> {
-  onExternalState(state: ProjectState): void {
+  onExternalState(state: Project): void {
     void state;
   }
 }
@@ -207,7 +208,7 @@ describe("Wave 13 ThirdPartyContext", () => {
             server.BoundedContext.singleTenant("MissingStateReceiver").add(MissingStateProjection),
           )
           .build(),
-      ).rejects.toThrow(/MissingStateReceiver.*ProjectState/u);
+      ).rejects.toThrow(/MissingStateReceiver.*Project/u);
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
       stateRegistry.clear();

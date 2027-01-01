@@ -266,6 +266,25 @@ it("excludes development-only package edges from the publication graph", () => {
   }
 });
 
+it("requires the split packages' declared extension surfaces", () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-split-surfaces-"));
+  try {
+    writeManifest(root, "packages/base", { name: "@spine-event-engine/base", exports: {} });
+    writeManifest(root, "packages/validation", {
+      name: "@spine-event-engine/validation",
+      exports: {},
+    });
+    expect(finalPublicSurfaceProblems(root)).toEqual(
+      expect.arrayContaining([
+        "@spine-event-engine/base must export ./spi/packed-type-prefix",
+        "@spine-event-engine/validation must export ./spi/schema-rules",
+      ]),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function writeManifest(root, directory, manifest) {
   mkdirSync(join(root, directory), { recursive: true });
   writeFileSync(join(root, directory, "package.json"), JSON.stringify(manifest));

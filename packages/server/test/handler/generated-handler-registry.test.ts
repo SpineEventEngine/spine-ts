@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -17,7 +17,8 @@ import { CommandSchema } from "@spine-event-engine/proto";
 import { describe, expect, it } from "vitest";
 // prettier-ignore
 import {
-  ProjectOverviewStateSchema as StateSchema,
+  ProjectOverviewSchema as StateSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ScheduleReviewSchema,
@@ -25,7 +26,7 @@ import {
 } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { ReviewStartedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import { ReviewRejectedSchema } from "../../test-fixtures/generated/handler-registry/rejections_pb.js";
-import { ReviewStateSchema } from "../../test-fixtures/generated/handler-registry/states_pb.js";
+import { ReviewSchema } from "../../test-fixtures/generated/handler-registry/states_pb.js";
 import {
   DraftSupportReplySchema,
   ReviewSupportReplySchema,
@@ -35,7 +36,7 @@ import {
   SupportTicketUpdatedSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
@@ -58,12 +59,12 @@ import type {
   StandaloneReceiverConstructor,
 } from "../../src/handler/generated-handler-registry.js";
 
-class Manager extends ProcessManager<string, typeof StateSchema> {
+class Manager extends ProcessManager<string, ReviewSchema> {
   substitute(command: Message<"spine.server.testing.StartReview">) {
     return command;
   }
 }
-class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   draft(): void {
     return;
   }
@@ -80,7 +81,7 @@ class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
     return;
   }
 }
-class AggregateReceiver extends Aggregate<string, typeof StateSchema> {
+class AggregateReceiver extends Aggregate<string, ProjectSchema> {
   substitute(command: Message<"spine.server.testing.StartReview">) {
     return command;
   }
@@ -130,7 +131,7 @@ function domainHandler(kind: GeneratedHandlerRecordInput["kind"]): GeneratedHand
     kind === "command-assignment" || kind === "command-substitution"
       ? StartReviewSchema
       : kind === "state-subscription"
-        ? ReviewStateSchema
+        ? ReviewSchema
         : ReviewStartedSchema;
   const returned =
     kind === "command-assignment" || kind === "event-reaction"
@@ -248,7 +249,7 @@ describe("generated handler registry ingestion", () => {
     ).not.toThrow();
   });
   it("keeps distinct Event receptor kinds on one Entity", () => {
-    class MixedManager extends ProcessManager<string, typeof StateSchema> {
+    class MixedManager extends ProcessManager<string, ReviewSchema> {
       react(): void {
         return;
       }
@@ -270,7 +271,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity",
             receiverType: MixedManager,
-            stateSchema: StateSchema,
+            stateSchema: ReviewSchema,
             handlers: [
               handler("event-reaction", "react"),
               handler("event-subscription", "subscribe"),
@@ -285,7 +286,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity",
             receiverType: MixedManager,
-            stateSchema: StateSchema,
+            stateSchema: ReviewSchema,
             handlers: [
               handler("event-subscription", "react"),
               handler("event-subscription", "subscribe"),
@@ -354,7 +355,7 @@ describe("generated handler registry ingestion", () => {
     const receiver = {
       receiverKind: "entity" as const,
       receiverType: SupportReplyAgent,
-      stateSchema: SupportReplyAgentStateSchema,
+      stateSchema: SupportReplyDraftSchema,
       handlers,
     };
 
@@ -401,7 +402,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity",
             receiverType: Manager,
-            stateSchema: StateSchema,
+            stateSchema: ReviewSchema,
             handlers: [
               {
                 ...substitution(),
@@ -423,7 +424,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity",
             receiverType: Manager,
-            stateSchema: StateSchema,
+            stateSchema: ReviewSchema,
             handlers: [
               {
                 ...substitution(),
@@ -480,7 +481,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity" as const,
             receiverType: Manager,
-            stateSchema: StateSchema,
+            stateSchema: ReviewSchema,
             handlers: [
               { ...substitution(), input: { ...substitution().input, schema: CommandSchema } },
             ],
@@ -626,7 +627,7 @@ describe("generated handler registry ingestion", () => {
     expect(
       standalone(Subscriber, {
         ...eventSubscription,
-        input: { ...eventSubscription.input, schema: ReviewStateSchema },
+        input: { ...eventSubscription.input, schema: ReviewSchema },
       }),
     ).toThrow(HandlerRegistryIngestionError);
     expect(
@@ -703,7 +704,7 @@ describe("generated handler registry ingestion", () => {
         {
           receiverKind: "entity" as const,
           receiverType: Manager,
-          stateSchema: StateSchema,
+          stateSchema: ReviewSchema,
           handlers: [substitution()],
         },
       ],
@@ -717,7 +718,7 @@ describe("generated handler registry ingestion", () => {
           {
             receiverKind: "entity" as const,
             receiverType: AggregateReceiver,
-            stateSchema: StateSchema,
+            stateSchema: ProjectSchema,
             handlers: [substitution()],
           },
         ],

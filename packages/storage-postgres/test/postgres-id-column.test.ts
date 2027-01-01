@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -19,7 +19,7 @@ import {
   defaultStringifierRegistry,
   KnownTypes,
   StringifierRegistry,
-} from "@spine-event-engine/core";
+} from "@spine-event-engine/base";
 import { EntityStateKeySchema } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { ColumnTypes } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
@@ -29,6 +29,25 @@ import { PostgresColumnMapping } from "../src/postgres/column-mapping.js";
 import { PostgresIdColumn } from "../src/postgres/id-column.js";
 
 describe("PostgresIdColumn", () => {
+  it("preserves unsigned ID ranges and enum numbers", () => {
+    const uint32 = new PostgresIdColumn<number>("uint32");
+    const uint64 = new PostgresIdColumn<bigint>("uint64");
+    const enumeration = new PostgresIdColumn<number>("enum");
+    expect(uint32.postgresType).toBe("BIGINT");
+    expect(uint32.read(uint32.value(0xffff_ffff))).toBe(0xffff_ffff);
+    expect(uint64.postgresType).toBe("NUMERIC(20,0)");
+    expect(uint64.read(uint64.value((1n << 64n) - 1n))).toBe((1n << 64n) - 1n);
+    expect(enumeration.read(enumeration.value(2))).toBe(2);
+    expect(() => uint32.value(2 ** 32)).toThrow();
+    expect(() => uint64.value(1n << 64n)).toThrow();
+    expect(() => uint64.read(Number((1n << 64n) - 1n))).toThrow(/imprecise/);
+  });
+
+  it("rejects an imprecise numeric read of an int64 ID", () => {
+    expect(() => new PostgresIdColumn<bigint>("int64").read(Number((1n << 53n) + 1n))).toThrow(
+      /imprecise/,
+    );
+  });
   it("binds a 32-byte identifier as binary data and reads it back exactly", () => {
     const column = new PostgresIdColumn<Uint8Array>("binary32");
     const id = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);

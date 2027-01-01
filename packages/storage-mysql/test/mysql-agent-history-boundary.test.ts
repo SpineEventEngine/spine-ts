@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -100,19 +100,6 @@ describe("MySQL Agent history native boundary", () => {
     return AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
   };
 
-  function storedRequest(row: ReturnType<typeof original>) {
-    return {
-      ID: Buffer.from(row.id),
-      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
-      agent_id: Buffer.from(scope.idText("ticket-a")),
-      entry_kind: 3,
-      record_id: Buffer.from("call-a"),
-      conversation_id: null,
-      when_seconds: "4",
-      when_nanos: 0,
-    };
-  }
-
   function append(connection: unknown, row = original()) {
     const table = { tableName: "history" };
     const columns = [
@@ -132,46 +119,23 @@ describe("MySQL Agent history native boundary", () => {
       undefined,
       { ...table, columns } as never,
     );
-    return records.appendImmutableRow(connection as never, row);
+    return records.writeMaterializedRow(connection as never, row);
   }
 
-  it.each([
-    ["agent_id", Buffer.from("another-ticket")],
-    ["entry_kind", 99],
-    ["record_id", Buffer.from("another-call")],
-    ["conversation_id", Buffer.from("unexpected")],
-    ["when_seconds", "5"],
-    ["when_nanos", 1],
-    ["bytes", Buffer.from("different")],
-  ])("rejects a duplicate with changed %s", async (field, changed) => {
-    const row = original();
-    const existing = { ...storedRequest(row), [field]: changed };
-    const execute = vi
-      .fn()
-      .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));
-    const query = vi.fn().mockResolvedValue([[existing], []]);
-    await expect(append({ query, execute }, row)).rejects.toThrow(/immutable.*conflict/i);
-    expect(query.mock.calls[0]?.[0]).toContain("LOCK IN SHARE MODE");
-  });
-
-  it("accepts an identical retry and rejects a missing original", async () => {
-    const row = original();
-    const existing = storedRequest(row);
-    const execute = vi
-      .fn()
-      .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));
-    const query = vi
-      .fn()
-      .mockResolvedValueOnce([[existing], []])
-      .mockResolvedValueOnce([[], []]);
-    await append({ query, execute }, row);
-    await expect(append({ query, execute }, row)).rejects.toThrow(/immutable.*conflict/i);
-  });
-
-  it("propagates a nonduplicate insert failure without an equality read", async () => {
-    const execute = vi.fn().mockRejectedValue(new Error("disconnected"));
+  it("replaces a repeated history ID and all projected ordering fields without a read", async () => {
+    const first = original();
+    const second = {
+      ...first,
+      columns: new Map(first.columns).set("when_seconds", 9n),
+    };
+    const execute = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
     const query = vi.fn();
-    await expect(append({ execute, query })).rejects.toThrow("disconnected");
+    await append({ execute, query }, first);
+    await append({ execute, query }, second);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0]?.[0]).toContain("ON DUPLICATE KEY UPDATE");
+    expect(execute.mock.calls[0]?.[0]).toContain("`when_seconds`=VALUES(`when_seconds`)");
+    expect(execute.mock.calls[1]?.[1]).toContain(9n);
     expect(query).not.toHaveBeenCalled();
   });
 
@@ -193,16 +157,18 @@ describe("MySQL Agent history native boundary", () => {
     history.close();
   });
 
-  it("prepares immutable history values once across a transaction retry", async () => {
-    const prepareImmutableRow = vi.fn((row: unknown) => ({ id: "row", row }));
-    const appendPreparedImmutableRow = vi.fn(() => Promise.resolve());
+  it("reuses prepared history values across a transaction retry", async () => {
+    const writeMaterializedRow = vi.fn((...args: unknown[]) => {
+      void args;
+      return Promise.resolve();
+    });
     const records = {
       tableName: "history",
-      prepareImmutableRow,
-      appendPreparedImmutableRow,
+      recordSpec: historySpec,
+      writeMaterializedRow,
       close: vi.fn(),
     };
-    const commit = vi.fn(async (_tables: unknown, work: (connection: unknown) => Promise<void>) => {
+    const commit = vi.fn(async (work: (connection: unknown) => Promise<void>) => {
       await work({});
       await work({});
     });
@@ -215,8 +181,8 @@ describe("MySQL Agent history native boundary", () => {
       () => Promise.resolve(),
     );
     await history.append("ticket-a", event("once", occurredAt(1n), true));
-    expect(prepareImmutableRow).toHaveBeenCalledOnce();
-    expect(appendPreparedImmutableRow).toHaveBeenCalledTimes(2);
+    expect(writeMaterializedRow).toHaveBeenCalledTimes(2);
+    expect(writeMaterializedRow.mock.calls[0]?.[1]).toBe(writeMaterializedRow.mock.calls[1]?.[1]);
     history.close();
   });
 

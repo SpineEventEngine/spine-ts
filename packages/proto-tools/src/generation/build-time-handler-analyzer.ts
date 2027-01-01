@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -2560,13 +2560,16 @@ const HandlerSources = Object.freeze({
     if (ts.isParenthesizedTypeNode(typeNode)) {
       return HandlerSources.schemaFromTypeQuery(typeNode.type, imports, walk);
     }
-    if (ts.isTypeReferenceNode(typeNode) && ts.isIdentifier(typeNode.typeName)) {
-      const alias = imports.localTypeAliases.get(typeNode.typeName.text);
-      return alias === undefined
-        ? undefined
-        : HandlerSources.resolveAlias(typeNode.typeName.text, alias, walk, (resolved) =>
+    if (ts.isTypeReferenceNode(typeNode)) {
+      const name = typeNode.typeName;
+      if (ts.isIdentifier(name)) {
+        const alias = imports.localTypeAliases.get(name.text);
+        if (alias !== undefined)
+          return HandlerSources.resolveAlias(name.text, alias, walk, (resolved) =>
             HandlerSources.schemaFromTypeQuery(resolved, imports, walk),
           );
+      }
+      return HandlerSources.schemaFromEntityName(name, imports, true);
     }
     if (!ts.isTypeQueryNode(typeNode)) {
       return undefined;
@@ -3100,18 +3103,35 @@ const HandlerSources = Object.freeze({
    *
    * @param imports The imports indexed for the current source.
    * @param name The symbol, class, or member name to resolve.
+   * @param requireTypeExport Whether a direct type reference needs a matching schema type.
    * @returns The generated schema reference, or undefined when unresolved.
    */
-  schemaFromEntityName(name: ts.EntityName, imports: ImportState): SchemaReference | undefined {
+  schemaFromEntityName(
+    name: ts.EntityName,
+    imports: ImportState,
+    requireTypeExport = false,
+  ): SchemaReference | undefined {
     if (ts.isIdentifier(name)) {
       const symbol = imports.generatedSymbols.get(name.text);
-      return symbol?.schemaValue !== true
+      if (symbol === undefined) return undefined;
+      const valid = requireTypeExport
+        ? symbol.exports.types.has(symbol.exportName) &&
+          symbol.exports.values.has(symbol.exportName) &&
+          symbol.exports.schemaRoles.get(symbol.exportName) === "state"
+        : symbol.schemaValue;
+      return !valid
         ? undefined
         : { moduleSpecifier: symbol.moduleSpecifier, exportName: symbol.exportName };
     }
     if (ts.isQualifiedName(name) && ts.isIdentifier(name.left)) {
       const namespace = imports.generatedNamespaces.get(name.left.text);
-      return namespace?.exports.values.has(name.right.text) !== true
+      if (namespace === undefined) return undefined;
+      const valid = requireTypeExport
+        ? namespace.exports.types.has(name.right.text) &&
+          namespace.exports.values.has(name.right.text) &&
+          namespace.exports.schemaRoles.get(name.right.text) === "state"
+        : namespace.exports.values.has(name.right.text);
+      return !valid
         ? undefined
         : { moduleSpecifier: namespace.moduleSpecifier, exportName: name.right.text };
     }

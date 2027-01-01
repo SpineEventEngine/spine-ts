@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -17,11 +17,14 @@ import {
   AnySchema,
   BoolValueSchema,
   BytesValueSchema,
+  EnumValueSchema,
   FieldMaskSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
   TimestampSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -32,7 +35,9 @@ import {
   type UnaryRequest,
   type UnaryResponse,
 } from "@connectrpc/connect";
-import { AnyPacker, Time, Validate } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
+import { Validate } from "@spine-event-engine/validation";
 import {
   AckSchema,
   ActorContextSchema,
@@ -91,11 +96,11 @@ import {
   type SubscriptionRetryPolicy,
 } from "../src/index.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectEnvelopeStateSchema,
-  ProjectProfileStateSchema,
-  ProjectStateSchema,
-  ProjectWorkflowStateSchema,
+  ProjectOverviewSchema,
+  ProjectEnvelopeSchema,
+  ProjectProfileViewSchema,
+  ProjectSchema,
+  ProjectWorkflowSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ProjectCreatedSchema,
@@ -103,6 +108,13 @@ import {
 } from "../../server/test-fixtures/generated/repository-routing/project_events_pb.js";
 import { CreateProjectSchema } from "../../server/test-fixtures/generated/repository-routing/project_commands_pb.js";
 import "../../server/test-fixtures/generated/proto-module.js";
+import {
+  DecimalProjectSchema,
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../core/test-fixtures/generated/identity_states_pb.js";
 import {
   GetProjectOverview_QuerySchema,
   GetProjectOverview_ResponseSchema,
@@ -119,11 +131,11 @@ import {
 } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 // prettier-ignore
 import {
-  RegisteredProjectStateSchema,
+  RegisteredProjectSchema,
 } from "../../server/test-fixtures/generated/repository-routing/project_states_pb.js";
 // prettier-ignore
 import {
-  ProjectOverviewStateQuery,
+  ProjectOverviewQuery,
 } from "../../server/test-fixtures/generated/entity-metadata/project_states_query.js";
 
 const browserFactories = vi.hoisted(() => ({
@@ -140,13 +152,13 @@ vi.mock("@connectrpc/connect-web", () => ({
 describe("Client", () => {
   it("infers Event and Entity identifiers from generated message schemas", () => {
     const eventTarget = event(ProjectCreatedSchema);
-    const stringState = state(ProjectOverviewStateSchema);
-    const messageState = state(RegisteredProjectStateSchema);
-    const anyState = state(ProjectEnvelopeStateSchema);
+    const stringState = state(ProjectOverviewSchema);
+    const messageState = state(RegisteredProjectSchema);
+    const anyState = state(ProjectEnvelopeSchema);
     expect(eventTarget.schemas[0]).toBe(ProjectCreatedSchema);
-    expect(stringState.schema).toBe(ProjectOverviewStateSchema);
-    expect(messageState.schema).toBe(RegisteredProjectStateSchema);
-    expect(anyState.schema).toBe(ProjectEnvelopeStateSchema);
+    expect(stringState.schema).toBe(ProjectOverviewSchema);
+    expect(messageState.schema).toBe(RegisteredProjectSchema);
+    expect(anyState.schema).toBe(ProjectEnvelopeSchema);
     expectTypeOf<Parameters<typeof eventTarget.byId>[0]>().toEqualTypeOf<EventId>();
     expectTypeOf<Parameters<typeof stringState.byId>[0]>().toEqualTypeOf<string>();
     expectTypeOf<Parameters<typeof messageState.byId>[0]>().toEqualTypeOf<ProjectId>();
@@ -157,11 +169,11 @@ describe("Client", () => {
     const calls: string[] = [];
     const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
     expect(() => event(ProjectCreatedSchema).byId(create(EventIdSchema))).toThrow(TypeError);
+    expect(() => event(ProjectCreatedSchema).where(eq(ProjectSchema.field.archived, true))).toThrow(
+      TypeError,
+    );
     expect(() =>
-      event(ProjectCreatedSchema).where(eq(ProjectStateSchema.field.archived, true)),
-    ).toThrow(TypeError);
-    expect(() =>
-      state(ProjectOverviewStateSchema).where(eq(ProjectCreatedSchema.field.name, "wrong schema")),
+      state(ProjectOverviewSchema).where(eq(ProjectCreatedSchema.field.name, "wrong schema")),
     ).toThrow(TypeError);
     expect(calls).toEqual([]);
     await client.close();
@@ -172,22 +184,22 @@ describe("Client", () => {
     const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
     const request = client.asGuest();
     for (const receptor of [
-      state(ProjectOverviewStateSchema)
-        .where(eq(ProjectOverviewStateSchema.field.priority, "seven"))
+      state(ProjectOverviewSchema)
+        .where(eq(ProjectOverviewSchema.field.priority, "seven"))
         .observe(() => undefined),
-      state(ProjectStateSchema)
-        .where(eq(ProjectStateSchema.field.archived, "false"))
+      state(ProjectSchema)
+        .where(eq(ProjectSchema.field.archived, "false"))
         .observe(() => undefined),
-      state(ProjectOverviewStateSchema)
-        .where(eq(ProjectOverviewStateSchema.field.name, 7))
+      state(ProjectOverviewSchema)
+        .where(eq(ProjectOverviewSchema.field.name, 7))
         .observe(() => undefined),
-      state(ProjectOverviewStateSchema)
-        .where(eq(ProjectOverviewStateSchema.field.priority, 7.5))
+      state(ProjectOverviewSchema)
+        .where(eq(ProjectOverviewSchema.field.priority, 7.5))
         .observe(() => undefined),
-      state(ProjectProfileStateSchema)
-        .where(eq(ProjectProfileStateSchema.field.fingerprint, "not bytes"))
+      state(ProjectProfileViewSchema)
+        .where(eq(ProjectProfileViewSchema.field.fingerprint, "not bytes"))
         .observe(() => undefined),
-      state(ProjectWorkflowStateSchema)
+      state(ProjectWorkflowSchema)
         .byId(42 as never)
         .observe(() => undefined),
     ]) {
@@ -195,15 +207,15 @@ describe("Client", () => {
     }
     await expect(
       request.createSubscription([
-        state(RegisteredProjectStateSchema)
+        state(RegisteredProjectSchema)
           .byId(create(UserIdSchema, { value: "wrong-id" }) as never)
           .observe(() => undefined),
       ]),
     ).rejects.toThrow(TypeError);
     await expect(
       request.createSubscription([
-        state(ProjectProfileStateSchema)
-          .where(eq(ProjectProfileStateSchema.field.tags, ["wrong-operator"]))
+        state(ProjectProfileViewSchema)
+          .where(eq(ProjectProfileViewSchema.field.tags, ["wrong-operator"]))
           .observe(() => undefined),
       ]),
     ).rejects.toThrow(TypeError);
@@ -215,8 +227,8 @@ describe("Client", () => {
     const calls: string[] = [];
     const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
     const request = client.asGuest();
-    const selected = state(ProjectStateSchema)
-      .where(eq(ProjectStateSchema.field.archived, false))
+    const selected = state(ProjectSchema)
+      .where(eq(ProjectSchema.field.archived, false))
       .observe(() => undefined)
       .onResynchronization(() => undefined);
     await expect(request.createSubscription([selected])).rejects.toThrow(
@@ -239,8 +251,8 @@ describe("Client", () => {
     const request = client.asGuest();
     for (const receptor of [
       event(ProjectCreatedSchema),
-      state(ProjectOverviewStateSchema).whenNoLongerMatching(() => undefined),
-      state(ProjectOverviewStateSchema).onResynchronization(() => undefined),
+      state(ProjectOverviewSchema).whenNoLongerMatching(() => undefined),
+      state(ProjectOverviewSchema).onResynchronization(() => undefined),
     ]) {
       await expect(request.createSubscription([receptor])).rejects.toThrow(/observe/);
       await expect(
@@ -464,7 +476,7 @@ describe("Client", () => {
     });
     const handle = await client.asGuest().createSubscription(
       [
-        state(ProjectOverviewStateSchema)
+        state(ProjectOverviewSchema)
           .observe(() => undefined)
           .whenNoLongerMatching(() => undefined),
       ],
@@ -472,8 +484,8 @@ describe("Client", () => {
     );
     await handle.activate();
     const malformed = AnyPacker.pack(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, { id: "id" }),
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "id" }),
     );
     malformed.value = new Uint8Array([0xff]);
     pending.resolve(
@@ -555,10 +567,7 @@ describe("Client", () => {
           create(EntityStateUpdateSchema, {
             kind: {
               case: "state",
-              value: AnyPacker.pack(
-                ProjectStateSchema,
-                create(ProjectStateSchema, { id: "wrong" }),
-              ),
+              value: AnyPacker.pack(ProjectSchema, create(ProjectSchema, { id: "wrong" })),
             },
           }),
         ),
@@ -623,7 +632,7 @@ describe("Client", () => {
     const receptor =
       kind === "event"
         ? event(ProjectCreatedSchema).observe(delivered)
-        : state(ProjectOverviewStateSchema).observe(delivered).whenNoLongerMatching(delivered);
+        : state(ProjectOverviewSchema).observe(delivered).whenNoLongerMatching(delivered);
     const handle = await client.asGuest().createSubscription([receptor], {
       onStreamingError: streaming,
       onConsumingError: consuming,
@@ -794,7 +803,7 @@ describe("Client", () => {
     const handle = await scope.createSubscription(
       [
         event(ProjectCreatedSchema).observe(() => undefined),
-        state(ProjectOverviewStateSchema)
+        state(ProjectOverviewSchema)
           .byId("project-1")
           .observe(() => {
             throw new Error("state failed");
@@ -833,8 +842,8 @@ describe("Client", () => {
                 kind: {
                   case: "state",
                   value: AnyPacker.pack(
-                    ProjectOverviewStateSchema,
-                    create(ProjectOverviewStateSchema, { id: "project-1", name: "Current" }),
+                    ProjectOverviewSchema,
+                    create(ProjectOverviewSchema, { id: "project-1", name: "Current" }),
                   ),
                 },
               }),
@@ -857,6 +866,84 @@ describe("Client", () => {
       expect(removed).toEqual(["project-1"]);
     });
     expect(errors).toEqual(["state failed", "removal failed"]);
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("decodes wrapper, decimal, and enum removals to generated state ID values", async () => {
+    let wire: Subscription | undefined;
+    const pending = Array.from({ length: 4 }, () => Promise.withResolvers<SubscriptionUpdate>());
+    const removed: unknown[] = [];
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "typed-ids" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () =>
+          (async function* () {
+            for (const next of pending) yield await next.promise;
+            await new Promise<never>(() => undefined);
+          })(),
+      ),
+    });
+    const high32 = 0xffff_ffff;
+    const high64 = (1n << 64n) - 1n;
+    const handle = await client.asGuest().createSubscription([
+      state(UInt32WrappedProjectSchema)
+        .byId(high32)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+      state(UInt64WrappedProjectSchema)
+        .byId(high64)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+      state(DecimalProjectSchema)
+        .byId(String(high64))
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+      state(PhaseProjectSchema)
+        .byId(ProjectPhase.REVIEWING)
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
+    ]);
+    await handle.activate();
+    const ids = [
+      AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: high32 })),
+      AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: high64 })),
+      AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: high64 })),
+      AnyPacker.pack(EnumValueSchema, create(EnumValueSchema, { name: "REVIEWING", number: 2 })),
+    ];
+    for (const [index, next] of pending.entries()) {
+      next.resolve(
+        create(SubscriptionUpdateSchema, {
+          subscription: requireValue(wire, "typed ID wire"),
+          targetIndex: index,
+          update: {
+            case: "entityUpdates",
+            value: create(EntityUpdatesSchema, {
+              update: [{ id: ids[index], kind: { case: "noLongerMatching", value: true } }],
+            }),
+          },
+        }),
+      );
+    }
+    await vi.waitFor(() => {
+      expect(removed).toEqual([high32, high64, String(high64), ProjectPhase.REVIEWING]);
+    });
     await handle.cancel();
     await client.close();
   });
@@ -887,7 +974,7 @@ describe("Client", () => {
     });
     const handle = await client.asGuest().createSubscription(
       [
-        state(ProjectEnvelopeStateSchema)
+        state(ProjectEnvelopeSchema)
           .observe(() => undefined)
           .whenNoLongerMatching((id) => {
             removed.push(id);
@@ -949,13 +1036,13 @@ describe("Client", () => {
   it.each([
     [
       "message",
-      RegisteredProjectStateSchema,
+      RegisteredProjectSchema,
       AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "typed-removed" })),
       create(ProjectIdSchema, { value: "typed-removed" }),
     ],
     [
       "int64",
-      ProjectWorkflowStateSchema,
+      ProjectWorkflowSchema,
       AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: 42n })),
       42n,
     ],
@@ -1050,7 +1137,7 @@ describe("Client", () => {
       create(CreateProjectSchema, { id: "mixed-post", name: "Mixed" }),
       [
         event(ProjectCreatedSchema).observe(() => undefined),
-        state(ProjectOverviewStateSchema).observe(() => undefined),
+        state(ProjectOverviewSchema).observe(() => undefined),
       ],
       {},
     );
@@ -1094,8 +1181,8 @@ describe("Client", () => {
     const topics: Topic[] = [];
     const client = Client.usingTransport({ transport: groupedTransport([], topics) });
     const handle = await client.asGuest().createSubscription([
-      state(ProjectOverviewStateSchema)
-        .where(eq(ProjectOverviewStateSchema.field.priority, 7))
+      state(ProjectOverviewSchema)
+        .where(eq(ProjectOverviewSchema.field.priority, 7))
         .observe(() => undefined),
     ]);
     await handle.activate();
@@ -1115,11 +1202,11 @@ describe("Client", () => {
     const client = Client.usingTransport({ transport: groupedTransport([], topics) });
     const projectId = create(ProjectIdSchema, { value: "typed-project" });
     const handle = await client.asGuest().createSubscription([
-      state(RegisteredProjectStateSchema)
+      state(RegisteredProjectSchema)
         .byId(projectId)
         .observe(() => undefined),
-      state(ProjectStateSchema)
-        .where(eq(ProjectStateSchema.field.archived, false))
+      state(ProjectSchema)
+        .where(eq(ProjectSchema.field.archived, false))
         .observe(() => undefined),
     ]);
     projectId.value = "changed-after-acquisition";
@@ -1148,10 +1235,10 @@ describe("Client", () => {
     const client = Client.usingTransport({ transport: groupedTransport([], topics) });
     const fingerprint = new Uint8Array([0, 7, 255]);
     const handle = await client.asGuest().createSubscription([
-      state(ProjectProfileStateSchema)
-        .where(eq(ProjectProfileStateSchema.field.fingerprint, fingerprint))
+      state(ProjectProfileViewSchema)
+        .where(eq(ProjectProfileViewSchema.field.fingerprint, fingerprint))
         .observe(() => undefined),
-      state(ProjectWorkflowStateSchema)
+      state(ProjectWorkflowSchema)
         .byId(42n)
         .observe(() => undefined),
     ]);
@@ -1387,8 +1474,8 @@ describe("Client", () => {
               message: [
                 create(EntityStateWithVersionSchema, {
                   state: AnyPacker.pack(
-                    ProjectOverviewStateSchema,
-                    create(ProjectOverviewStateSchema, {
+                    ProjectOverviewSchema,
+                    create(ProjectOverviewSchema, {
                       id: "recovered",
                       name: "Recovered",
                     }),
@@ -1415,7 +1502,7 @@ describe("Client", () => {
     );
     const scope = client.asGuest();
     const rows: string[][] = [];
-    const selected = state(ProjectOverviewStateSchema)
+    const selected = state(ProjectOverviewSchema)
       .observe(() => undefined)
       .onResynchronization((states) => {
         rows.push(states.map((state) => state.name));
@@ -1424,7 +1511,7 @@ describe("Client", () => {
       event(ProjectCreatedSchema).observe(() => undefined),
       selected,
     ]);
-    selected.where(eq(ProjectOverviewStateSchema.field.name, "late change"));
+    selected.where(eq(ProjectOverviewSchema.field.name, "late change"));
     selected.onResynchronization(() => {
       rows.push(["late callback"]);
     });
@@ -1481,10 +1568,10 @@ describe("Client", () => {
     const handle = await client.asGuest().createSubscription(
       [
         event(ProjectCreatedSchema).observe(() => undefined),
-        state(ProjectStateSchema)
-          .where(eq(ProjectStateSchema.field.archived, false))
+        state(ProjectSchema)
+          .where(eq(ProjectSchema.field.archived, false))
           .observe(() => undefined),
-        state(ProjectOverviewStateSchema)
+        state(ProjectOverviewSchema)
           .observe(() => undefined)
           .onResynchronization(() => {
             throw new Error("recovery callback failed");
@@ -1549,8 +1636,8 @@ describe("Client", () => {
     );
     const handle = await client.asGuest().createSubscription([
       event(ProjectCreatedSchema).observe(() => undefined),
-      state(ProjectStateSchema)
-        .where(eq(ProjectStateSchema.field.archived, false))
+      state(ProjectSchema)
+        .where(eq(ProjectSchema.field.archived, false))
         .observe(() => undefined),
     ]);
     const listening = (async () => {
@@ -1620,7 +1707,7 @@ describe("Client", () => {
     const scope = client.asGuest();
     const handle = await scope.createSubscription(
       [
-        state(ProjectOverviewStateSchema)
+        state(ProjectOverviewSchema)
           .observe(() => {
             callbacks.push("state-a");
           })
@@ -1630,7 +1717,7 @@ describe("Client", () => {
         event(ProjectCreatedSchema).observe(() => {
           callbacks.push("event");
         }),
-        state(ProjectStateSchema)
+        state(ProjectSchema)
           .observe(() => {
             callbacks.push("state-b");
           })
@@ -1683,8 +1770,8 @@ describe("Client", () => {
                           create(ProjectCreatedSchema, { id: "wrong" }),
                         )
                       : AnyPacker.pack(
-                          ProjectOverviewStateSchema,
-                          create(ProjectOverviewStateSchema, { id: "first" }),
+                          ProjectOverviewSchema,
+                          create(ProjectOverviewSchema, { id: "first" }),
                         ),
                 }),
               ],
@@ -1708,12 +1795,12 @@ describe("Client", () => {
     const scope = client.asGuest();
     const handle = await scope.createSubscription(
       [
-        state(ProjectOverviewStateSchema)
+        state(ProjectOverviewSchema)
           .observe(() => undefined)
           .onResynchronization(() => {
             callbacks.push("first");
           }),
-        state(ProjectStateSchema)
+        state(ProjectSchema)
           .observe(() => undefined)
           .onResynchronization(() => {
             callbacks.push("second");
@@ -1773,7 +1860,7 @@ describe("Client", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "entity-recovery" }),
             target: create(TargetSchema, {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
             context: create(ActorContextSchema),
@@ -3196,7 +3283,7 @@ describe("Client", () => {
     let queryFactoryCalls = 0;
     let builtQuery: Message | undefined;
     const target = create(TargetSchema, {
-      type: "type.googleapis.com/entity_metadata.ProjectOverviewState",
+      type: "type.googleapis.com/entity_metadata.ProjectOverview",
       criterion: { case: "includeAll", value: true },
     });
     const entityTopic = create(TopicSchema, {
@@ -3229,8 +3316,8 @@ describe("Client", () => {
                   message: [
                     create(EntityStateWithVersionSchema, {
                       state: AnyPacker.pack(
-                        ProjectOverviewStateSchema,
-                        create(ProjectOverviewStateSchema, {
+                        ProjectOverviewSchema,
+                        create(ProjectOverviewSchema, {
                           id: "task-1",
                           name: "Complete",
                           priority: 7,
@@ -3318,8 +3405,8 @@ describe("Client", () => {
     if (!resynchronization.done && resynchronization.value.kind === "resynchronization") {
       const recovered = resynchronization.value.response.message[0]?.state;
       if (recovered === undefined) throw new Error("Expected recovered Entity state.");
-      expect(AnyPacker.tryUnpack(recovered, ProjectOverviewStateSchema)).toEqual(
-        create(ProjectOverviewStateSchema, {
+      expect(AnyPacker.tryUnpack(recovered, ProjectOverviewSchema)).toEqual(
+        create(ProjectOverviewSchema, {
           id: "task-1",
           name: "Complete",
           priority: 7,
@@ -3342,7 +3429,7 @@ describe("Client", () => {
     "delivers a large reconnect snapshot %s",
     async (deliveryMode) => {
       const target = create(TargetSchema, {
-        type: "type.googleapis.com/entity_metadata.ProjectOverviewState",
+        type: "type.googleapis.com/entity_metadata.ProjectOverview",
         criterion: { case: "includeAll", value: true },
       });
       const response = create(QueryResponseSchema, {
@@ -3352,8 +3439,8 @@ describe("Client", () => {
         message: [
           create(EntityStateWithVersionSchema, {
             state: AnyPacker.pack(
-              ProjectOverviewStateSchema,
-              create(ProjectOverviewStateSchema, { id: "large", name: "x".repeat(1_100_000) }),
+              ProjectOverviewSchema,
+              create(ProjectOverviewSchema, { id: "large", name: "x".repeat(1_100_000) }),
             ),
           }),
         ],
@@ -3617,7 +3704,7 @@ describe("Client", () => {
     let streams = 0;
     let reads = 0;
     const target = create(TargetSchema, {
-      type: ProjectOverviewStateSchema.typeName,
+      type: ProjectOverviewSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const client = Client.usingTransport(
@@ -4111,7 +4198,7 @@ describe("Client", () => {
       },
     ]);
     const target = create(TargetSchema, {
-      type: ProjectOverviewStateSchema.typeName,
+      type: ProjectOverviewSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const topic = create(TopicSchema, {
@@ -6515,8 +6602,8 @@ describe("Client", () => {
       create(GetProjectOverview_ResponseSchema, { project: { id: "project-1" } }),
     );
     const wrong = AnyPacker.pack(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, { id: "project-1" }),
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1" }),
     );
     for (const [messages, expected] of [
       [[], undefined],
@@ -6546,7 +6633,7 @@ describe("Client", () => {
 
   function rejectUnpairedAppQueryAtCompileTime(request: ReturnType<Client["asGuest"]>): void {
     // @ts-expect-error Entity state has no generated App Query response association.
-    void request.query(create(ProjectOverviewStateSchema));
+    void request.query(create(ProjectOverviewSchema));
   }
 
   it("rejects an application response without its required Response status", async () => {
@@ -6578,7 +6665,7 @@ describe("Client", () => {
   void rejectMutableResultAtCompileTime;
 
   it("reuses one generated query in concurrent tenant-scoped sends", async () => {
-    const shared = ProjectOverviewStateQuery.create().name().is("ready").build();
+    const shared = ProjectOverviewQuery.create().name().is("ready").build();
     const seen: { readonly tenant: string | undefined; readonly actor: string | undefined }[] = [];
     const clientFor = (tenant: string) =>
       Client.usingTransport(
@@ -6617,7 +6704,7 @@ describe("Client", () => {
   });
 
   it("reuses one authoritative generated query across subscription tenants", async () => {
-    const shared = ProjectOverviewStateQuery.create().build();
+    const shared = ProjectOverviewQuery.create().build();
     const seen: Query[] = [];
     const attempts = new Map<string, { subscribes: number; streams: number }>();
     const clientFor = (tenant: string) => {
@@ -6647,8 +6734,8 @@ describe("Client", () => {
                 message: [
                   create(EntityStateWithVersionSchema, {
                     state: AnyPacker.pack(
-                      ProjectOverviewStateSchema,
-                      create(ProjectOverviewStateSchema, {
+                      ProjectOverviewSchema,
+                      create(ProjectOverviewSchema, {
                         id: tenant,
                         name: `recovered-${tenant}`,
                         priority: 7,
@@ -6675,8 +6762,8 @@ describe("Client", () => {
                           kind: {
                             case: "state",
                             value: AnyPacker.pack(
-                              ProjectOverviewStateSchema,
-                              create(ProjectOverviewStateSchema, {
+                              ProjectOverviewSchema,
+                              create(ProjectOverviewSchema, {
                                 id: tenant,
                                 name: `live-${tenant}`,
                                 priority: 8,
@@ -6737,8 +6824,8 @@ describe("Client", () => {
           throw new Error(`Expected ${tenant} resynchronization`);
         const state = recovered.value.response.message[0]?.state;
         if (state === undefined) throw new Error(`Missing ${tenant} recovered state`);
-        expect(AnyPacker.tryUnpack(state, ProjectOverviewStateSchema)).toEqual(
-          create(ProjectOverviewStateSchema, {
+        expect(AnyPacker.tryUnpack(state, ProjectOverviewSchema)).toEqual(
+          create(ProjectOverviewSchema, {
             id: tenant,
             name: `recovered-${tenant}`,
             priority: 7,
@@ -6753,8 +6840,8 @@ describe("Client", () => {
           throw new Error(`Expected ${tenant} live Entity update`);
         const liveState = live.value.update.update.value.update[0]?.kind;
         if (liveState?.case !== "state") throw new Error(`Missing ${tenant} live state`);
-        expect(AnyPacker.tryUnpack(liveState.value, ProjectOverviewStateSchema)).toEqual(
-          create(ProjectOverviewStateSchema, { id: tenant, name: `live-${tenant}`, priority: 8 }),
+        expect(AnyPacker.tryUnpack(liveState.value, ProjectOverviewSchema)).toEqual(
+          create(ProjectOverviewSchema, { id: tenant, name: `live-${tenant}`, priority: 8 }),
         );
         expect(attempts.get(tenant)).toEqual({ subscribes: 2, streams: 2 });
       }
@@ -6820,7 +6907,7 @@ describe("Client", () => {
   it("accepts normalized subscription types and prefix-independent packed IDs", async () => {
     const id = AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "project-1" }));
     const target = create(TargetSchema, {
-      type: `other/${RegisteredProjectStateSchema.typeName}`,
+      type: `other/${RegisteredProjectSchema.typeName}`,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -6840,7 +6927,7 @@ describe("Client", () => {
             subscribes++;
             const accepted = create(TopicSchema, input as Topic);
             const acceptedTarget = requireValue(accepted.target[0], "accepted target");
-            acceptedTarget.type = RegisteredProjectStateSchema.typeName;
+            acceptedTarget.type = RegisteredProjectSchema.typeName;
             const packed = acceptedTarget.criterion;
             if (packed.case !== "filters") throw new Error("Expected ID filters.");
             requireValue(packed.value.idFilter?.id[0], "accepted ID").typeUrl =
@@ -6874,7 +6961,7 @@ describe("Client", () => {
         create(QuerySchema, {
           target: create(TargetSchema, {
             ...target,
-            type: RegisteredProjectStateSchema.typeName,
+            type: RegisteredProjectSchema.typeName,
             criterion: {
               case: "filters",
               value: create(TargetFiltersSchema, {

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,8 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, type AppQueryResponseFor } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { type AppQueryResponseFor } from "@spine-event-engine/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import {

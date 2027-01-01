@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { deliveryPortAccess } from "./delivery-port-access.js";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { clone, create } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { randomUUID } from "node:crypto";
@@ -257,7 +257,6 @@ export interface DeliveryFailure {
  */
 interface ActiveDeliveryRun {
   completed: Promise<DeliveryRun>;
-  readonly shared: boolean;
   drain?: DeliveryDrain;
   releaseFailure?: unknown;
 }
@@ -980,7 +979,8 @@ export class Delivery {
    */
   #startShared(shard: ShardIndex, options: DeliveryDrainOptions): Promise<DeliveryRun> {
     const key = shard.key();
-    if (this.#startupDraining && !this.#hasPending(key)) return Promise.resolve(result("STOPPED"));
+    if (this.#closing || (this.#startupDraining && !this.#hasPending(key)))
+      return Promise.resolve(result("STOPPED"));
     const active = this.#activeDirect.get(key);
     if (active !== undefined) {
       active.wake();
@@ -995,8 +995,8 @@ export class Delivery {
         else if (!drain.wake()) this.#pendingDirectWake.add(key);
       },
     });
-    const completed = this.#trackDrain(shard, options, true);
-    void completed.then(reservation.resolve, reservation.reject);
+    // Keep the reservation and the physical run on one promise. Register the
+    // successor before whenIdle can observe a gap between the two runs.
     void reservation.promise
       .finally(() => {
         this.#activeDirect.delete(key);
@@ -1009,6 +1009,7 @@ export class Delivery {
           this.#observeBackground(this.#startDirect(shard), shard);
       })
       .catch(() => undefined);
+    this.#trackDrain(shard, options, reservation);
     return reservation.promise;
   }
 
@@ -1120,18 +1121,14 @@ export class Delivery {
    * Tracks one complete physical drain before opening its shard session.
    * @param shard Selected shard.
    * @param options Complete drain callbacks.
-   * @param shared Whether the run serves the shared delivery route.
-   * @returns Completion after shard release.
+   * @param completion Completion shared with callers waiting for this shard.
    */
   #trackDrain(
     shard: ShardIndex,
     options: DeliveryDrainOptions,
-    shared: boolean,
-  ): Promise<DeliveryRun> {
-    if (this.#closing || (this.#startupDraining && (!shared || !this.#hasPending(shard.key()))))
-      return Promise.resolve(result("STOPPED"));
-    const completion = Promise.withResolvers<DeliveryRun>();
-    const active: ActiveDeliveryRun = { completed: completion.promise, shared };
+    completion: PromiseWithResolvers<DeliveryRun>,
+  ): void {
+    const active: ActiveDeliveryRun = { completed: completion.promise };
     this.#activeRuns.add(active);
     if (this.#startupDraining) this.#closingRuns?.push(active);
     void this.#drainAdmitted(shard, options, active).then((run) => {
@@ -1140,7 +1137,6 @@ export class Delivery {
       else completion.resolve(run);
     }, completion.reject);
     void active.completed.finally(() => this.#activeRuns.delete(active)).catch(() => undefined);
-    return active.completed;
   }
 
   /**
@@ -1315,17 +1311,14 @@ export class Delivery {
       registryShutdown: this.#closeLookups.signal,
     });
     active.drain = drain;
-    if (active.shared) {
-      this.#directDrains.set(shard.key(), drain);
-      if (this.#pendingDirectWake.delete(shard.key())) drain.wake();
-    }
+    this.#directDrains.set(shard.key(), drain);
+    if (this.#pendingDirectWake.delete(shard.key())) drain.wake();
     const completed = drain.run().finally(() => {
       active.releaseFailure = drain.releaseFailure;
     });
     void completed
       .finally(() => {
-        if (active.shared && this.#directDrains.get(shard.key()) === drain)
-          this.#directDrains.delete(shard.key());
+        if (this.#directDrains.get(shard.key()) === drain) this.#directDrains.delete(shard.key());
       })
       .catch(() => undefined);
     return completed;

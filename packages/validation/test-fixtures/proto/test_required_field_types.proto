@@ -1,0 +1,254 @@
+/*
+ * Copyright 2027, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+/*
+ * Copyright 2026, TeamDev. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Redistribution and use in source and/or binary forms, with or without
+ * modification, must retain the above copyright notice and the following
+ * disclaimer.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+syntax = "proto3";
+
+package spine.validation.testing.requiredfield_suite;
+
+import "spine/options.proto";
+
+// Fixture `UserIdentifier` exercises `(require)`.
+message UserIdentifier {
+  option (require).fields = "id | email";
+
+  // Supplies the first alternative required identifier.
+  string id = 1;
+
+  // Supplies the second alternative required identifier.
+  string email = 2;
+}
+
+// Fixture `ContactInfo` exercises `(require)`.
+message ContactInfo {
+  option (require).fields = "phone & country_code";
+
+  // Supplies the required phone conjunct.
+  string phone = 1;
+
+  // Supplies the required country-code conjunct.
+  string country_code = 2;
+}
+
+// Fixture `PersonName` exercises `(require)`.
+message PersonName {
+  option (require).fields = "given_name | honorific_prefix & family_name";
+
+  // Supplies the prefix operand in the secondary name group.
+  string honorific_prefix = 1;
+
+  // Supplies the standalone given-name alternative.
+  string given_name = 2;
+
+  // Supplies an unconstrained middle-name control.
+  string middle_name = 3;
+
+  // Supplies the family-name operand paired with the prefix.
+  string family_name = 4;
+
+  // Supplies an unconstrained honorific-suffix control.
+  string honorific_suffix = 5;
+}
+
+// Fixture `PaymentMethod` exercises `(require)`.
+message PaymentMethod {
+  option (require).fields = "credit_card | bank_account | paypal_email";
+
+  // Supplies the credit-card alternative.
+  string credit_card = 1;
+
+  // Supplies the bank-account alternative.
+  string bank_account = 2;
+
+  // Supplies the PayPal-email alternative.
+  string paypal_email = 3;
+}
+
+// Fixture `ShippingAddress` exercises `(require)`.
+message ShippingAddress {
+  option (require).fields = "street & city & postal_code & country";
+
+  // Supplies the required street operand.
+  string street = 1;
+
+  // Supplies the required city operand.
+  string city = 2;
+
+  // Supplies the required postal-code operand.
+  string postal_code = 3;
+
+  // Supplies the required country operand.
+  string country = 4;
+
+  // Supplies an optional state control outside the required group.
+  string state = 5;
+}
+
+// Fixture `AccountCreation` exercises `(require)`.
+message AccountCreation {
+  option (require).fields = "username & password | oauth_token";
+
+  // Supplies the username conjunct in the credential alternative.
+  string username = 1;
+
+  // Supplies the password conjunct in the credential alternative.
+  string password = 2;
+
+  // Supplies the OAuth-token alternative.
+  string oauth_token = 3;
+}
+
+// Provides controls omitted from every `(require)` expression.
+message OptionalData {
+  // Supplies the first unconstrained optional control.
+  string field1 = 1;
+
+  // Supplies the second unconstrained optional control.
+  string field2 = 2;
+
+  // Supplies the numeric unconstrained optional control.
+  int32 field3 = 3;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "number"`.
+message InvalidRequireDirectNumeric {
+  option (require).fields = "number";
+
+  // Is the unsupported numeric operand named by `(require).fields`.
+  int32 number = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "(name)"`.
+message InvalidRequireParentheses {
+  option (require).fields = "(name)";
+
+  // Is the operand wrapped by the unsupported parenthesized expression.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "missing"`.
+message InvalidRequireUnknown {
+  option (require).fields = "missing";
+
+  // Provides the available field while `missing` remains unresolved.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "name && other"`.
+message InvalidRequireGrammar {
+  option (require).fields = "name && other";
+
+  // Supplies the left operand around the invalid doubled ampersand.
+  string name = 1;
+
+  // Supplies the right operand around the invalid doubled ampersand.
+  string other = 2;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "enabled"`.
+message InvalidRequireBoolean {
+  option (require).fields = "enabled";
+
+  // Is the unsupported boolean operand named by `(require).fields`.
+  bool enabled = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = ""`.
+message InvalidRequireEmpty {
+  option (require).fields = "";
+
+  // Names the field omitted by the empty `(require).fields` expression.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "|name"`.
+message InvalidRequireLeadingPipe {
+  option (require).fields = "|name";
+
+  // Names the operand after the leading pipe in `(require).fields`.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "&name"`.
+message InvalidRequireLeadingAnd {
+  option (require).fields = "&name";
+
+  // Names the operand after the leading ampersand in `(require).fields`.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "name|"`.
+message InvalidRequireTrailingPipe {
+  option (require).fields = "name|";
+
+  // Names the operand before the trailing pipe in `(require).fields`.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "name&"`.
+message InvalidRequireTrailingAnd {
+  option (require).fields = "name&";
+
+  // Names the operand before the trailing ampersand in `(require).fields`.
+  string name = 1;
+}
+
+// Deliberately tests invalid configuration `(require).fields = "name||other"`.
+message InvalidRequireEmptyGroup {
+  option (require).fields = "name||other";
+
+  // Names the operand before the empty disjunction group.
+  string name = 1;
+
+  // Names the operand after the empty disjunction group.
+  string other = 2;
+}
+
+// Fixture `RequireOneof` exercises `(require)`.
+message RequireOneof {
+  option (require).fields = "selection";
+
+  // Selects the `selection` alternative for this fixture.
+  oneof selection {
+    // Supplies the numeric member of the required oneof selection.
+    int32 numeric_value = 1;
+
+    // Supplies the boolean member of the required oneof selection.
+    bool boolean_value = 2;
+  }
+}

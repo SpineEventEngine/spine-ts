@@ -313,7 +313,7 @@ An Agent can read its recorded interactions and emitted domain Events through
 its repository. See the [Agent execution reference](REFERENCE.md#agent-execution)
 for history methods, paging, and live execution behavior.
 
-Declare the Agent ID and state in Proto, with `option (entity).kind = ENTITY;`
+Declare the Agent ID and state in Proto, with `option (entity).kind = AGENT;`
 on the state. The [Support example](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/README.md) includes
 complete [domain Protos](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/proto/spine/examples/support/states.proto),
 [a model definition](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/src/model.ts), and
@@ -332,7 +332,7 @@ import { equals } from "@bufbuild/protobuf";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import { Agent, Command } from "@spine-event-engine/server";
 import type { DraftSupportReply } from "../generated/spine/examples/support/commands_pb.js";
-import { SupportDraftStateSchema } from "../generated/spine/examples/support/states_pb.js";
+import { SupportDraftSchema } from "../generated/spine/examples/support/states_pb.js";
 import { SupportRequestSchema, type SupportTicketId } from
     "../generated/spine/examples/support/types_pb.js";
 import { draftSupportReply } from "./model.js";
@@ -340,7 +340,7 @@ import { draftSupportReply } from "./model.js";
 /**
  * Prepares reviewable support replies for a ticket.
  */
-class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
+export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
     /**
      * Prepares one model Command from the support request.
      *
@@ -404,6 +404,53 @@ reconnect or a possible gap. Configure a storage provider for durable
 application state and generated repository assembly; in-memory choices are
 for local development and tests.
 
+## Event Store
+
+`boundedContext.eventBus().eventStore()` returns the Event Store for that
+Bounded Context. The default in-memory store loses its contents on restart.
+A persistent storage adapter retains them. `append(event)` stores an Event without
+dispatching it. Use `boundedContext.eventBus().post(event)` when recipients
+should handle it. `appendAll(events)` stores a batch for one tenant; an empty
+batch does nothing. A later write with the same Event ID replaces the stored
+record. `read(query, observer)` accepts an `EventStreamQuery` with optional
+time bounds, filters, and limit, and calls `observer.onCompleted()` after a
+successful read. A multitenant read requires an explicitly selected tenant.
+
+For example, the following code reads the Events for tenant `north` in
+the `Tasks` Bounded Context. Pass the same storage factory the server uses.
+This example opens a separate reader and closes it after the read. The
+Event Store returned by `eventBus().eventStore()` is closed by the server.
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { EventStreamQuerySchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
+import { EventStore, type StorageFactory } from "@spine-event-engine/storage";
+
+declare const factory: StorageFactory;
+
+const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "north" } });
+const reader = new EventStore({ name: "Tasks", multitenant: true, tenantId }, factory);
+const events: Event[] = [];
+
+try {
+  await reader.read(create(EventStreamQuerySchema), {
+    onNext(event) {
+      events.push(event);
+    },
+
+    onCompleted() {},
+  });
+} finally {
+  await reader.close();
+}
+```
+
+The limit applies to records in chronological order after the time and
+Event type filters. The Event Store then checks the producer ID and message
+fields of those records. Suppose two `TaskRenamed` Events came from A and B,
+in that order. With producer ID B and a limit of 1, the observer receives
+no Events. Only A was read. Without that limit it receives B.
+
 ## Entity identifiers
 
 An Entity ID can be a primitive value or a complete generated Protobuf message.
@@ -444,6 +491,21 @@ Without a custom route, Command routing uses the Command's declared first
 field. Event routing uses a compatible producer ID when available and otherwise
 uses the Event's declared first field. State-update routing selects the first
 state field compatible with the Entity ID.
+
+An enum producer ID includes a member name and number, but two enums can
+both declare `REVIEWING = 2`. The repository uses the first Event field
+if it declares the target enum. A missing producer ID or a signed value
+outside the target range uses the same fallback. A custom route is necessary
+if neither source identifies the target.
+
+For example, a Command addresses task A. Even if its stored state says B,
+the handler sees A in both `this.id` and the state ID field. If the handler
+sets that field to B and changes the title, the repository saves the new
+title under A and leaves task B untouched. A query returns the stored state
+as written. It never repairs an inconsistent record.
+
+An edit to the ID alone leaves the state and Version unchanged. Emitting
+a domain Event advances the Version even if the state fields stay the same.
 
 ## Browser gateway setup
 

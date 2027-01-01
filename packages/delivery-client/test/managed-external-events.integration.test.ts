@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -23,7 +23,8 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import { connectNodeAdapter, createGrpcTransport } from "@connectrpc/connect-node";
-import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   AdminService,
   InboxService,
@@ -40,7 +41,7 @@ import {
   TopicSchema,
 } from "@spine-event-engine/proto/client";
 import { CreateProjectSchema } from "@spine-event-engine/server-test-fixtures/entity/project_commands_pb.js";
-import { ProjectOverviewStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
+import { ProjectOverviewSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import { DeliveryAssembly } from "@spine-event-engine/delivery-server/testing";
 import { SignalMetadata, UniformAcrossAllShards } from "@spine-event-engine/server";
 import { afterEach, expect, it } from "vitest";
@@ -145,7 +146,7 @@ it(
 
     const shard = UniformAcrossAllShards.forNumber(2).shardFor(
       Identifiers.pack("string", "t0210-third-party"),
-      ProjectOverviewStateSchema.typeName,
+      ProjectOverviewSchema.typeName,
     );
     const rawClient = DeliveryClient.connectTo(delivery.baseUrl);
     const held = await rawClient.pickUp(shard, {
@@ -193,8 +194,8 @@ function externalState(update: SubscriptionUpdate): { id: string; name: string }
   if (update.update.case !== "entityUpdates") return undefined;
   const state = update.update.value.update[0]?.kind;
   if (state?.case !== "state") return undefined;
-  if (AnyPacker.typeName(state.value) !== ProjectOverviewStateSchema.typeName) return undefined;
-  const decoded = AnyPacker.unpack(state.value, ProjectOverviewStateSchema);
+  if (AnyPacker.typeName(state.value) !== ProjectOverviewSchema.typeName) return undefined;
+  const decoded = AnyPacker.unpack(state.value, ProjectOverviewSchema);
   return { id: decoded.id, name: decoded.name };
 }
 
@@ -228,7 +229,7 @@ function externalStateTopic() {
     id: create(TopicIdSchema, { value: "t0210-external-state" }),
     target: [
       create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

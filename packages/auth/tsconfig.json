@@ -11,9 +11,23 @@
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
   "references": [
-    { "path": "../core" },
-    { "path": "../deployment" },
-    { "path": "../proto" },
-    { "path": "../storage" }
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../deployment"
+    },
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../storage"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
+    }
   ]
 }

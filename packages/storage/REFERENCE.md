@@ -109,9 +109,11 @@ ordering-key boundary and positive byte limit. Omitting the byte limit adds no
 provider-contract default. A configured byte limit counts the sum of serialized
 `AgentHistoryEntry` wrapper lengths, excluding provider framing. A page reports
 whether older entries remain; if the first entry exceeds a configured byte
-limit, the read rejects. Limits never remove stored entries. Identical repeated appends
-are accepted, while different content with the same category and record ID
-is rejected. `AgentHistoryConformance` runs reusable view, order, paging,
+limit, the read rejects. Limits never remove stored entries.
+
+For the same Agent, a later write with the same category and ID replaces the
+previous entry. `appendAll()` applies the group atomically within one history.
+`AgentHistoryConformance` runs reusable view, order, paging,
 scope, and retention checks for adapter implementations. The memory provider
 retains entries across handles sharing a backend during the process lifetime;
 it does not provide restart durability.
@@ -133,7 +135,7 @@ entry kind and record ID. For example, two instances may both record model
 request `call-7`. The two rows have the same `record_id` and different
 primary keys. RecordStorage writes
 the complete entry and its columns. A repeated append with the same key
-checks the original immutable entry. Datastore stores
+replaces that entry and its columns. Datastore stores
 entries in a per-type kind. Its provider reference describes the composite
 indexes to deploy for each kind.
 
@@ -183,27 +185,17 @@ Providers retain indexed Agent history separately from Entity state. Memory
 groups history by the qualified Proto state name, for example
 `example.support.ReplyAssistant`. Within a tenant and group, the history
 index uses the full typed Agent identity, including its state type name and packed ID.
-The configured instance ID text serializes concurrent writes to the same Agent.
+A provider calls `AgentHistoryRecords.capture(agent, entry)` to supply a
+missing identity. When the entry already carries the expected identity, this
+method returns it directly. Serialize the result before yielding control.
+Memory encodes the complete group before updating its indexes synchronously.
 Durable providers select a separate physical history family
-for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
-batch; reads use the same scoped indexes and finite cursors as individual
-appends. A complete System audit group is saved before its original Event is
-published. Its failure remains observable and does not create a replacement
-application Event.
-
-`EntityCommitStorage.commitAgent()` atomically compares an exact Entity image
-and complete Agent attributes, then writes the accepted state, attributes,
-and history changes. An attributes-only turn can succeed without
-increasing the Entity Version. Failed comparisons write no prefix. The ordinary
-`commit()` contract below remains separate and can retain prefix writes after
-an error. Built-in providers implement the live Agent operation with their
-native transaction semantics; custom providers must explicitly support it.
-Saved pending calls do not replay execution after restart.
-
-Memory coordinates these changes within a shared in-process backend;
-PostgreSQL, transactional MySQL/MariaDB, and Datastore use their native atomic
-storage operations. Closing a factory drains admitted work before releasing
-retained private handles.
+for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` writes one group atomically to the history
+of that Agent. A repeated category and record ID replaces the previous entry.
+For example, saving two conversation records with the same ID leaves the
+second value in history. If the timestamp changes, the entry moves to its
+new position in the next read. Saved pending calls do not replay execution after restart.
+Closing a factory drains admitted work before releasing retained handles.
 
 ## Record storage
 
@@ -335,55 +327,118 @@ A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.
 
-Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
-to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
-and `type` from the packed message's full Protobuf name. For example, an Event
-packed as `p/spine.examples.todo.TaskCreated` matches the column value
-`spine.examples.todo.TaskCreated`. A received `Any` may use another prefix.
+`EventStore.read(query, observer)` uses an `EventStreamQuery` to select Events
+in chronological order. The observer receives each Event through `onNext()`
+and receives `onCompleted()` after a successful read. A failed query or
+observer callback rejects the read without completing the stream. For example,
+this read collects the Events in a stream:
 
-`EventStore.append()` and `appendAll()` store immutable complete Events. An
-identical Event ID and envelope is a successful retry without rewriting; a
-conflicting envelope is rejected. Batch append validates the supplied IDs and
-tenant before writing, then leaves any completed prefix when a later write
-fails. Retrying the same input continues with those IDs. `accept()` and
-`acceptThenAppend()` are strict new-admission operations: an existing ID is
-rejected even when its Event is identical. `acceptThenAppend()` checks absence,
-runs its callback, then inserts with an atomic absent-slot condition. Competing
-callbacks may both run and may each have effects, but at most one Event is stored.
-The framework EventBus dispatches only after strict insertion succeeds.
+```ts
+import { create } from "@bufbuild/protobuf";
+import { EventStreamQuerySchema, type Event } from "@spine-event-engine/proto";
+import type { EventStore } from "@spine-event-engine/storage";
+
+declare const store: EventStore;
+
+const events: Event[] = [];
+await store.read(create(EventStreamQuerySchema), {
+  onNext(event) {
+    events.push(event);
+  },
+  onCompleted() {},
+});
+```
+
+The limit applies to records in chronological order after the time and
+Event type filters. The Event Store then checks the producer ID and message
+fields of those records. Suppose two `TaskRenamed` Events came from A and B,
+in that order. With producer ID B and a limit of 1, the observer receives
+no Events. Only A was read. Without that limit it receives B.
+
+The Event Store derives its stored timestamp from the complete Event and its
+type from the packed message's full Protobuf name.
+
+`EventStore.append()` and `appendAll()` write complete Events through the
+selected record family. Appending replaces a previous record with the same
+Event ID. A batch can leave completed writes in place when a later write fails.
+Direct append does not dispatch the Event; EventBus decides when to dispatch.
 
 An `EventStore` retains its RecordStorage objects for reuse by the corresponding
 tenants. Always await `eventStore.close()` before closing its factory. Closing
 rejects new storage operations, waits for an already admitted query or insertion
 batch to settle, and then closes every retained store. It leaves the factory open;
 cleanup failures reject the close promise. Repeated calls return the same outcome.
-The callback in `acceptThenAppend()` runs between storage operations: closing from
-that callback completes, and the later insertion rejects because the store is closed.
 
 History ports are lazy. When a history is disabled, the in-memory provider does
 not open or allocate its grouped records. Current Entity loading always uses
 the current record, never retained history. Event history is diagnostic data,
 not a source for rebuilding current state.
 
-The provider SPI's Entity commit accepts the next current record and associated
-enabled history and delivery events, without an expected previous record.
-`commit()` returns `Promise<void>`: success resolves without a value and storage
-errors reject. There is no Entity conflict result. This changes the published
-`storage/provider` types for custom adapters; application APIs and persisted
-record layouts are unchanged.
+### Entity writes in a custom storage adapter
 
-The built-in providers capture prepared input before I/O and write state history,
-diagnostic Events, delivery Events, then current state as independent records.
-For ordinary Entity `commit()`, SQL and Datastore providers automatically retry
-one classified transient persistence failure using the captured input. In
-memory, a caller retry must reuse the same versions and Event IDs without
-rerunning the handler. A later failure leaves completed writes in place. The
-presence of a delivery Event alone does not prove the entire Entity save
-completed. Concurrent ordinary saves may interleave, including current-state
-writes. Automatic Entity versions, single-record atomic compare-and-set, and
-immutable-record checks remain.
+A storage adapter registers a creator for each handle it provides. The
+following example forwards creation to the adapter's implementations.
+Register the Agent history creator only if the adapter supports Agents.
 
-The provider-only `commitAgent()` instead checks the initial Entity version and
-complete model-preference image, then atomically commits any changed Entity
-record, final Agent audit, and replacement preferences. It also checks the
-initial Entity version when the turn has no state change.
+```ts
+import type { StorageFactory } from "@spine-event-engine/storage";
+import {
+  AgentHistoryStorageFactories,
+  EntityCommitStorageFactories,
+  type AgentHistoryStorageFactory,
+  type EntityCommitStorageFactory,
+} from "@spine-event-engine/storage/provider";
+
+declare const factory: StorageFactory;
+declare const commits: EntityCommitStorageFactory;
+declare const histories: AgentHistoryStorageFactory;
+
+EntityCommitStorageFactories.register(factory, {
+  createEntityCommitStorage: (input) => commits.createEntityCommitStorage(input),
+});
+
+AgentHistoryStorageFactories.register(factory, {
+  createAgentHistoryStorage: (input) => histories.createAgentHistoryStorage(input),
+});
+```
+
+The repository opens an `EntityCommitStorage` through the first creator.
+Its `commit()` method receives the storage scope, the Entity storage layout,
+the ID, the new current record and any enabled histories. In the following
+example `prepared` contains the records for one saved version.
+
+```ts
+import type { Message } from "@bufbuild/protobuf";
+import type { EntityCommitInput, EntityCommitStorage } from "@spine-event-engine/storage/provider";
+
+declare const target: EntityCommitStorage;
+declare const prepared: EntityCommitInput<string, Message>;
+
+const { context, entity, entityId, next, states, diagnostics } = prepared;
+await target.commit({
+  context,
+  entity,
+  entityId,
+  next,
+  ...(states && { states }),
+  ...(diagnostics && { diagnostics }),
+});
+```
+
+`states` holds retained state versions. `diagnostics` holds the Entity's
+diagnostic Event history. `commit()` resolves without a value and rejects
+on failure. It takes no expected previous record.
+
+For an Agent, `readAgentCurrent(entityId)` loads current state and active
+attributes together. `writeAgentAttributes(entityId, attributes)` replaces
+the complete attributes record when the Agent changes it. The second creator
+opens a separate `AgentHistoryStorage`. Its `appendAll()` records exchanges
+and System Events for that Agent.
+
+The built-in providers capture prepared input before I/O and write current
+state, state history, then diagnostic Entity Events as independent records.
+A failed step stops the sequence. Earlier writes remain visible. For
+example, a version can be present in current storage even if its history
+write failed. The repository reports the error through DeliveryMonitor.
+Only EventBus appends domain Events and System Events to Event Store during
+signal processing. A failure at that stage cannot roll back the saved state.

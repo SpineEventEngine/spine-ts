@@ -28,6 +28,12 @@
     },
     {
       "path": "../storage"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
     }
   ]
 }

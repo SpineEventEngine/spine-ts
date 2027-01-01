@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -62,13 +62,10 @@ describe("MessageBoard PostMessage contract", () => {
       "utf8",
     );
 
+    expect(entities).not.toContain("(set_once)");
     expect(commands).toContain("MessageId id = 1 [(validate) = true];");
     expect(commands).not.toMatch(/MessageId id = 1 \[[^\]]*\(required\)/u);
-    expect(
-      entities.match(/MessageId id = 1 \[\s*\(validate\) = true,\s*\(set_once\) = true\s*\];/gu),
-    ).toHaveLength(2);
-    expect(entities).toMatch(
-      /BoardId id = 1 \[\s*\(validate\) = true,\s*\(set_once\) = true\s*\];/u,
-    );
+    expect(entities.match(/MessageId id = 1 \[\s*\(validate\) = true\s*\];/gu)).toHaveLength(2);
+    expect(entities).toMatch(/BoardId id = 1 \[\s*\(validate\) = true\s*\];/u);
   });
 });

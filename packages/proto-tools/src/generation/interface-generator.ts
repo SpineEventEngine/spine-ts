@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,9 +13,8 @@
  */
 
 import { getOption, type DescExtension, type DescFile, type DescMessage } from "@bufbuild/protobuf";
-import { createEcmaScriptPlugin, runNodeJs, type Schema } from "@bufbuild/protoplugin";
+import { type Schema } from "@bufbuild/protoplugin";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 
 import type { InterfaceDeclarationProvider } from "./interface-provider.js";
@@ -208,6 +207,216 @@ function validateMessageDeclarations(
 }
 
 /**
+ * Messages selected for one generated interface companion.
+ */
+interface GeneratedInterface {
+  readonly file: DescFile;
+  readonly members: readonly DescMessage[];
+}
+
+/**
+ * Authored interface and the messages checked against it.
+ */
+interface ResolvedInterface {
+  readonly name: string;
+  readonly members: readonly DescMessage[];
+  readonly declaration: ReturnType<InterfaceDeclarationProvider["resolve"]>;
+}
+
+/**
+ * Collects and writes interface companions in request-wide declaration order.
+ */
+const InterfacePhases = Object.freeze({
+  /**
+   * Collects interface options from every selected Proto file.
+   *
+   * @param schema The Buf descriptor view.
+   * @returns Authored and generated interface declarations.
+   */
+  collect(schema: Schema): {
+    readonly authored: Map<string, DescMessage[]>;
+    readonly generated: Map<string, GeneratedInterface>;
+  } {
+    const optionFiles =
+      (schema as { readonly allFiles?: readonly DescFile[] }).allFiles ?? schema.files;
+    const everyIs = optionExtension(optionFiles, "every_is");
+    const isOption = optionExtension(optionFiles, "is");
+    const authored = new Map<string, DescMessage[]>();
+    const generated = new Map<string, GeneratedInterface>();
+    for (const file of schema.files)
+      InterfacePhases.collectFile(file, everyIs, isOption, authored, generated);
+    return { authored, generated };
+  },
+
+  /**
+   * Collects one file’s authored and generated declarations.
+   *
+   * @param file The selected Proto file.
+   * @param everyIs The file-level option.
+   * @param isOption The message-level option.
+   * @param authored The accumulated authored declarations.
+   * @param generated The accumulated generated declarations.
+   */
+  collectFile(
+    file: DescFile,
+    everyIs: DescExtension,
+    isOption: DescExtension,
+    authored: Map<string, DescMessage[]>,
+    generated: Map<string, GeneratedInterface>,
+  ): void {
+    validateMessageDeclarations(isOption, file);
+    for (const message of collectMessages(file.messages)) {
+      const declaration = getOption(message, isOption) as { readonly tsType: string };
+      if (declaration.tsType.length === 0) continue;
+      const members = authored.get(declaration.tsType) ?? [];
+      members.push(message);
+      authored.set(declaration.tsType, members);
+    }
+    const declaration = getOption(file, everyIs) as {
+      readonly generate: boolean;
+      readonly tsType: string;
+    };
+    if (declaration.generate) {
+      assertTypeName(declaration.tsType, file.proto.name);
+      if (generated.has(declaration.tsType))
+        throw new Error(`spine-proto: ${file.proto.name}: duplicate generated interface name`);
+      generated.set(declaration.tsType, { file, members: collectMessages(file.messages) });
+    } else if (declaration.tsType.length > 0) {
+      const members = authored.get(declaration.tsType) ?? [];
+      members.push(...collectMessages(file.messages));
+      authored.set(declaration.tsType, members);
+    }
+  },
+
+  /**
+   * Checks path collisions and resolves authored declarations.
+   *
+   * @param authored The authored declaration map.
+   * @param generated The generated declaration map.
+   * @param provider The authored interface provider.
+   * @param sourceView The fresh generated and authored compiler view.
+   * @returns Resolved authored interface declarations.
+   */
+  resolve(
+    authored: Map<string, DescMessage[]>,
+    generated: Map<string, GeneratedInterface>,
+    provider: InterfaceDeclarationProvider,
+    sourceView: ModelSourceView | undefined,
+  ): readonly ResolvedInterface[] {
+    for (const name of authored.keys()) {
+      if (generated.has(name))
+        throw new Error("spine-proto: generated and authored interface names conflict");
+    }
+    const paths = new Set<string>();
+    for (const name of [...generated.keys(), ...authored.keys()]) {
+      const path = companionPath(name);
+      if (paths.has(path))
+        throw new Error(`spine-proto: duplicate interface companion path ${path}`);
+      paths.add(path);
+    }
+    return [...authored.entries()].map(([name, members]) => ({
+      name,
+      members,
+      declaration: provider.resolve(name, members, sourceView),
+    }));
+  },
+
+  /**
+   * Rejects empty generated sets and invalid provider results.
+   *
+   * @param generated The generated declaration map.
+   * @param resolved The resolved authored declarations.
+   */
+  validate(
+    generated: Map<string, GeneratedInterface>,
+    resolved: readonly ResolvedInterface[],
+  ): void {
+    for (const candidate of generated.values()) {
+      if (candidate.members.length === 0)
+        throw new Error(
+          `${candidate.file.proto.name}: every_is cannot target an empty message set`,
+        );
+    }
+    for (const candidate of resolved) {
+      if (
+        candidate.declaration !== undefined &&
+        (candidate.declaration.name !== candidate.name ||
+          candidate.declaration.importPath.length === 0)
+      )
+        throw new Error(
+          "spine-proto: authored interface provider returned an irreconcilable declaration",
+        );
+    }
+  },
+
+  /**
+   * Writes one file-scoped generated interface and runtime token.
+   *
+   * @param schema The Buf output writer.
+   * @param name The generated interface name.
+   * @param candidate The selected messages and Proto file.
+   */
+  generated(schema: Schema, name: string, candidate: GeneratedInterface): void {
+    const output = schema.generateFile(companionPath(name));
+    const define = output.import("MessageInterfaces", "@spine-event-engine/base");
+    const token = output.import("MessageInterface", "@spine-event-engine/base", true);
+    const schemaImports = candidate.members.map((member) => output.importSchema(member));
+    output.preamble(candidate.file);
+    output.print(
+      "/** Generated file-level message interface. */\n",
+      `export interface ${name} {}\n\n`,
+      "const memberSchemas: readonly [",
+      ...schemaImports.flatMap((member, index) =>
+        index === 0 ? ["typeof ", member] : [", typeof ", member],
+      ),
+      "] = [",
+      ...schemaImports.flatMap((member, index) => (index === 0 ? [member] : [", ", member])),
+      "];\n\n",
+      "/** Generated nominal runtime token for this message interface. */\n",
+      output.export("const", name),
+      ": ",
+      token,
+      `<${name}, typeof memberSchemas> = `,
+      define,
+      `.define<${name}, typeof memberSchemas>(memberSchemas);\n`,
+    );
+  },
+
+  /**
+   * Writes one compatible authored interface and runtime token.
+   *
+   * @param schema The Buf output writer.
+   * @param candidate The authored declaration and its messages.
+   */
+  authored(schema: Schema, candidate: ResolvedInterface): void {
+    if (candidate.declaration === undefined) return;
+    const output = schema.generateFile(companionPath(candidate.name));
+    const define = output.import("MessageInterfaces", "@spine-event-engine/base");
+    const token = output.import("MessageInterface", "@spine-event-engine/base", true);
+    const schemaImports = candidate.members.map((member) => output.importSchema(member));
+    const sourceFile = candidate.members[0]?.file;
+    if (sourceFile === undefined) throw new Error("spine-proto: authored interface has no members");
+    output.preamble(sourceFile);
+    output.print(
+      `import type { ${candidate.declaration.name} as Authored${candidate.name} } from ` +
+        `${JSON.stringify(candidate.declaration.importPath)};\n\n`,
+      `export type ${candidate.name} = Authored${candidate.name};\n\n`,
+      "const memberSchemas: readonly [",
+      ...schemaImports.flatMap((member, index) =>
+        index === 0 ? ["typeof ", member] : [", typeof ", member],
+      ),
+      "] = [",
+      ...schemaImports.flatMap((member, index) => (index === 0 ? [member] : [", ", member])),
+      `];\n\nexport const ${candidate.name}: `,
+      token,
+      `<Authored${candidate.name}, typeof memberSchemas> = `,
+      define,
+      `.define<Authored${candidate.name}, typeof memberSchemas>(memberSchemas);\n`,
+    );
+  },
+});
+
+/**
  * Generates file-scoped empty TypeScript interfaces and nominal schema tokens.
  *
  * Provider-resolved authored declarations are emitted when a compatible
@@ -230,137 +439,11 @@ export const InterfaceGenerator: Readonly<{
     provider: InterfaceDeclarationProvider,
     suppliedSourceView?: ModelSourceView,
   ): void {
-    const optionFiles =
-      (schema as { readonly allFiles?: readonly DescFile[] }).allFiles ?? schema.files;
-    const everyIs = optionExtension(optionFiles, "every_is");
-    const isOption = optionExtension(optionFiles, "is");
     const sourceView = suppliedSourceView ?? stagedSourceView();
-    const authored = new Map<string, DescMessage[]>();
-    const generated = new Map<
-      string,
-      {
-        readonly file: (typeof schema.files)[number];
-        readonly members: readonly DescMessage[];
-      }
-    >();
-    for (const file of schema.files) {
-      validateMessageDeclarations(isOption, file);
-      for (const message of collectMessages(file.messages)) {
-        const declaration = getOption(message, isOption) as { readonly tsType: string };
-        if (declaration.tsType.length === 0) continue;
-        const members = authored.get(declaration.tsType) ?? [];
-        members.push(message);
-        authored.set(declaration.tsType, members);
-      }
-      const declaration = getOption(file, everyIs) as {
-        readonly generate: boolean;
-        readonly tsType: string;
-      };
-      if (declaration.generate) {
-        assertTypeName(declaration.tsType, file.proto.name);
-        if (generated.has(declaration.tsType))
-          throw new Error(`spine-proto: ${file.proto.name}: duplicate generated interface name`);
-        generated.set(declaration.tsType, { file, members: collectMessages(file.messages) });
-      } else if (declaration.tsType.length > 0) {
-        const members = authored.get(declaration.tsType) ?? [];
-        members.push(...collectMessages(file.messages));
-        authored.set(declaration.tsType, members);
-      }
-    }
-    for (const name of authored.keys()) {
-      if (generated.has(name))
-        throw new Error(`spine-proto: generated and authored interface names conflict`);
-    }
-    const paths = new Set<string>();
-    for (const name of [...generated.keys(), ...authored.keys()]) {
-      const path = companionPath(name);
-      if (paths.has(path))
-        throw new Error(`spine-proto: duplicate interface companion path ${path}`);
-      paths.add(path);
-    }
-    const resolved = [...authored.entries()].map(([name, members]) => ({
-      name,
-      members,
-      declaration: provider.resolve(name, members, sourceView),
-    }));
-    for (const candidate of generated.values()) {
-      if (candidate.members.length === 0)
-        throw new Error(
-          `${candidate.file.proto.name}: every_is cannot target an empty message set`,
-        );
-    }
-    for (const candidate of resolved) {
-      if (
-        candidate.declaration !== undefined &&
-        (candidate.declaration.name !== candidate.name ||
-          candidate.declaration.importPath.length === 0)
-      )
-        throw new Error(
-          "spine-proto: authored interface provider returned an irreconcilable declaration",
-        );
-    }
-    for (const [name, candidate] of generated) {
-      const members = candidate.members;
-      const output = schema.generateFile(companionPath(name));
-      const define = output.import("MessageInterfaces", "@spine-event-engine/core");
-      const token = output.import("MessageInterface", "@spine-event-engine/core", true);
-      const schemaImports = members.map((member) => output.importSchema(member));
-      output.preamble(candidate.file);
-      output.print(
-        "/** Generated file-level message interface. */\n",
-        `export interface ${name} {}\n\n`,
-        "const memberSchemas: readonly [",
-        ...schemaImports.flatMap((member, index) =>
-          index === 0 ? ["typeof ", member] : [", typeof ", member],
-        ),
-        "] = [",
-        ...schemaImports.flatMap((member, index) => (index === 0 ? [member] : [", ", member])),
-        "];\n\n",
-        "/** Generated nominal runtime token for this message interface. */\n",
-        output.export("const", name),
-        ": ",
-        token,
-        `<${name}, typeof memberSchemas> = `,
-        define,
-        `.define<${name}, typeof memberSchemas>(memberSchemas);\n`,
-      );
-    }
-    for (const candidate of resolved) {
-      if (candidate.declaration === undefined) continue;
-      const output = schema.generateFile(companionPath(candidate.name));
-      const define = output.import("MessageInterfaces", "@spine-event-engine/core");
-      const token = output.import("MessageInterface", "@spine-event-engine/core", true);
-      const schemaImports = candidate.members.map((member) => output.importSchema(member));
-      const sourceFile = candidate.members[0]?.file;
-      if (sourceFile === undefined)
-        throw new Error("spine-proto: authored interface has no members");
-      output.preamble(sourceFile);
-      output.print(
-        `import type { ${candidate.declaration.name} as Authored${candidate.name} } from ${JSON.stringify(
-          candidate.declaration.importPath,
-        )};\n\n`,
-        `export type ${candidate.name} = Authored${candidate.name};\n\n`,
-        "const memberSchemas: readonly [",
-        ...schemaImports.flatMap((member, index) =>
-          index === 0 ? ["typeof ", member] : [", typeof ", member],
-        ),
-        "] = [",
-        ...schemaImports.flatMap((member, index) => (index === 0 ? [member] : [", ", member])),
-        `];\n\nexport const ${candidate.name}: `,
-        token,
-        `<Authored${candidate.name}, typeof memberSchemas> = `,
-        define,
-        `.define<Authored${candidate.name}, typeof memberSchemas>(memberSchemas);\n`,
-      );
-    }
+    const { authored, generated } = InterfacePhases.collect(schema);
+    const resolved = InterfacePhases.resolve(authored, generated, provider, sourceView);
+    InterfacePhases.validate(generated, resolved);
+    for (const [name, candidate] of generated) InterfacePhases.generated(schema, name, candidate);
+    for (const candidate of resolved) InterfacePhases.authored(schema, candidate);
   },
 });
-
-const interfacePlugin = createEcmaScriptPlugin({
-  name: "protoc-gen-spine-interfaces",
-  version: "1.0.0",
-  generateTs: InterfaceGenerator.generateCompanions,
-});
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  runNodeJs(interfacePlugin);

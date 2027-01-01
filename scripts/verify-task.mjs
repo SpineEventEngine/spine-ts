@@ -94,7 +94,7 @@ export function taskGateCommands(classification) {
     "typecheck:build:generated",
     "typecheck:tooling",
     ...(classification.proto ? ["web:build"] : []),
-    "eslint",
+    "lint:eslint",
     "lint:cleanup",
     "lint:tsdoc",
     "lint:copyright",
@@ -198,7 +198,7 @@ function main() {
     throw new Error("verify:task --no-tests is available only for an all-Markdown change set.");
   }
   for (const command of taskGateCommands(classification)) {
-    run(pnpm, command === "eslint" ? ["exec", "eslint", "."] : [command]);
+    run(pnpm, [command]);
   }
   for (const test of plannedTaskTests(classification, paths, choice)) run(pnpm, test);
 }

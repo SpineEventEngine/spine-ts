@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -19,14 +19,13 @@ import "spine/options.proto";
 import "spine/server/testing/support_agent_states.proto";
 
 // Retains a support draft across a process interruption.
-message SupportRecoveryState {
-  option (entity).kind = ENTITY;
+message SupportRecovery {
+  option (entity).kind = AGENT;
 
   // Identifies the ticket handled by this Agent.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Latest reply proposed for human review.
@@ -34,14 +33,13 @@ message SupportRecoveryState {
 }
 
 // Retains the support escalation result only after its write outcome is known.
-message SupportEscalationRecoveryState {
-  option (entity).kind = ENTITY;
+message SupportEscalationRecovery {
+  option (entity).kind = AGENT;
 
   // Identifies the ticket handled by this escalation Agent.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Reply proposed after the external escalation is safely resolved.
@@ -49,14 +47,13 @@ message SupportEscalationRecoveryState {
 }
 
 // Retains a reply based on a prior draft and a read-only ticket lookup.
-message SupportLookupRecoveryState {
-  option (entity).kind = ENTITY;
+message SupportLookupRecovery {
+  option (entity).kind = AGENT;
 
   // Identifies the ticket inspected by this Agent.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Reply proposed after the recorded lookup is reused or completed.
@@ -64,14 +61,13 @@ message SupportLookupRecoveryState {
 }
 
 // Records the support draft accepted by the first fan-out recipient.
-message SupportDraftProjectionState {
+message SupportDraftView {
   option (entity).kind = PROJECTION;
 
   // Identifies the support ticket whose draft was observed.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Latest reply proposed for this ticket.

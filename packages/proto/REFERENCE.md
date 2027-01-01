@@ -21,6 +21,9 @@ extensions. It includes command/event envelopes and contexts, actor/tenant/user
 identities, validation messages, time/network/UI support types, and options
 such as `entity`, `column`, and `set_once`.
 
+`(set_once)` remains a schema option, but Spine TS does not enforce it at
+runtime. Setting it on a field does not prevent later changes to that field.
+
 The root exports `Tenant`, `TenantSchema`, and `tenantFile` for
 `spine.server.tenant.Tenant`. The message contains a complete `TenantId` and
 the first registration `Timestamp`. `PersistentTenantIndex` in the server
@@ -98,3 +101,9 @@ names and `core/event.proto` omits the prefix option. Their entries include a
 separate checksum for each adapted file. The transport contract in
 `transport.proto` matches its upstream source byte for byte.
 See [source verification](proto/README.md) for how both checksums are verified.
+
+## Agent and Event Store descriptors
+
+The TS copy of `spine/options.proto` adds `AGENT = 5` to `EntityOption.Kind`. The source manifest identifies the adaptation and records both checksums. `pnpm proto:verify` checks the local file, removes the TS addition in memory and compares the resulting bytes with the upstream checksum. The file on disk keeps the Agent declaration.
+
+The package root exports `EventStreamQuerySchema`, `EventFilterSchema` and `FieldFilterSchema` for direct Event Store reads. The optional timestamps `after` and `before` exclude Events at the respective boundary. Both fields retain the JVM names.

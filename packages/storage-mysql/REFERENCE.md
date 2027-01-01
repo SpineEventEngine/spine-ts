@@ -103,8 +103,8 @@ atomic conditional statements for one storage slot on InnoDB, MyISAM, and Aria.
 leaves completed rows in place on every engine. Repeated storage slots in a
 batch leave the last completed entry as the
 stored value. IDs are declared as generated message IDs or the supported
-primitive `string`, `int32`, and `int64` kinds. Primitive IDs use native MySQL
-values; message IDs use their reversible stringifier, compact Proto JSON by
+primitive `string`, `int32`, `int64`, `uint32`, `uint64`, and enum kinds.
+Primitive IDs use native MySQL values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
 Ordinary record tables use `ID` as the primary key and store serialized Protos in
@@ -187,12 +187,10 @@ Timestamp truncation reads the history family to identify expired records
 and deletes them individually. If a deletion fails, earlier deletions can
 remain in effect. Current state and history use separate writes.
 
-The internal Entity commit port writes state history, diagnostic Events,
-framework delivery Events, then current state as independent records. A failure
-can leave a completed prefix on every engine. One classified deadlock retry
-replays captured input with unchanged versions and Event IDs. Standalone
-history operations remain separate; a delivery Event alone does not prove the
-current-state write completed.
+The adapter saves current state, then state history, then diagnostic Entity
+Events. It stops on the first error, including a deadlock. For example, if
+the history write fails, the new state remains visible. The adapter does
+not repeat the sequence. EventBus writes Events to Event Store separately.
 
 ### Recent Events emitted by an Aggregate
 
@@ -210,10 +208,11 @@ ORDER BY version DESC, created DESC
 LIMIT 3;
 ```
 
-Suppose the saved state of Order `order-17` is at version 7. A previous
-attempt might have written an Event for version 8 before its state write
-failed. The guard excludes that Event because the state at version 8 was not
-committed. When the history reader continues to older version groups, its
+Suppose the saved state of Order `order-17` is at version 8, but the later
+Event history write failed. Without those Events, the guard cannot recognize
+the input as already handled. Delivering it again can run the handler again.
+
+When the history reader continues to older version groups, its
 starting version is exclusive:
 
 ```sql
@@ -241,9 +240,10 @@ the selected table. They never consult the former shared table.
 
 The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
-entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
-kind, record ID, conversation ID, timestamp, and payload. Three per-table
+`ID`, and the complete serialized entry in `bytes LONGBLOB`. Writing the same
+category and record ID for that Agent again replaces both the serialized entry
+and its indexed values. For example, if the timestamp changes, the next read
+shows the entry at its new position. Three per-table
 indexes support full, kind-filtered, and conversation pages. Schema preparation
 rejects a required index marked `INVISIBLE` on MySQL or `IGNORED` on MariaDB.
 Restore its visibility to make it available to the optimizer. Selector indexes
@@ -258,13 +258,12 @@ A page continuation compares those original fields.
 
 ## Agent live persistence
 
-The live Agent path is exercised on MySQL and MariaDB. Agent repositories
-require transactional InnoDB tables for atomic Agent commits. The handle
-rejects a nontransactional engine before accepting Agent work; other Entity
-families retain their configured engine behavior. `appendAll()` commits an
-immutable Agent history group in one transaction. `commitAgent()` compares
-the exact Entity image and Agent attributes, then writes accepted state,
-attributes, and history changes atomically. An attributes-only turn
-can leave the Entity Version unchanged. Saved pending calls do not replay
-execution after restart. Connection binding is scoped to an
-asynchronous operation; no transaction stays open during a model request.
+The live Agent path is exercised on MySQL and MariaDB. Agent history requires
+an InnoDB table so `appendAll()` can commit one audit group in a
+transaction. The handle rejects a nontransactional history table; other Entity
+families retain their configured engine behavior. An Agent turn writes changed
+Entity state, replaces active attributes, then appends history. Each operation
+settles before the next, so a failure can leave a completed prefix. An
+attributes-only turn can leave the Entity Version unchanged. Saved pending calls
+do not replay execution after restart. No transaction stays open during a model
+request.

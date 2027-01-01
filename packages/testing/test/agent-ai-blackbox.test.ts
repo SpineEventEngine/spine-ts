@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,6 +13,7 @@
  */
 
 import { create, equals, type Message } from "@bufbuild/protobuf";
+import * as AgentRecords from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createHash } from "node:crypto";
 import { AiModel, AiRegistry, Mcp, ModelRef } from "@spine-event-engine/ai";
@@ -20,7 +21,8 @@ import {
   createBackendRegistration,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, EntityQuery } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { EntityQuery } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryCursorSchema,
@@ -63,7 +65,6 @@ import type {
   AgentHistoryStorageInput,
 } from "@spine-event-engine/storage/provider";
 import {
-  AgentAttributes,
   type EntityCommitStorage,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
@@ -71,7 +72,7 @@ import { describe, expect, it } from "vitest";
 import { AiTestBackend, BlackBox } from "../src/index.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
 } from "../test-fixtures/generated/support_agent_states_pb.js";
 import {
@@ -137,7 +138,7 @@ const toolProposal = AiModel.define({
 });
 const alternateRef = ModelRef.of("support-alternate", "v1");
 
-class DraftingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class DraftingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static calls = 0;
   static failure: unknown;
   static admitted = 0;
@@ -265,7 +266,7 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
     input: EntityStorageInput<I, S>,
   ): EntityCommitStorage {
     const storage = super.createEntityCommitStorage(input);
-    if (input.stateSchema.typeName === SupportReplyAgentStateSchema.typeName) {
+    if (input.stateSchema.typeName === SupportReplyDraftSchema.typeName) {
       this.agentCommitStorage = storage;
       return {
         readAgentCurrent: async (id) => {
@@ -276,7 +277,7 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
           }
           return storage.readAgentCurrent(id);
         },
-        commitAgent: (work) => storage.commitAgent(work),
+        writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
         commit: (work) => storage.commit(work),
         close: () => storage.close(),
         closeIdle: () => {
@@ -306,7 +307,7 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
     const storage = this.agentCommitStorage;
     if (storage === undefined) throw new Error("Agent storage is absent.");
     const agent = create(AgentIdSchema, {
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     });
     const call = create(ModelCallSchema, {
@@ -318,12 +319,10 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
       conversation: { value: "pending-conversation" },
       whenRequested: create(TimestampSchema, { seconds: 1n }),
     });
-    await storage.commitAgent({
-      entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: AgentAttributes.record(agent, [], [call]),
-    });
+    await storage.writeAgentAttributes(
+      id,
+      create(AgentRecords.ActiveAgentRecordSchema, { agent, pendingModelCalls: [call] }),
+    );
     this.savedSeed = call;
   }
 
@@ -352,14 +351,14 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
 function draftingRepository() {
   return new Repository({
     entityType: DraftingAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     ai: { models: [proposal, toolProposal] },
     handlers: new HandlerRegistryIngestor().ingest({
       receivers: [
         {
           receiverKind: "entity",
           receiverType: DraftingAgent,
-          stateSchema: SupportReplyAgentStateSchema,
+          stateSchema: SupportReplyDraftSchema,
           handlers: [
             {
               kind: "command-assignment",
@@ -374,7 +373,7 @@ function draftingRepository() {
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<DraftingAgent, typeof SupportReplyAgentStateSchema>,
+    })[0] as EntityHandlersMetadata<DraftingAgent, typeof SupportReplyDraftSchema>,
     events: [SupportReplyProposedSchema, SupportReplyDraftFailedSchema],
   });
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,8 +13,13 @@
  */
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
-import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import {
+  Int32ValueSchema,
+  StringValueSchema,
+  TimestampSchema,
+  type StringValue,
+} from "@bufbuild/protobuf/wkt";
 import {
   InboxLabel,
   InboxMessageIdSchema,
@@ -41,6 +46,89 @@ import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 import { MysqlStorageSchemaError } from "../src/mysql/errors.js";
 
 describe("MysqlRecordStorage", () => {
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects invalid Entity history depth %s before SQL",
+    (depth) => {
+      const calls: { sql: string; values?: readonly unknown[] }[] = [];
+      const storage = stringStorage(readyConnection(calls));
+      try {
+        expect(() => storage.queryEntityHistory("producer", depth)).toThrow(
+          "positive safe integer",
+        );
+        expect(calls).toEqual([]);
+      } finally {
+        storage.close();
+      }
+    },
+  );
+
+  it("reads two independent record families with one joined data statement", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const connection = readyConnection(calls);
+    const execute = connection.execute;
+    let first: Uint8Array | null = null;
+    let second: Uint8Array | null = null;
+    connection.execute = (sql: string, values?: readonly unknown[]) =>
+      sql.includes("FROM (SELECT 1) seed")
+        ? (calls.push(values === undefined ? { sql } : { sql, values }),
+          Promise.resolve([[{ first_bytes: first, second_bytes: second }], []] as never))
+        : execute(sql, values);
+    const current = stringStorage(connection);
+    const active = new MysqlRecordStorage(
+      { name: "records", multitenant: false },
+      new RecordSpec({
+        recordType: Int32ValueSchema,
+        idKind: "string",
+        extractId: (record) => String(record.value),
+      }),
+      new MysqlTableResolver().resolve(Int32ValueSchema.typeName, undefined),
+      lifecycle(connection),
+      () => undefined,
+    );
+    try {
+      await current.readPair("current", active, "active");
+      for (const [savedFirst, savedSecond] of [
+        [null, null],
+        [toBinary(StringValueSchema, create(StringValueSchema, { value: "current" })), null],
+        [null, toBinary(Int32ValueSchema, create(Int32ValueSchema, { value: 42 }))],
+        [
+          toBinary(StringValueSchema, create(StringValueSchema, { value: "current" })),
+          toBinary(Int32ValueSchema, create(Int32ValueSchema, { value: 42 })),
+        ],
+      ] as const) {
+        first = savedFirst;
+        second = savedSecond;
+        calls.length = 0;
+        const found = await current.readPair("current", active, "active");
+        expect(found.first?.value).toBe(savedFirst === null ? undefined : "current");
+        expect(found.second?.value).toBe(savedSecond === null ? undefined : 42);
+        const data = calls.filter(({ sql }) => sql.includes("FROM (SELECT 1) seed"));
+        expect(data).toHaveLength(1);
+        expect(data[0]?.values).toEqual(["current", "active"]);
+      }
+    } finally {
+      current.close();
+      active.close();
+    }
+  });
+
+  it("replaces a record by ID with one statement and no speculative read", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = stringStorage(readyConnection(calls));
+    try {
+      await storage.write(create(StringValueSchema, { value: "slot" }));
+      calls.length = 0;
+      await storage.write(create(StringValueSchema, { value: "slot" }));
+      const data = calls.filter(
+        ({ sql }) => sql.startsWith("SELECT bytes") || sql.startsWith("INSERT INTO"),
+      );
+      expect(data).toHaveLength(1);
+      expect(data[0]?.sql).toContain("ON DUPLICATE KEY UPDATE");
+    } finally {
+      storage.close();
+    }
+  });
+
   it("rejects a wider native fixed-byte column", async () => {
     const table = resolvedMysqlTableSpec({
       tableName: "records",
@@ -671,176 +759,15 @@ describe("MysqlRecordStorage", () => {
     await expect(storage.read("one")).rejects.toBeInstanceOf(MysqlStorageSchemaError);
     expect(calls.some((sql) => /^ALTER\s/i.test(sql))).toBe(false);
   });
-  it("rejects a divergent immutable preflight before issuing a prefix write", async () => {
-    const calls: string[] = [];
-    const connection = {
-      query: (sql: string) => {
-        calls.push(sql);
-        if (sql.includes("information_schema.columns"))
-          return Promise.resolve([[{ column_name: "ID" }, { column_name: "bytes" }], []] as never);
-        if (sql.includes("information_schema.statistics"))
-          return Promise.resolve([[], []] as never);
-        if (sql.includes("information_schema.tables"))
-          return Promise.resolve([[{ engine: "InnoDB" }], []] as never);
-        return Promise.resolve([[], []] as never);
-      },
-      execute: (sql: string) => {
-        calls.push(sql);
-        if (sql.startsWith("SELECT bytes"))
-          return Promise.resolve([
-            [{ bytes: Buffer.from([10, 8, ...Buffer.from("existing")]) }],
-            [],
-          ] as never);
-        return Promise.resolve([{ affectedRows: 1 }, []] as never);
-      },
-    };
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(connection),
-      () => undefined,
-    );
-
-    await expect(
-      storage.assertImmutable(create(StringValueSchema, { value: "new" })),
-    ).rejects.toThrow(/immutable record collides/i);
-
-    expect(calls.some((call) => call.startsWith("INSERT"))).toBe(false);
-  });
-
-  it("rejects a divergent immutable insert race without an overwrite", async () => {
-    const calls: string[] = [];
-    const connection = {
-      query: (sql: string) =>
-        sql.includes("columns")
-          ? Promise.resolve([[{ column_name: "ID" }, { column_name: "bytes" }], []] as never)
-          : Promise.resolve([[], []] as never),
-      execute: (sql: string) => {
-        calls.push(sql);
-        if (sql.startsWith("SELECT bytes"))
-          return Promise.resolve([
-            [{ bytes: toBinary(StringValueSchema, create(StringValueSchema, { value: "other" })) }],
-            [],
-          ] as never);
-        if (sql.startsWith("INSERT INTO"))
-          return Promise.reject(
-            Object.assign(new Error("duplicate"), {
-              code: "ER_DUP_ENTRY",
-              errno: 1062,
-              sqlMessage: "Duplicate entry for key 'PRIMARY'",
-            }),
-          );
-        return Promise.resolve([{ affectedRows: 1 }, []] as never);
-      },
-    };
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(connection),
-      () => undefined,
-    );
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).rejects.toThrow(/immutable record collides/i);
-    expect(calls.some((sql) => sql.includes("ON DUPLICATE KEY UPDATE"))).toBe(false);
-  });
-
-  it("accepts an identical immutable insert race without an overwrite", async () => {
-    const record = create(StringValueSchema, { value: "one" });
-    const connection = {
-      query: (sql: string) =>
-        sql.includes("columns")
-          ? Promise.resolve([[{ column_name: "ID" }, { column_name: "bytes" }], []] as never)
-          : Promise.resolve([[], []] as never),
-      execute: (sql: string) => {
-        if (sql.startsWith("SELECT bytes"))
-          return Promise.resolve([[{ bytes: toBinary(StringValueSchema, record) }], []] as never);
-        if (sql.startsWith("INSERT INTO"))
-          return Promise.reject(
-            Object.assign(new Error("duplicate"), {
-              code: "ER_DUP_ENTRY",
-              errno: 1062,
-              sqlMessage: "Duplicate entry for key 'PRIMARY'",
-            }),
-          );
-        throw new Error(sql);
-      },
-    };
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (value) => value.value,
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(connection),
-      () => undefined,
-    );
-    await expect(storage.writeImmutable(record)).resolves.toBeUndefined();
-  });
-
-  it("retries an immutable insert when the colliding row disappears", async () => {
+  it("replaces a history row without reading the prior payload", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const connection = readyConnection(calls, { select: () => [] });
-    const originalExecute = connection.execute;
-    let inserts = 0;
-    connection.execute = (sql: string, values?: readonly unknown[]) => {
-      if (sql.startsWith("INSERT INTO") && ++inserts === 1)
-        return Promise.reject(
-          Object.assign(new Error("duplicate"), {
-            code: "ER_DUP_ENTRY",
-            errno: 1062,
-            sqlMessage: "Duplicate entry for key 'PRIMARY'",
-          }),
-        );
-      return originalExecute(sql, values);
-    };
-    const storage = stringStorage(connection);
-
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).resolves.toBeUndefined();
-    expect(inserts).toBe(2);
-  });
-
-  it("bounds immutable insert contention when every collision disappears", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const connection = readyConnection(calls, { select: () => [] });
-    const originalExecute = connection.execute;
-    let inserts = 0;
-    connection.execute = (sql: string, values?: readonly unknown[]) => {
-      if (sql.startsWith("INSERT INTO")) {
-        inserts += 1;
-        return Promise.reject(
-          Object.assign(new Error("duplicate"), {
-            code: "ER_DUP_ENTRY",
-            errno: 1062,
-            sqlMessage: "Duplicate entry for key 'PRIMARY'",
-          }),
-        );
-      }
-      return originalExecute(sql, values);
-    };
-    const storage = stringStorage(connection);
-
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).rejects.toThrow(/contention exceeded/i);
-    expect(inserts).toBe(3);
+    const storage = stringStorage(readyConnection(calls));
+    await storage.write(create(StringValueSchema, { value: "one" }));
+    calls.length = 0;
+    await storage.write(create(StringValueSchema, { value: "one" }));
+    expect(calls.filter(({ sql }) => sql.startsWith("SELECT bytes"))).toHaveLength(0);
+    expect(calls.filter(({ sql }) => sql.includes("ON DUPLICATE KEY UPDATE"))).toHaveLength(1);
+    storage.close();
   });
 
   it("preserves an unrelated uniqueness failure instead of treating it as an ID race", async () => {
@@ -856,9 +783,9 @@ describe("MysqlRecordStorage", () => {
       sql.startsWith("INSERT INTO") ? Promise.reject(duplicate) : originalExecute(sql, values);
     const storage = stringStorage(connection);
 
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).rejects.toMatchObject({ cause: duplicate });
+    await expect(storage.write(create(StringValueSchema, { value: "one" }))).rejects.toMatchObject({
+      cause: duplicate,
+    });
     await expect(
       storage.compareAndSet("one", undefined, create(StringValueSchema, { value: "one" })),
     ).rejects.toMatchObject({ cause: duplicate });
@@ -1432,9 +1359,9 @@ describe("MysqlRecordStorage", () => {
       sql.startsWith("INSERT INTO") ? Promise.reject(null) : originalExecute(sql, values);
     const storage = stringStorage(connection);
 
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).rejects.toMatchObject({ cause: null });
+    await expect(storage.write(create(StringValueSchema, { value: "one" }))).rejects.toMatchObject({
+      cause: null,
+    });
   });
 
   it("retries a deadlock with a fresh conditional attempt", async () => {

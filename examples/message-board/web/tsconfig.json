@@ -11,8 +11,17 @@
   "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"],
   "references": [
-    { "path": "../model" },
-    { "path": "../../../packages/client-react" },
-    { "path": "../../../packages/client-web" }
+    {
+      "path": "../model"
+    },
+    {
+      "path": "../../../packages/client-react"
+    },
+    {
+      "path": "../../../packages/client-web"
+    },
+    {
+      "path": "../../../packages/base"
+    }
   ]
 }

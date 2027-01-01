@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -21,13 +21,7 @@ import {
   type DescFile,
   type DescMessage,
 } from "@bufbuild/protobuf";
-import { createEcmaScriptPlugin, runNodeJs, type Schema } from "@bufbuild/protoplugin";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
-const appQueryExtension = import.meta.url.endsWith(".ts") ? "ts" : "js";
-const { AppQueryGenerator } = (await import(
-  `./app-query-generator.${appQueryExtension}`
-)) as typeof import("./app-query-generator.js");
+import type { Schema } from "@bufbuild/protoplugin";
 
 /**
  * Generated source writer for one Entity query companion.
@@ -159,7 +153,7 @@ class EntityQueryGeneratorRuntime {
   static #eligible(message: DescMessage, entity: DescExtension, column: DescExtension): boolean {
     if (!hasOption(message, entity)) return false;
     const kind = (getOption(message, entity) as { readonly kind?: unknown }).kind;
-    if (kind !== 1 && kind !== 2 && kind !== 3) return false;
+    if (kind !== 1 && kind !== 2 && kind !== 3 && kind !== 5) return false;
     for (const field of message.fields) {
       if (!hasOption(field, column) || getOption(field, column) !== true) continue;
       const reserved = ["version", "archived", "deleted"].includes(field.localName);
@@ -409,17 +403,3 @@ class EntityQueryGeneratorRuntime {
  */
 export const EntityQueryGenerator: Readonly<Pick<EntityQueryGeneratorRuntime, "generate">> =
   Object.freeze(new EntityQueryGeneratorRuntime());
-
-const plugin = createEcmaScriptPlugin({
-  name: "protoc-gen-spine-entity-query",
-  version: "1.0.0",
-
-  generateTs: (schema) => {
-    EntityQueryGenerator.generate(schema);
-    AppQueryGenerator.generate(schema);
-  },
-});
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runNodeJs(plugin);
-}

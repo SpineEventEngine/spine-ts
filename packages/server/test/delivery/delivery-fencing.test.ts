@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -318,6 +318,33 @@ describe("Delivery fencing", () => {
     await delivery.whenIdle();
     expect(reads).toBeGreaterThanOrEqual(2);
     await delivery.close();
+  });
+
+  it("waits for the successor when a second message arrives during shard release", async () => {
+    const first = createMessage("first", "first-signal", 1n);
+    const second = createMessage("second", "second-signal", 2n);
+    const messages = [first];
+    const delivered: string[] = [];
+    let releases = 0;
+    const delivery = agentDelivery(
+      messages,
+      (message) => delivered.push(message.id.value),
+      () => {
+        if (++releases === 1) {
+          messages.push(second);
+          delivery.wake(second.shard);
+        }
+      },
+    );
+    delivery.setDispatcher(() => undefined);
+    try {
+      delivery.wake(first.shard);
+      await delivery.whenIdle();
+      expect(delivered).toEqual([first.id.value, second.id.value]);
+      expect(releases).toBe(2);
+    } finally {
+      await delivery.close();
+    }
   });
 
   it("rechecks a direct deferred route without an onReady observer", async () => {

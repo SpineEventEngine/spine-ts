@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -28,6 +28,7 @@ import {
   type Message,
 } from "@bufbuild/protobuf";
 import type { ReaderProofVerifier } from "@spine-event-engine/core/spi/reader-forwarding";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import {
   ReaderIdentities,
   type ReaderIdentity,
@@ -47,8 +48,9 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import type { MessageSchema } from "@spine-event-engine/core";
-import { AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
+import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -200,8 +202,9 @@ interface SpineServicesAccess {
 /**
  * Small route registrar for the first public Spine gRPC service slice.
  *
- * `QueryService.Read` supports ID filters for any registered state route,
- * projection-state `include_all = true` reads, and column filters with
+ * `QueryService.Read` supports ID filters and `include_all = true` for every
+ * readable Entity type, subject to visibility, lifecycle and read policies.
+ * Column filters support
  * `EQUAL`, `GREATER_THAN`, `LESS_THAN`, `GREATER_OR_EQUAL`, or `LESS_OR_EQUAL`
  * comparisons inside nested `ALL`/`EITHER` composites. Filter paths name one
  * declared `(column)` proto field or supported system column, and values must
@@ -212,15 +215,15 @@ interface SpineServicesAccess {
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
  * reject with structured `INVALID_ARGUMENT` and `INVALID_QUERY` details before
- * Stand storage is read.
+ * querying the repository.
  *
  * `SubscriptionService.Subscribe` accepts known state targets with
  * `include_all` or validated ID/field filters and known event targets exposed
- * by built-context event dispatchers with `include_all = true`. It stores the
+ * by built-context event dispatchers with supported Event filters. It stores the
  * canonical definition in the bounded context's subscription registry and
- * attaches delivery only when the opaque subscription ID is activated: state
- * subscriptions attach to `Stand`, while
- * event subscriptions attach to a framework-internal `EventBus` listener.
+ * attaches delivery only when the opaque subscription ID is activated. Stand
+ * selects the System EventBus for state subscriptions and the domain EventBus
+ * for Event subscriptions.
  * Filtered state topics deliver matching states, emit `no_longer_matching`
  * when previous state matched and new state does not, and deliver complete states.
  * Event topics stream wire-level `event_updates`
@@ -882,26 +885,26 @@ export class SpineServices {
     signal?: AbortSignal,
   ): Promise<QueryResponse> {
     ReadRequestStatus.check("query", () => Validate.check(QuerySchema, query));
-    const normalized = clone(QuerySchema, query);
-    if (normalized.target !== undefined)
-      normalized.target.type = AnyPacker.typeNameFrom(normalized.target.type);
-    const target = normalized.target;
+    // read() has already detached the query before admission.
+    if (query.target !== undefined) query.target.type = AnyPacker.typeNameFrom(query.target.type);
+    const target = query.target;
     const route = this.#readRoute(target);
     if (target === undefined || route === undefined || route.internal) {
       throw ReadRequestStatus.invalid("query", true, "Unsupported Entity query target.");
     }
-    const queryError = ServiceValues.validateReadQuery(normalized, target, route);
+    const queryError = ServiceValues.validateReadQuery(query, target, route);
     if (queryError !== undefined) {
       throw ReadRequestStatus.invalid("query", false, queryError.message);
     }
-    return this.#readValidated(normalized, target, route, reader, signal);
+    const plan = ServiceValues.createReadPlan(target, query, route);
+    return this.#readValidated(query, plan, route, reader, signal);
   }
 
   /**
    * Resolves the effective tenant and executes an already validated read.
    *
    * @param query Validated public query.
-   * @param target Registered query target.
+   * @param plan Query plan with decoded Entity IDs, or undefined for an empty selection.
    * @param route Route containing the target Stand and schema.
    * @param reader Verified current invocation facts.
    * @param signal Current request cancellation.
@@ -909,7 +912,7 @@ export class SpineServices {
    */
   async #readValidated(
     query: Query,
-    target: Target,
+    plan: NormalizedQueryPlan<unknown> | undefined,
     route: StateRoute,
     reader: TrustedReaderContext,
     signal?: AbortSignal,
@@ -927,14 +930,7 @@ export class SpineServices {
     try {
       const effective = EffectiveTenants.current(route.context.isMultitenant, tenantId);
       const destination = EffectiveTenants.destination(effective, route.context.isMultitenant);
-      return await this.#query(
-        route,
-        ServiceValues.createReadPlan(target, query, route),
-        destination,
-        query,
-        reader,
-        signal,
-      );
+      return await this.#query(route, plan, destination, query, reader, signal);
     } catch (error) {
       if (error instanceof TenantUnknownError) throw TenantStatuses.unknown(error);
       throw ReadRequestStatus.technical(error, "Query read failed.");
@@ -954,7 +950,7 @@ export class SpineServices {
    * Executes a validated Entity state read through its registered route.
    *
    * @param route Registered target route with schema and tenancy.
-   * @param plan Validated Entity read plan.
+   * @param plan Read plan, or undefined for an empty selection.
    * @param tenantId Declared Proto tenant identifier.
    * @param query Validated public query with effective actor data.
    * @param reader Verified current invocation facts.
@@ -962,7 +958,7 @@ export class SpineServices {
    * @returns The Entity query response.
    */ async #query(
     route: StateRoute,
-    plan: NormalizedQueryPlan<unknown>,
+    plan: NormalizedQueryPlan<unknown> | undefined,
     tenantId: TenantId | undefined,
     query: Query,
     reader: TrustedReaderContext,
@@ -2065,7 +2061,7 @@ interface StateRoute {
   readonly columnFields: ReadonlyMap<string, DescField>;
   readonly context: BoundedContext;
   readonly entityFamily: EntityFamily;
-  readonly idField: MessageFieldInfo;
+  readonly idField: DescField;
   readonly kind: "state";
   readonly schema: MessageSchema;
   readonly typeName: string;
@@ -2074,15 +2070,6 @@ interface StateRoute {
    * Whether the Entity state is internal to the serving Bounded Context.
    */
   readonly internal: boolean;
-}
-
-/**
- * Proto field name and optional nested message schema used by query routing.
- */
-interface MessageFieldInfo {
-  readonly name: string;
-  readonly localName: string;
-  readonly message?: MessageSchema;
 }
 
 /**
@@ -2459,14 +2446,6 @@ function okStatus(): Status {
  * @returns The validated target filters.
  */ function validateFilters(filters: TargetFilters, route: StateRoute): ContractError | undefined {
   const idCount = filters.idFilter?.id.length ?? 0;
-  const idEntries = filters.idFilter?.id as readonly (Any | undefined)[] | undefined;
-  if (idEntries?.some((id) => id === undefined) === true) {
-    return invalidQueryError("QueryService.Read id_filter entries are required.");
-  }
-  const idError = validateQueryIds(idEntries, route);
-  if (idError !== undefined) {
-    return idError;
-  }
   const filterError = validateCompositeFilters(filters.filter, route);
   if (filterError !== undefined) {
     return filterError;
@@ -2506,34 +2485,6 @@ function okStatus(): Status {
     if (error !== undefined) return error;
     pending.push({ leave: filter });
     for (const child of filter.compositeFilter.slice().reverse()) pending.push({ filter: child });
-  }
-
-  return undefined;
-}
-
-/**
- * Checks query ID Any payloads against the registered Entity ID.
- *
- * @param ids Opaque query or subscription IDs.
- * @param route Registered target route with schema and tenancy.
- * @returns The validated query IDs.
- */ function validateQueryIds(
-  ids: readonly (Any | undefined)[] | undefined,
-  route: StateRoute,
-): ContractError | undefined {
-  const schema = route.idField.message;
-  if (schema === undefined || ids === undefined) {
-    return undefined;
-  }
-
-  if (
-    ids.some(
-      (id) =>
-        id === undefined ||
-        (schema.typeName !== AnySchema.typeName && AnyPacker.tryUnpack(id, schema) === undefined),
-    )
-  ) {
-    return invalidQueryError(`QueryService.Read id_filter values must pack ${schema.typeName}.`);
   }
 
   return undefined;
@@ -2634,17 +2585,18 @@ function formatReadError(format: Query["format"], route: StateRoute): ContractEr
  * @param target Declared query or Topic target.
  * @param query Framework Entity read query.
  * @param route Registered target route with schema and tenancy.
- * @returns The validated Entity read plan.
+ * @returns The validated Entity read plan, or undefined when no requested ID can match.
  */
 function createReadPlan(
   target: Target,
   query: Query,
   route: StateRoute,
-): NormalizedQueryPlan<unknown> {
-  const predicate =
-    target.criterion.case === "filters"
-      ? normalizedFilters(target.criterion.value, route)
-      : undefined;
+): NormalizedQueryPlan<unknown> | undefined {
+  let predicate: NormalizedQueryPredicate<unknown> | undefined;
+  if (target.criterion.case === "filters") {
+    predicate = normalizedFilters(target.criterion.value, route);
+    if (!predicate) return undefined;
+  }
   const format = query.format;
   return Object.freeze({
     ...(predicate === undefined ? {} : { predicate }),
@@ -2668,17 +2620,20 @@ function createReadPlan(
  *
  * @param filters Target or subscription filter collection.
  * @param route Registered target route with schema and tenancy.
- * @returns The normalized filter predicates.
+ * @returns Normalized filter predicates, or undefined if no ID can match.
  */ function normalizedFilters(
   filters: TargetFilters,
   route: StateRoute,
-): NormalizedQueryPredicate<unknown> {
+): NormalizedQueryPredicate<unknown> | undefined {
   const predicates: NormalizedQueryPredicate<unknown>[] = [];
   if (filters.idFilter !== undefined) {
-    predicates.push({
-      kind: "ids",
-      ids: filters.idFilter.id.map((id) => decodeQueryIdValue(id, route)),
-    });
+    const ids: unknown[] = [];
+    for (const packed of filters.idFilter.id) {
+      const id = ServiceValues.decodeId(packed, route, "query");
+      if (id !== undefined) ids.push(id);
+    }
+    if (!ids.length) return undefined;
+    predicates.push({ kind: "ids", ids });
   }
   for (const filter of filters.filter) predicates.push(normalizedComposite(filter, route));
   const onlyPredicate = predicates[0];
@@ -2687,17 +2642,6 @@ function createReadPlan(
       ? onlyPredicate
       : { kind: "all", predicates };
   return StorageQueryPolicy.flattenConjunctions(combined);
-}
-
-/**
- * Decodes an opaque query ID using the registered Entity ID schema.
- *
- * @param value Packed Entity ID Any from the query.
- * @param route Registered target route with schema and tenancy.
- * @returns The typed Entity ID.
- */ function decodeQueryIdValue(value: Any, route: StateRoute): unknown {
-  const schema = route.idField.message;
-  return schema === undefined ? decodeAnyValue(value) : decodeAnyValue(value, schema);
 }
 
 /**
@@ -3132,37 +3076,6 @@ function validateSubscriptionPath(fieldPath: readonly string[], label: "field fi
 }
 
 /**
- * Decodes a subscription ID filter using the target ID schema.
- *
- * @param value Packed subscription ID Any.
- * @param route Registered target route with schema and tenancy.
- * @returns The typed subscription filter ID.
- */ function decodeSubscriptionIdValue(value: Any, route: StateRoute): unknown {
-  if (!isAny(value)) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe id_filter values must be packed Any messages.",
-      Code.InvalidArgument,
-    );
-  }
-  if (route.idField.message === undefined) {
-    return decodeAnyValue(value);
-  }
-
-  const decoded =
-    route.idField.message.typeName === AnySchema.typeName
-      ? value
-      : AnyPacker.tryUnpack(value, route.idField.message);
-  if (decoded === undefined) {
-    throw new ConnectError(
-      `SubscriptionService.Subscribe id_filter values must pack ${route.idField.message.typeName}.`,
-      Code.InvalidArgument,
-    );
-  }
-
-  return decoded;
-}
-
-/**
  * Decodes a field-filter Any with its declared value schema.
  *
  * @param value Packed field-filter Any, if present.
@@ -3295,15 +3208,6 @@ function resolveMessagePath(
 }
 
 /**
- * Recognizes a Protobuf Any message by its declared type name.
- *
- * @param value Candidate value to inspect as a Protobuf Any.
- * @returns Whether the value is an Any message.
- */ function isAny(value: unknown): value is Any {
-  return isMessage(value) && value.$typeName === "google.protobuf.Any";
-}
-
-/**
  * Packs a state snapshot and version for a public query result.
  *
  * @typeParam Schema Generated state schema.
@@ -3362,11 +3266,11 @@ function packVersionedState<Schema extends MessageSchema>(
  */ function stateRouteIdField(
   schema: MessageSchema,
   idField: { readonly name?: string; readonly localName?: string } | undefined,
-): MessageFieldInfo {
+): DescField {
   const field =
-    findMessageField(schema, idField?.name ?? "") ??
-    findMessageField(schema, idField?.localName ?? "") ??
-    (schema.fields[0] as unknown as MessageFieldInfo | undefined) ??
+    schema.fields.find((candidate) => candidate.name === idField?.name) ??
+    schema.fields.find((candidate) => candidate.localName === idField?.localName) ??
+    schema.fields[0] ??
     undefined;
 
   if (field === undefined) {
@@ -3577,6 +3481,33 @@ const VALUE_DECODERS = Object.freeze([
  */
 const ServiceValues = Object.freeze({
   /**
+   * Decodes each query or subscription ID according to the target's first field.
+   *
+   * @param value Packed Entity identifier.
+   * @param route Registered Entity state.
+   * @param operation Incoming read operation.
+   * @returns The generated field value or undefined for a nonmatching scalar ID.
+   */
+  decodeId(value: Any, route: StateRoute, operation: "query" | "topic"): unknown {
+    const field = route.idField;
+    const id = PackedIdentity.unpackField(field, value);
+    if (id !== undefined) return id;
+    // A different packed type cannot match a scalar ID, even if its value looks the same.
+    if (field.fieldKind === "scalar") return undefined;
+    const type = field.message?.typeName ?? field.enum?.typeName ?? field.name;
+    if (operation === "query")
+      throw ReadRequestStatus.invalid(
+        "query",
+        false,
+        `QueryService.Read id_filter values must pack ${type}.`,
+      );
+    throw new ConnectError(
+      `SubscriptionService.Subscribe id_filter values must pack ${type}.`,
+      Code.InvalidArgument,
+    );
+  },
+
+  /**
    * Rejects a Topic containing an internal Entity before creating or activating a subscription.
    *
    * @param routes Resolved targets of the entire Topic.
@@ -3700,7 +3631,7 @@ const ServiceValues = Object.freeze({
    */
   validateFilteredSubscriptionTopic(filters: TargetFilters, route: StateRoute): void {
     ServiceValues.validateSubscriptionFilters(filters);
-    for (const id of filters.idFilter?.id ?? []) decodeSubscriptionIdValue(id, route);
+    for (const id of filters.idFilter?.id ?? []) ServiceValues.decodeId(id, route, "topic");
     for (const filter of filters.filter) ServiceValues.validateCompositeFilter(filter, route);
   },
 

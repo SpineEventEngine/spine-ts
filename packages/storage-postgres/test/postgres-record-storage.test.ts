@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,8 @@
  */
 
 import { create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -95,7 +96,7 @@ const driver = vi.hoisted(() => {
 vi.mock("pg", () => ({ Pool: driver.Pool }));
 
 import { PostgresStorageFactory } from "../src/index.js";
-import { EventStoreGroups, StoragePreparations } from "@spine-event-engine/storage/provider";
+import { StoragePreparations } from "@spine-event-engine/storage/provider";
 import { PostgresClientDisposal, PostgresTransactionErrors } from "../src/postgres/errors.js";
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import { PostgresTableSpecs } from "../src/postgres/table-spec.js";
@@ -115,6 +116,91 @@ import { TaskIdSchema } from "../../../examples/todo/generated/spine/examples/to
 import { TaskSchema } from "../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
 
 describe("Postgres record storage", () => {
+  it.each([
+    [null, null],
+    ["first", null],
+    [null, "second"],
+    ["first", "second"],
+  ] as const)("decodes independent pair images %s and %s", async (first, second) => {
+    const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+    const ordinary = driver.query.getMockImplementation();
+    if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+    driver.query.mockImplementation((sql, values) => {
+      if (!sql.includes("FROM (SELECT 1) seed")) return ordinary(sql, values);
+      return Promise.resolve({
+        rows: [
+          {
+            first_bytes:
+              first === null
+                ? null
+                : toBinary(StringValueSchema, create(StringValueSchema, { value: first })),
+            second_bytes:
+              second === null
+                ? null
+                : toBinary(StringValueSchema, create(StringValueSchema, { value: second })),
+          },
+        ],
+      });
+    });
+    try {
+      const found = await records.readPair("first-id", records, "second-id");
+      expect(found.first?.value).toBe(first ?? undefined);
+      expect(found.second?.value).toBe(second ?? undefined);
+      expect(
+        driver.query.mock.calls.find(([sql]) => sql.includes("FROM (SELECT 1) seed"))?.[1],
+      ).toEqual(["first-id", "second-id"]);
+    } finally {
+      records.close();
+    }
+  });
+
+  it("rejects a pair result without the seed row", async () => {
+    const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+    const ordinary = driver.query.getMockImplementation();
+    if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+    driver.query.mockImplementation((sql, values) =>
+      sql.includes("FROM (SELECT 1) seed") ? Promise.resolve({ rows: [] }) : ordinary(sql, values),
+    );
+    try {
+      await expect(records.readPair("first", records, "second")).rejects.toThrow(
+        "pair read returned no row",
+      );
+      expect(
+        driver.query.mock.calls.filter(([sql]) => sql.includes("FROM (SELECT 1) seed")),
+      ).toHaveLength(1);
+    } finally {
+      records.close();
+    }
+  });
+
+  it.each(["first_bytes", "second_bytes"] as const)(
+    "rejects malformed %s in a pair result",
+    async (column) => {
+      const records = (await recordStorage()) as PostgresRecordStorage<string, StringValue>;
+      const ordinary = driver.query.getMockImplementation();
+      if (ordinary === undefined) throw new Error("Expected the ordinary PostgreSQL query stub.");
+      driver.query.mockImplementation((sql, values) =>
+        sql.includes("FROM (SELECT 1) seed")
+          ? Promise.resolve({
+              rows: [
+                {
+                  first_bytes: column === "first_bytes" ? Uint8Array.of(0xff) : null,
+                  second_bytes: column === "second_bytes" ? Uint8Array.of(0xff) : null,
+                },
+              ],
+            })
+          : ordinary(sql, values),
+      );
+      try {
+        await expect(records.readPair("first", records, "second")).rejects.toThrow(
+          "Stored PostgreSQL record data is invalid",
+        );
+      } finally {
+        records.close();
+      }
+    },
+  );
+
   it("uses native history hash indexes with exact identity and cursor comparisons", async () => {
     const spec = AgentHistoryRecords.sqlSpec(
       AgentHistoryRecords.sqlIdText(agentScope),
@@ -426,7 +512,7 @@ describe("Postgres record storage", () => {
   });
 
   it.each(["state", "event"] as const)(
-    "prepares current, %s history, and context EventStore without opening Entity handles",
+    "prepares only current state and %s history without opening Entity handles",
     async (enabled) => {
       const tables = new Map<string, PostgresTableSpec<unknown, Message>>();
       const requested: { source: string; record: string; group?: string }[] = [];
@@ -474,8 +560,8 @@ describe("Postgres record storage", () => {
           taskEntityInput(context, enabled === "state", enabled === "event"),
           "create",
         );
-        expect(requested).toHaveLength(3);
-        expect(requested.slice(0, 2)).toEqual([
+        expect(requested).toHaveLength(2);
+        expect(requested).toEqual([
           { source: TaskSchema.typeName, record: EntityRecordSchema.typeName },
           {
             source: enabled === "state" ? TaskSchema.typeName : EventSchema.typeName,
@@ -483,12 +569,7 @@ describe("Postgres record storage", () => {
             group: TaskSchema.typeName,
           },
         ]);
-        expect(requested[2]).toMatchObject({
-          source: EventSchema.typeName,
-          record: EventSchema.typeName,
-        });
-        expect(requested[2]?.group).toBe(EventStoreGroups.forContext(context.name).name);
-        expect(probed).toHaveLength(3);
+        expect(probed).toHaveLength(2);
         expect(new Set(probed)).toEqual(new Set(tables.keys()));
         expect(opened).not.toHaveBeenCalled();
       } finally {
@@ -1436,102 +1517,15 @@ describe("Postgres record storage", () => {
     expect(driver.connect).toHaveBeenCalledTimes(3);
   });
 
-  it("rejects an immutable record when the existing payload differs", async () => {
-    const storage = (await recordStorage()) as unknown as {
-      write(record: ReturnType<typeof create>): Promise<void>;
-      writeImmutable(record: ReturnType<typeof create>): Promise<void>;
-    };
-    const existing = create(StringValueSchema, { value: "one" });
-    await storage.write(existing);
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) return Promise.resolve({ rowCount: 0, rows: [] });
-      if (sql.startsWith('SELECT "bytes"'))
-        return Promise.resolve({ rows: [{ bytes: toBinary(StringValueSchema, existing) }] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      storage.writeImmutable(create(StringValueSchema, { value: "two" })),
-    ).rejects.toThrow("immutable record collides");
-  });
-
-  it("persists an immutable record when its ID has no conflict", async () => {
-    const storage = await recordStorage();
-
-    await expect(
-      (storage as unknown as { writeImmutable(record: StringValue): Promise<void> }).writeImmutable(
-        create(StringValueSchema, { value: "new" }),
-      ),
-    ).resolves.toBeUndefined();
-
-    expect(driver.calls.some(({ sql }) => sql.includes('ON CONFLICT ("ID") DO NOTHING'))).toBe(
-      true,
-    );
-  });
-
-  it("accepts an immutable record when the conflicting payload is identical", async () => {
+  it("replaces a history row without a prior read", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    const record = create(StringValueSchema, { value: "one" });
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) return Promise.resolve({ rowCount: 0, rows: [] });
-      if (sql.startsWith('SELECT "bytes"'))
-        return Promise.resolve({ rows: [{ bytes: toBinary(StringValueSchema, record) }] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (storage as unknown as { writeImmutable(value: StringValue): Promise<void> }).writeImmutable(
-        record,
-      ),
-    ).resolves.toBeUndefined();
-  });
-
-  it("retries an immutable insert when a conflicting row disappears before inspection", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    let inserts = 0;
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) {
-        inserts += 1;
-        return Promise.resolve({ rowCount: inserts === 1 ? 0 : 1, rows: [] });
-      }
-      if (sql.startsWith('SELECT "bytes"')) return Promise.resolve({ rows: [] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (
-        storage as unknown as { writeImmutable(record: ReturnType<typeof create>): Promise<void> }
-      ).writeImmutable(create(StringValueSchema, { value: "one" })),
-    ).resolves.toBeUndefined();
-
-    expect(inserts).toBe(2);
-  });
-
-  it("bounds immutable insert contention when every collision disappears", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    let inserts = 0;
-    driver.query.mockImplementation((sql, values) => {
-      driver.recordCall(sql, values);
-      if (sql.startsWith("INSERT INTO")) {
-        inserts += 1;
-        return Promise.resolve({ rowCount: 0, rows: [] });
-      }
-      if (sql.startsWith('SELECT "bytes"')) return Promise.resolve({ rows: [] });
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-
-    await expect(
-      (storage as unknown as { writeImmutable(record: StringValue): Promise<void> }).writeImmutable(
-        create(StringValueSchema, { value: "one" }),
-      ),
-    ).rejects.toThrow(/contention exceeded/i);
-    expect(inserts).toBe(3);
+    driver.calls.length = 0;
+    await storage.write(create(StringValueSchema, { value: "new" }));
+    expect(driver.calls.filter(({ sql }) => sql.startsWith('SELECT "bytes"'))).toHaveLength(0);
+    expect(
+      driver.calls.filter(({ sql }) => sql.includes('ON CONFLICT ("ID") DO UPDATE')),
+    ).toHaveLength(1);
   });
 
   it("deletes the matching current row through compare-and-set", async () => {

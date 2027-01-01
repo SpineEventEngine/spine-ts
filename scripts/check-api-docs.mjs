@@ -61,6 +61,9 @@ const expectedProtoExports = [
   "EventId",
   "EventIdSchema",
   "EventSchema",
+  "EventStreamQuerySchema",
+  "EventFilterSchema",
+  "FieldFilterSchema",
   "EventValidationError",
   "EventValidationErrorSchema",
   "IsOption",
@@ -275,17 +278,13 @@ const expectedAuthExports = [
   "IncomingRequests",
   "TransportFacts",
 ];
-const expectedCoreExports = [
-  "AppQueryResponses",
-  "AppQueryResponseFor",
+const expectedBaseExports = [
   "TypeRegistry",
   "TypeRegistryLookup",
-  "TypeRegistry.spineCore",
   "KnownTypes",
   "KnownTypes.instance",
   "KnownTypes.descriptors",
   "KnownTypes.files",
-  "spineCoreRegistry",
   "FileOptionExtension",
   "MessageSchema",
   "MessageInterface",
@@ -293,26 +292,40 @@ const expectedCoreExports = [
   "MessageInterfaces.define",
   "MessageInterfaces.is",
   "TypeMetadata",
-  "MessageValidationResult",
-  "RejectionThrowable",
-  "ValidationException",
-  "RejectionThrowable.create",
-  "RejectionThrowable.is",
-  "Validate.message",
-  "Validate.check",
-  "Validate.createError",
-  "TransitionValidationRequest",
-  "TransitionValidationRule",
-  "TransitionValidationResult",
-  "Validate.transition",
-  "SignalValidationOptions",
-  "PackCommandInput",
-  "PackEventInput",
   "AnyPacker.typeName",
   "AnyPacker.typeNameFrom",
   "AnyPacker.pack",
   "AnyPacker.unpack",
   "AnyPacker.tryUnpack",
+  "StringifierRegistry",
+  "defaultStringifierRegistry",
+];
+const expectedTimeExports = ["Time", "TimeProvider"];
+const expectedValidationExports = [
+  "validate",
+  "ValidatorRegistry",
+  "DetectedViolation",
+  "FieldViolation",
+  "MessageViolation",
+  "MessageValidator",
+  "ValidationContext",
+  "Validate",
+  "MessageValidationResult",
+  "ValidationException",
+  "Validate.message",
+  "Validate.check",
+  "Validate.createError",
+];
+const expectedCoreExports = [
+  "AppQueryResponses",
+  "AppQueryResponseFor",
+  "spineCoreRegistry",
+  "RejectionThrowable",
+  "RejectionThrowable.create",
+  "RejectionThrowable.is",
+  "SignalValidationOptions",
+  "PackCommandInput",
+  "PackEventInput",
   "SignalEnvelopes.command",
   "SignalEnvelopes.event",
 ];
@@ -505,7 +518,7 @@ const expectedStorageExports = [
   "InMemoryStorageBackend",
   "InMemoryRecordStorage",
   "InMemoryStorageFactory",
-  "OnEventAccepted",
+  "EventObserver",
   "NormalizedComparisonOperator",
   "NormalizedQueryEntry",
   "NormalizedQueryOrder",
@@ -535,7 +548,6 @@ const expectedStorageExports = [
   "StorageQueryPolicy",
 ];
 const expectedStorageProviderDocumentedExports = [
-  "AgentCommitInput",
   "AgentCurrentData",
   "AgentHistoryConformance",
   "AgentHistoryConformanceAdapter",
@@ -836,7 +848,6 @@ const expectedServerExports = [
   "InMemorySubscriptionRegistry",
   "StandActivateResult",
   "StandCleanupResult",
-  "StandConflictError",
   "StandCreateResult",
   "StandDeleteResult",
   "StandSubscriptionEntry",
@@ -845,14 +856,7 @@ const expectedServerExports = [
   "StandOptions",
   "StandReadOptions",
   "StandReadResult",
-  "StandRegisterOptions",
   "StandStateTypeError",
-  "StandSubscriptionCapacityError",
-  "StandSubscribeOptions",
-  "StandSubscription",
-  "StandObserver",
-  "StandUpdate",
-  "StandUpdateOptions",
   "EntityScopeReason",
   "TransactionalEntity",
   "TransactionalEntityScopeError",
@@ -883,8 +887,6 @@ const expectedServerExports = [
   "EntityTransactionStatus",
   "EntityTransactionMutator",
   "EntityTransactionVersionMetadata",
-  "StateTransitionRequest",
-  "StateTransitionResult",
   "FirstFieldRoutingHint",
   "GeneratedRegistryDiscovery",
   "GeneratedRegistryDiscoveryError",
@@ -892,7 +894,6 @@ const expectedServerExports = [
   "GeneratedRepositoryOptions",
   "RegistryDiscoveryErrorCode",
   "ActorContextInput",
-  "EntityKind",
   "EntityMetadata",
   "EventRegistrationReadiness",
   "EventRegistrationReadinessLookup",
@@ -930,7 +931,6 @@ const expectedServerExports = [
   "failSignalIntake",
   "isEntitySchema",
   "describeEntityMetadata",
-  "validateEntityStateTransition",
 ];
 const expectedBrowserServerExports = [
   "BrowserAdmission",
@@ -1926,6 +1926,25 @@ function collectForbiddenMembers(value, ownerName, matches) {
 const forbiddenMatches = [];
 collectForbiddenMembers(apiDocs, undefined, forbiddenMatches);
 
+for (const [name, required] of [
+  ["base", expectedBaseExports],
+  ["time", expectedTimeExports],
+  ["validation", expectedValidationExports],
+  [
+    "core/codegen/entity-state",
+    ["AggregateState", "AgentState", "ProjectionState", "ProcessManagerState"],
+  ],
+]) {
+  const path =
+    name === "core/codegen/entity-state" ? "core/src/codegen/entity-state" : name + "/src";
+  const names = collectDirectModuleNames(apiDocs, "packages/" + path);
+  const missing = required.filter((symbol) =>
+    symbol.includes(".") ? !documentedNames.has(symbol) : !names.has(symbol),
+  );
+  if (missing.length) {
+    throw new Error(`Missing TypeDoc exports for ${name}: ${missing.join(", ")}`);
+  }
+}
 const missingCoreExports = expectedCoreExports.filter((name) => !documentedNames.has(name));
 const missingCoreCodegenExports = expectedCoreCodegenExports.filter(
   (name) => !coreCodegenModuleNames.has(name),

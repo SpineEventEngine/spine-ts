@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
 
@@ -32,35 +33,53 @@ export function fixtureRunner(fixture) {
     const template = parse(readFileSync(join(options.cwd, "buf.gen.yaml"), "utf8"));
     const plugins = template?.plugins;
     if (!Array.isArray(plugins)) throw new TypeError("Fixture Buf template lacks plugins");
-    const queries = plugins.filter((plugin) =>
-      String(plugin.local).includes("entity-query-generator"),
-    );
-    if (queries.length !== 1) throw new TypeError("Fixture Buf template requires one query plugin");
-    const base = join(options.cwd, "buf.fixtures.base.yaml");
-    writeFileSync(
-      base,
-      stringify({ ...template, plugins: plugins.filter((p) => p !== queries[0]) }),
-    );
-    const generated = spawnSync(
-      command,
-      ["generate", "--template", base, ...args.slice(3)],
-      options,
-    );
-    if (generated.status !== 0 || generated.signal !== null || generated.error !== undefined)
-      return generated;
-    if (fixture === "core") return generated;
-    const query = join(options.cwd, "buf.fixtures.query.yaml");
-    writeFileSync(query, stringify({ ...template, plugins: queries }));
+    if (plugins.length !== 1 || !String(plugins[0].local).includes("spine-generator"))
+      throw new TypeError("Fixture Buf template requires one Spine plugin");
     const paths = [];
+    const negative = new Set(
+      fixture === "core"
+        ? ["invalid_column_states.proto"]
+        : [
+            "entity-metadata/invalid_column_states.proto",
+            "repository-routing/invalid_project_commands.proto",
+            "entity-metadata/invalid_entity_states.proto",
+            "entity-metadata/unknown_kind_states.proto",
+          ],
+    );
+    const excluded = [];
     for (let index = 3; index < args.length; index += 2) {
       if (args[index] !== "--path" || args[index + 1] === undefined)
         throw new TypeError("Unexpected fixture Buf path arguments");
-      if (args[index + 1] !== "entity-metadata/invalid-column.proto")
-        paths.push("--path", args[index + 1]);
+      if (!negative.has(args[index + 1])) paths.push("--path", args[index + 1]);
+      else excluded.push("--path", args[index + 1]);
     }
-    return paths.length === 0
-      ? generated
-      : spawnSync(command, ["generate", "--template", query, ...paths], options);
+    const generated =
+      paths.length === 0
+        ? { status: 0, signal: null, error: undefined }
+        : spawnSync(command, ["generate", "--template", "buf.gen.yaml", ...paths], options);
+    if (
+      generated.status !== 0 ||
+      generated.signal !== null ||
+      generated.error !== undefined ||
+      excluded.length === 0
+    )
+      return generated;
+    const request = createRequire(import.meta.url);
+    const raw = join(options.cwd, "buf.fixtures.raw.yaml");
+    writeFileSync(
+      raw,
+      stringify({
+        ...template,
+        plugins: [
+          {
+            local: request.resolve("@bufbuild/protoc-gen-es/bin/protoc-gen-es"),
+            out: "output",
+            opt: ["target=ts", "import_extension=js"],
+          },
+        ],
+      }),
+    );
+    return spawnSync(command, ["generate", "--template", raw, ...excluded], options);
   };
 }
 

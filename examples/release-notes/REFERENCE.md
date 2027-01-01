@@ -35,13 +35,13 @@ There is one Agent instance per draft. It uses the same domain ID type as the
 Aggregate, but has a separate Entity state and repository.
 
 The following is an excerpt from [states.proto](proto/spine/examples/releasenotes/states.proto).
-The first Entity-state field is its ID. Its required and validation behavior is
-implicit; those options are not repeated on the field.
+The first field holds the Agent's ID and must be nonempty. When the repository
+routes a signal, it also checks the ID against the rules in `ReleaseDraftId`.
 
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
-message ReleaseNotesAgentState {
-    option (entity).kind = ENTITY;
+message ReleaseNotesProgress {
+    option (entity).kind = AGENT;
 
     // Identifies the draft for which this Agent prepares notes.
     ReleaseDraftId id = 1;

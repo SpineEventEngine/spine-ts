@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import type { Message, MessageShape } from "@bufbuild/protobuf";
+import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -30,8 +30,6 @@ import {
   EventSchema,
   FieldPathSchema,
   OriginSchema,
-  type ProtoModule,
-  TemplateStringSchema,
   TenantIdSchema,
   UserIdSchema,
   type ValidationError,
@@ -42,224 +40,22 @@ import {
 import { CreateProjectSchema as TestCreateProjectSchema } from "../test-fixtures/generated/project_commands_pb.js";
 import { ProjectCreatedSchema as TestProjectCreatedSchema } from "../test-fixtures/generated/project_events_pb.js";
 
+import { AnyPacker, TypeRegistry } from "@spine-event-engine/base";
 import {
-  MessageInterfaces,
+  Validate,
+  ValidationException,
+  type MessageValidationResult,
+} from "@spine-event-engine/validation";
+
+import {
   type PackCommandInput,
   type PackEventInput,
-  type MessageValidationResult,
-  type TypeMetadata,
-  TypeRegistry,
-  KnownTypes,
-  ValidationException,
   RejectionThrowable,
   spineCoreRegistry,
-  Validate,
-  AnyPacker,
   SignalEnvelopes,
 } from "../src/index.js";
 
-type SignalMessage = Message & {
-  readonly $typeName: string;
-};
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-describe("MessageInterfaces", () => {
-  it("creates immutable nominal tokens with copied, deduplicated membership", () => {
-    const schemas = [CommandSchema, EventSchema, CommandSchema] as const;
-    const token = MessageInterfaces.define<SignalMessage, typeof schemas>(schemas);
-
-    expect(token.schemas).toEqual([CommandSchema, EventSchema]);
-    expect(token.schemas).not.toBe(schemas);
-    expect(Object.isFrozen(token)).toBe(true);
-    expect(Object.isFrozen(token.schemas)).toBe(true);
-    expect(MessageInterfaces.is(token)).toBe(true);
-
-    const copies = [
-      { ...token },
-      Object.assign({}, token),
-      Object.create(token),
-      JSON.parse(
-        JSON.stringify({ schemas: token.schemas.map((schema) => ({ typeName: schema.typeName })) }),
-      ),
-      { schemas: token.schemas },
-    ];
-    for (const copy of copies) expect(MessageInterfaces.is(copy)).toBe(false);
-  });
-
-  it("rejects empty and malformed runtime membership", () => {
-    expect(() => MessageInterfaces.define([] as never)).toThrow("at least one schema");
-    expect(() => MessageInterfaces.define([{}] as never)).toThrow("generated message schema");
-    const dynamic: unknown[] = [CommandSchema, CommandSchema, EventSchema];
-    const token = MessageInterfaces.define(dynamic as never);
-    expect(token.schemas).toEqual([CommandSchema, EventSchema]);
-  });
-
-  it("rejects forged descriptor-shaped runtime membership before token registration", () => {
-    const excessiveDescriptorRoots = Array.from({ length: 1_001 }, () => ({}));
-    const deeplyNestedDescriptor = (() => {
-      const descriptor = {
-        kind: "message",
-        typeName: "example.Deep",
-        file: {
-          kind: "file",
-          messages: [] as unknown[],
-          proto: { $typeName: "google.protobuf.FileDescriptorProto" },
-        },
-        proto: { $typeName: "google.protobuf.DescriptorProto" },
-      };
-      let root: object = descriptor;
-      for (let depth = 0; depth <= 10_000; depth += 1) root = { nestedMessages: [root] };
-      descriptor.file.messages.push(root);
-      return descriptor;
-    })();
-    const descriptorWithMessages = (messages: unknown[]) => ({
-      kind: "message",
-      typeName: "example.Malicious",
-      file: {
-        kind: "file",
-        messages,
-        proto: { $typeName: "google.protobuf.FileDescriptorProto" },
-      },
-      proto: { $typeName: "google.protobuf.DescriptorProto" },
-    });
-    const cyclicDescriptorNode: { nestedMessages?: unknown[] } = {};
-    cyclicDescriptorNode.nestedMessages = [cyclicDescriptorNode];
-    const forged = [
-      42,
-      { kind: "message" },
-      {
-        kind: "message",
-        typeName: "example.Forged",
-        file: { kind: "file", messages: [] },
-      },
-      (() => {
-        const descriptor = {
-          kind: "message",
-          typeName: "example.Forged",
-          file: { kind: "file", messages: [] as unknown[] },
-          proto: { $typeName: "google.protobuf.DescriptorProto" },
-        };
-        descriptor.file.messages.push(descriptor);
-        return descriptor;
-      })(),
-      new Proxy(
-        {
-          kind: "message",
-          typeName: "example.Proxy",
-          file: { kind: "file", messages: [] },
-        },
-        {
-          get() {
-            throw new Error("forged getter");
-          },
-        },
-      ),
-      new Proxy(
-        {},
-        {
-          getOwnPropertyDescriptor() {
-            throw new Error("forged reflection trap");
-          },
-        },
-      ),
-      Object.create(null, {
-        kind: { value: "message" },
-        typeName: { get: () => "example.Accessor" },
-        file: { value: { kind: "file", messages: [] } },
-      }),
-      {
-        kind: "message",
-        typeName: "example.Excessive",
-        file: {
-          kind: "file",
-          messages: excessiveDescriptorRoots,
-          proto: { $typeName: "google.protobuf.FileDescriptorProto" },
-        },
-        proto: { $typeName: "google.protobuf.DescriptorProto" },
-      },
-      deeplyNestedDescriptor,
-      descriptorWithMessages([{}]),
-      descriptorWithMessages([cyclicDescriptorNode]),
-      descriptorWithMessages([{ nestedMessages: {} }]),
-    ];
-
-    for (const schema of forged) {
-      expect(() => MessageInterfaces.define([schema] as never)).toThrow(TypeError);
-      expect(() => MessageInterfaces.define([schema] as never)).toThrow(
-        "A message interface requires generated message schemas.",
-      );
-    }
-  });
-
-  it("accepts genuine descriptor membership without invoking an array iterator", () => {
-    const schema = {
-      kind: "message",
-      typeName: "example.IteratorSafe",
-      file: {
-        kind: "file",
-        messages: [] as unknown[],
-        proto: { $typeName: "google.protobuf.FileDescriptorProto" },
-      },
-      proto: { $typeName: "google.protobuf.DescriptorProto" },
-    };
-    schema.file.messages.push(schema);
-    Object.defineProperty(schema.file.messages, Symbol.iterator, {
-      value() {
-        throw new Error("must not invoke descriptor iterator");
-      },
-    });
-
-    expect(MessageInterfaces.define([schema] as never).schemas).toEqual([schema]);
-  });
-
-  it("accepts a genuine generated schema even when its message requires populated fields", () => {
-    const token = MessageInterfaces.define<RequiredName, readonly [typeof RequiredNameSchema]>([
-      RequiredNameSchema,
-    ]);
-
-    expect(token.schemas).toEqual([RequiredNameSchema]);
-  });
-
-  it("enforces non-empty compatible schema tuples at compile time", () => {
-    const compatible = MessageInterfaces.define<SignalMessage, readonly [typeof CommandSchema]>([
-      CommandSchema,
-    ]);
-    expectTypeOf(compatible.schemas).toEqualTypeOf<
-      readonly [typeof CommandSchema, ...(typeof CommandSchema)[]]
-    >();
-
-    const duplicate = MessageInterfaces.define<
-      SignalMessage,
-      readonly [typeof CommandSchema, typeof CommandSchema]
-    >([CommandSchema, CommandSchema]);
-    expectTypeOf(duplicate.schemas).toEqualTypeOf<
-      readonly [typeof CommandSchema, ...(typeof CommandSchema)[]]
-    >();
-
-    const compileFailures = () => {
-      // @ts-expect-error Public factory members are immutable.
-      MessageInterfaces.define = () => compatible;
-      // @ts-expect-error Public guard members are immutable.
-      MessageInterfaces.is = () => true;
-      // @ts-expect-error Interface membership cannot be empty.
-      MessageInterfaces.define<SignalMessage, readonly []>([]);
-      // @ts-expect-error Interface membership contains generated message schemas only.
-      MessageInterfaces.define<SignalMessage, readonly [object]>([{}]);
-      // @ts-expect-error Every member shape must implement the declared interface.
-      MessageInterfaces.define<{ readonly absent: string }, readonly [typeof CommandSchema]>([
-        CommandSchema,
-      ]);
-
-      type MixedSchemas = readonly [typeof RequiredNameSchema, typeof PayloadRejectedSchema];
-      MessageInterfaces.define<Message, MixedSchemas>([RequiredNameSchema, PayloadRejectedSchema]);
-      type MixedMember = MessageShape<MixedSchemas[number]>;
-      const mixedMember = undefined as unknown as MixedMember;
-      // @ts-expect-error `name` is absent from one concrete member of the interface tuple.
-      void mixedMember.name;
-    };
-    void compileFailures;
-  });
-});
 
 type RequiredName = Message<"example.validation.RequiredName"> & {
   name: string;
@@ -318,16 +114,6 @@ const NestedRejectionSchema = messageDesc(
   2,
 ) as GenMessage<NestedRejection>;
 
-function transitionViolation(message: string): ConstraintViolation {
-  return create(ConstraintViolationSchema, {
-    typeName: "example.validation.RequiredName",
-    fieldPath: create(FieldPathSchema, { fieldName: ["name"] }),
-    message: create(TemplateStringSchema, {
-      withPlaceholders: message,
-    }),
-  });
-}
-
 function commandContext() {
   return create(CommandContextSchema, {
     actorContext: create(ActorContextSchema, {
@@ -350,32 +136,6 @@ function fieldPathWithUnknownFields() {
   const unknownField = new Uint8Array([0x98, 0x06, 0x7b]);
 
   return fromBinary(FieldPathSchema, new Uint8Array([...encoded, ...unknownField]));
-}
-
-function module(
-  name: string,
-  schemas: readonly GenMessage<Message>[],
-  dependencies: readonly ProtoModule[] = [],
-): ProtoModule {
-  return Object.freeze({
-    name,
-    schemas: Object.freeze([...schemas]),
-    dependencies: Object.freeze([...dependencies]),
-  });
-}
-
-function cyclicModule(name: string): {
-  name: string;
-  schemas: never[];
-  dependencies: ProtoModule[];
-} {
-  return { name, schemas: [], dependencies: [] };
-}
-
-function freezeModule(module: { schemas: never[]; dependencies: ProtoModule[] }): void {
-  Object.freeze(module.schemas);
-  Object.freeze(module.dependencies);
-  Object.freeze(module);
 }
 
 describe("RejectionThrowable", () => {
@@ -526,209 +286,9 @@ describe("RejectionThrowable", () => {
   });
 });
 
-describe("@spine-event-engine/core type registry", () => {
-  it("reuses generated schema identities from the application catalog", () => {
-    const known = KnownTypes.instance();
-    expect(known.getBySchema(UserIdSchema).schema).toBe(UserIdSchema);
-    expect(known.getByFullName(UserIdSchema.typeName).schema).toBe(UserIdSchema);
-    expect(KnownTypes.files()).toContain(UserIdSchema.file);
-  });
-
-  it("accepts equivalent graphs when only one graph reuses a dependency object", () => {
-    const shared = module("example.shared", [FieldPathSchema]);
-    const left = module("example.application", [], [shared, shared]);
-    const right = module(
-      "example.application",
-      [],
-      [module("example.shared", [FieldPathSchema]), module("example.shared", [FieldPathSchema])],
-    );
-
-    expect(TypeRegistry.from(left, right).list()).toHaveLength(1);
-  });
-
-  it("composes a deep acyclic dependency chain without exhausting the call stack", () => {
-    let chain = module("example.chain.0", [FieldPathSchema]);
-
-    for (let index = 1; index <= 20_000; index += 1) {
-      chain = module(`example.chain.${String(index)}`, [], [chain]);
-    }
-
-    expect(TypeRegistry.from(chain).list()[0]?.fullTypeName).toBe("spine.base.FieldPath");
-  });
-
-  it("rejects self and indirect module dependency cycles", () => {
-    const self = cyclicModule("example.self");
-    self.dependencies.push(self);
-    freezeModule(self);
-    const first = cyclicModule("example.first");
-    const second = cyclicModule("example.second");
-    first.dependencies.push(second);
-    second.dependencies.push(first);
-    freezeModule(first);
-    freezeModule(second);
-
-    expect(() => TypeRegistry.from(self)).toThrow(
-      'Proto module dependency cycle at "example.self".',
-    );
-    expect(() => TypeRegistry.from(first)).toThrow(
-      'Proto module dependency cycle at "example.first".',
-    );
-  });
-
-  it("dynamically unpacks a catalog type", () => {
-    const packed = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "dependency-user" }));
-
-    expect(AnyPacker.unpack(packed)).toEqual(create(UserIdSchema, { value: "dependency-user" }));
-  });
-
-  it("names the nested module that has conflicting content", () => {
-    const left = module(
-      "example.application",
-      [],
-      [module("example.shared", [], [module("example.nested", [FieldPathSchema])])],
-    );
-    const right = module(
-      "example.application",
-      [],
-      [module("example.shared", [], [module("example.nested", [UserIdSchema])])],
-    );
-
-    expect(() => TypeRegistry.from(left, right)).toThrow(
-      'Proto module conflict for "example.nested".',
-    );
-  });
-
-  it("composes modules dependency-first and deduplicates equivalent definitions", () => {
-    const shared = module("example.shared", [FieldPathSchema]);
-    const equivalentShared = module("example.shared", [FieldPathSchema]);
-    const application = module("example.application", [UserIdSchema], [shared, equivalentShared]);
-
-    const registry = TypeRegistry.from(application, shared);
-
-    expect(registry.list().map((metadata) => metadata.fullTypeName)).toEqual([
-      "spine.base.FieldPath",
-      "spine.core.UserId",
-    ]);
-  });
-
-  it("rejects modules that use one name for different definitions", () => {
-    const first = module("example.conflict", [FieldPathSchema]);
-    const conflicting = module("example.conflict", [UserIdSchema]);
-
-    expect(() => TypeRegistry.from(first, conflicting)).toThrow(
-      'Proto module conflict for "example.conflict".',
-    );
-  });
-
-  it("rejects a same-name module that silently drops a declared dependency", () => {
-    const shared = module("example.shared", [FieldPathSchema]);
-    const complete = module("example.application", [UserIdSchema], [shared]);
-    const missingDependency = module("example.application", [UserIdSchema]);
-
-    expect(() => TypeRegistry.from(complete, missingDependency)).toThrow(
-      'Proto module conflict for "example.application".',
-    );
-  });
-
-  it("dynamically unpacks catalog types by full name", () => {
-    const message = create(UserIdSchema, { value: "user-1" });
-    const packed = AnyPacker.pack(UserIdSchema, message);
-    const unknown = create(AnySchema, {
-      typeUrl: "type.spine.io/spine.core.UserId.extra",
-      value: packed.value,
-    });
-    const malformed = create(AnySchema, {
-      typeUrl: packed.typeUrl,
-      value: new Uint8Array([0xff]),
-    });
-
-    expect(AnyPacker.unpack(packed)).toEqual(message);
-    expect(AnyPacker.tryUnpack(unknown)).toBeUndefined();
-    expect(AnyPacker.tryUnpack(malformed)).toBeUndefined();
-  });
-
-  it("reads full names from Any URLs with arbitrary prefixes", () => {
-    expect(AnyPacker.typeName({ typeUrl: "other/prefix/spine.core.UserId" })).toBe(
-      "spine.core.UserId",
-    );
-    expect(AnyPacker.typeName({ typeUrl: "/spine.core.UserId" })).toBe("spine.core.UserId");
-    expect(AnyPacker.typeName({ typeUrl: "spine.core.UserId" })).toBe("");
-    expect(AnyPacker.typeName({ typeUrl: "prefix/" })).toBe("");
-    expect(AnyPacker.typeName(undefined)).toBe("");
-    expect(AnyPacker.typeName(null)).toBe("");
-    expect(AnyPacker.typeNameFrom("spine.core.UserId")).toBe("spine.core.UserId");
-    expect(AnyPacker.typeNameFrom("other/spine.core.UserId")).toBe("spine.core.UserId");
-    expect(AnyPacker.typeNameFrom(undefined)).toBe("");
-    expect(AnyPacker.typeNameFrom(null)).toBe("");
-    expect(AnyPacker.typeNameFrom("bad/type name")).toBe("");
-  });
-
-  it("registers schemas and looks them up by full name and schema identity", () => {
-    const registry = new TypeRegistry();
-
-    const metadata = registry.register(FieldPathSchema);
-    const schemaTypedMetadata: TypeMetadata<typeof FieldPathSchema> =
-      registry.getBySchema(FieldPathSchema);
-
-    expect(metadata.fullTypeName).toBe("spine.base.FieldPath");
-    expect(schemaTypedMetadata.schema).toBe(FieldPathSchema);
-    expect(registry.getByFullName("spine.base.FieldPath")).toBe(metadata);
-    expect(registry.getBySchema(FieldPathSchema)).toBe(metadata);
-    expect(registry.findByFullName("missing.Type")).toBeUndefined();
-  });
-
-  it("throws descriptive lookup errors for missing required types", () => {
-    const registry = new TypeRegistry();
-
-    expect(() => registry.getByFullName("missing.Type")).toThrow(
-      /No schema registered for Protobuf type name "missing\.Type"/,
-    );
-    expect(() => registry.getBySchema(FieldPathSchema)).toThrow(
-      /No metadata registered for schema "spine\.base\.FieldPath"/,
-    );
-  });
-
-  it("rejects duplicate full names and conflicting schema identities", () => {
-    const duplicateFieldPathSchema = { ...FieldPathSchema };
-    const conflictingSchemaIdentity = { ...FieldPathSchema, typeName: "example.Other" };
-    const registry = new TypeRegistry();
-
-    registry.register(FieldPathSchema);
-
-    expect(() => registry.register(duplicateFieldPathSchema)).toThrow(
-      /Duplicate Protobuf type name "spine\.base\.FieldPath"/,
-    );
-    expect(() => registry.register(conflictingSchemaIdentity)).toThrow(
-      /Schema identity conflict for "spine\.base\.FieldPath"/,
-    );
-  });
-
-  it("exposes descriptor-backed metadata", () => {
-    const registry = new TypeRegistry();
-
-    const metadata = registry.register(ValidationErrorSchema);
-
-    expect(metadata.schema).toBe(ValidationErrorSchema);
-    expect(metadata.descriptor).toBe(ValidationErrorSchema);
-    expect(metadata.fileDescriptor.name).toBe("spine/validation/validation_error");
-    expect(metadata.fileName).toBe("spine/validation/validation_error.proto");
-    expect(metadata.firstField?.name).toBe("constraint_violation");
-    expect(metadata.firstFieldName).toBe("constraint_violation");
-  });
-
-  it("does not expose semantic registry metadata or lookup APIs", () => {
-    const registry = new TypeRegistry();
-    const metadata = registry.register(FieldPathSchema);
-    expect(metadata).not.toHaveProperty("semanticTags");
-    expect(metadata).not.toHaveProperty("isTypes");
-    expect(metadata).not.toHaveProperty("everyIsTypes");
-    expect(registry).not.toHaveProperty("findBySemanticTag");
-    expect(registry).not.toHaveProperty("findByIs");
-    expect(registry).not.toHaveProperty("findByEveryIs");
-  });
-
+describe("curated framework type registry", () => {
   it("registers curated schemas by full name", () => {
-    const registry = TypeRegistry.spineCore();
+    const registry = new TypeRegistry(spineCoreRegistry.list().map((entry) => entry.schema));
     expect(registry.getByFullName("spine.core.Command").schema).toBe(CommandSchema);
     expect(registry.getByFullName("spine.core.Event").schema).toBe(EventSchema);
     expect(registry.getByFullName("spine.validation.ConstraintViolation").schema).toBe(
@@ -845,167 +405,6 @@ describe("@spine-event-engine/core validation facade", () => {
     expect(validationError.$typeName).toBe("spine.validation.ValidationError");
     expect(validationError.constraintViolation).toEqual(result.violations);
   });
-
-  it("returns the original message from Validate.check and accepts empty transition rule sets", () => {
-    const message = create(RequiredNameSchema, { name: "ready" });
-
-    expect(Validate.check(RequiredNameSchema, message)).toBe(message);
-    expect(Validate.transition({ schema: RequiredNameSchema, previous: undefined, next: message }))
-      .toMatchInlineSnapshot(`
-        {
-          "error": undefined,
-          "valid": true,
-          "violations": [],
-        }
-      `);
-  });
-
-  it("runs framework transition rules separately from single-message validation", () => {
-    const previous = create(RequiredNameSchema, { name: "first" });
-    const next = create(RequiredNameSchema, { name: "second" });
-    const violation = transitionViolation("The field `name` cannot be reassigned.");
-
-    const singleMessageResult = Validate.message(RequiredNameSchema, next);
-    const transitionResult = Validate.transition({ schema: RequiredNameSchema, previous, next }, [
-      {
-        validateTransition() {
-          return [violation];
-        },
-      },
-    ]);
-
-    expect(singleMessageResult.valid).toBe(true);
-    expect(transitionResult.valid).toBe(false);
-    expect(transitionResult.violations).toEqual([violation]);
-    expect(transitionResult.error?.constraintViolation).toEqual([violation]);
-  });
-
-  it("sanitizes transition-rule returned violation details before aggregation", () => {
-    const previous = create(RequiredNameSchema, { name: "previous-secret" });
-    const next = create(RequiredNameSchema, { name: "next-secret" });
-    const leakingViolation = create(ConstraintViolationSchema, {
-      typeName: "example.validation.RequiredName",
-      fieldPath: create(FieldPathSchema, { fieldName: ["name"] }),
-      fieldValue: create(AnySchema, {
-        typeUrl: "type.example.test/example.SecretState",
-        value: new Uint8Array([115, 101, 99, 114, 101, 116]),
-      }),
-      message: create(TemplateStringSchema, {
-        withPlaceholders: "Name changed from `${previous}` to `${next}`.",
-        placeholderValue: {
-          previous: "previous-secret",
-          next: "next-secret",
-          arbitrary: "rule-owned-secret",
-        },
-      }),
-    });
-
-    const result = Validate.transition({ schema: RequiredNameSchema, previous, next }, [
-      {
-        validateTransition() {
-          return [leakingViolation];
-        },
-      },
-    ]);
-
-    expect(result.valid).toBe(false);
-    if (result.valid) {
-      throw new Error("Expected transition validation to fail.");
-    }
-    const [violation] = result.violations;
-
-    expect(violation.typeName).toBe("example.validation.RequiredName");
-    expect(violation.fieldPath?.fieldName).toEqual(["name"]);
-    expect(violation.fieldValue).toBeUndefined();
-    expect(violation.message?.withPlaceholders).toBe(
-      "Name changed from `${previous}` to `${next}`.",
-    );
-    expect(violation.message?.placeholderValue).toEqual({
-      previous: "[redacted]",
-      next: "[redacted]",
-      arbitrary: "[redacted]",
-    });
-    expect(result.error.constraintViolation).toEqual(result.violations);
-    expect(JSON.stringify(result.violations)).not.toContain("previous-secret");
-    expect(JSON.stringify(result.error)).not.toContain("next-secret");
-    expect(JSON.stringify(result.error)).not.toContain("rule-owned-secret");
-
-    try {
-      throw new ValidationException(result.error);
-    } catch (error) {
-      const validationError = (error as ValidationException).asMessage();
-
-      expect(JSON.stringify(validationError)).not.toContain("previous-secret");
-      expect(JSON.stringify(validationError)).not.toContain("next-secret");
-      expect(JSON.stringify(validationError)).not.toContain("rule-owned-secret");
-    }
-  });
-
-  it("preserves a minimal transition violation without optional details", () => {
-    const state = create(RequiredNameSchema, { name: "ready" });
-    const result = Validate.transition(
-      { schema: RequiredNameSchema, previous: undefined, next: state },
-      [
-        {
-          validateTransition() {
-            return [
-              create(ConstraintViolationSchema, { typeName: "example.Minimal" }),
-              create(ConstraintViolationSchema, {
-                typeName: "example.MessageOnly",
-                message: create(TemplateStringSchema, { withPlaceholders: "Message only." }),
-              }),
-            ];
-          },
-        },
-      ],
-    );
-
-    expect(result.valid).toBe(false);
-    expect(result.violations).toHaveLength(2);
-    expect(result.violations[0]?.typeName).toBe("example.Minimal");
-    expect(result.violations[0]?.message).toBeUndefined();
-    expect(result.violations[0]?.fieldPath).toBeUndefined();
-    expect(result.violations[1]?.message?.placeholderValue).toEqual({});
-  });
-
-  it("isolates throwing transition rules and preserves deterministic rule order", () => {
-    const previous = create(RequiredNameSchema, { name: "first" });
-    const next = create(RequiredNameSchema, { name: "second" });
-    const firstViolation = transitionViolation("first transition violation");
-    const lastViolation = transitionViolation("last transition violation");
-    const calls: string[] = [];
-
-    const result = Validate.transition({ schema: RequiredNameSchema, previous, next }, [
-      {
-        validateTransition() {
-          calls.push("first");
-          return [firstViolation];
-        },
-      },
-      {
-        validateTransition() {
-          calls.push("throwing");
-          throw new Error("raw transition payload secret");
-        },
-      },
-      {
-        validateTransition() {
-          calls.push("last");
-          return [lastViolation];
-        },
-      },
-    ]);
-
-    expect(calls).toEqual(["first", "throwing", "last"]);
-    expect(result.valid).toBe(false);
-    expect(result.violations.map((violation) => violation.message?.withPlaceholders)).toEqual([
-      "first transition violation",
-      "Transition validation rule failed.",
-      "last transition violation",
-    ]);
-    expect(result.violations[1]?.typeName).toBe("example.validation.RequiredName");
-    expect(JSON.stringify(result.error)).not.toContain("raw transition payload secret");
-  });
 });
 
 describe("@spine-event-engine/core envelope packing", () => {
@@ -1069,7 +468,7 @@ describe("@spine-event-engine/core envelope packing", () => {
 
   it("creates distinct fresh command IDs and clones contexts", () => {
     const context = commandContext();
-    const message = create(TestCreateProjectSchema, { memberId: ["project"] });
+    const message = create(TestCreateProjectSchema, { id: "project", memberId: ["member"] });
 
     const first = SignalEnvelopes.command({
       context,
@@ -1102,7 +501,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     const prior = SignalEnvelopes.command({
       context: commandContext(),
       schema: TestCreateProjectSchema,
-      message: create(TestCreateProjectSchema, { memberId: ["prior-project"] }),
+      message: create(TestCreateProjectSchema, { id: "prior-project" }),
     });
     const grandOrigin = SignalEnvelopes.originFromCommand(prior);
     const actorContext = create(ActorContextSchema, {
@@ -1114,7 +513,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     const command = SignalEnvelopes.command({
       context: create(CommandContextSchema, { actorContext, origin: grandOrigin }),
       schema: TestCreateProjectSchema,
-      message: create(TestCreateProjectSchema, { memberId: ["next-project"] }),
+      message: create(TestCreateProjectSchema, { id: "next-project" }),
     });
     const origin = SignalEnvelopes.originFromCommand(command);
 
@@ -1135,7 +534,7 @@ describe("@spine-event-engine/core envelope packing", () => {
   it("rejects a Command without a usable ID before creating an Event origin", () => {
     const message = AnyPacker.pack(
       TestCreateProjectSchema,
-      create(TestCreateProjectSchema, { memberId: ["project"] }),
+      create(TestCreateProjectSchema, { id: "project", memberId: ["member"] }),
     );
     expect(() => SignalEnvelopes.originFromCommand(create(CommandSchema, { message }))).toThrow(
       "non-empty Command ID",
@@ -1192,7 +591,7 @@ describe("@spine-event-engine/core envelope packing", () => {
       const command = SignalEnvelopes.command({
         context: commandContext(),
         schema: TestCreateProjectSchema,
-        message: create(TestCreateProjectSchema),
+        message: create(TestCreateProjectSchema, { id: "project" }),
       });
 
       expect(command.id?.uuid).toBe("6f75b67a-5f23-4b64-8a35-6ce5f8f97cf5");
@@ -1232,7 +631,7 @@ describe("@spine-event-engine/core envelope packing", () => {
         SignalEnvelopes.command({
           context: commandContext(),
           schema: TestCreateProjectSchema,
-          message: create(TestCreateProjectSchema),
+          message: create(TestCreateProjectSchema, { id: "project" }),
         }),
       ).toThrow(/secure random/i);
     } finally {
@@ -1244,7 +643,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     const commandInput: PackCommandInput = {
       context: commandContext(),
       schema: TestCreateProjectSchema,
-      message: create(TestCreateProjectSchema),
+      message: create(TestCreateProjectSchema, { id: "project" }),
     };
     const eventInput: PackEventInput = {
       context: eventContext(),

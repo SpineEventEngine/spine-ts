@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,7 +16,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Agent } from "node:https";
 import { deleteApp, initializeApp, type Credential } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { generateKeyPair, SignJWT } from "jose";
 import { expect, it, vi } from "vitest";

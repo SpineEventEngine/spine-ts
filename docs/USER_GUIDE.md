@@ -152,6 +152,42 @@ Mark only fields that must be queried or sorted with `(column)`. The complete
 Proto record is still stored in full; a field does not become a physical
 provider column simply because it appears in a message.
 
+You can validate a generated message in a browser or Node.js without starting
+a server. Import `@spine-event-engine/core` once before validating Commands or
+Entity states if you need its implicit required-first-field rule. The standalone
+validation package does not register that convention by itself.
+
+Core recognizes Commands by the file name `commands.proto` or
+`*_commands.proto` and Entity states by `(entity)`. For these messages the
+first declared field is implicitly required if its type supports that rule.
+An empty string ID fails. An integer ID can be `0`, including an integer
+wrapper such as `Int32Value` with value `0`. An explicit `(required) = true`
+on that wrapper rejects `0` as its default value. An explicit
+`(required) = false` disables the implicit rule for that field.
+
+A field marked `(validate) = true` triggers nested validation. An empty
+ordinary child message is skipped in a singular field. Put the same child
+in a list or map and each entry is checked.
+
+<!-- docs-snippet-path: packages/validation/src/index.ts -->
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { ModelNameSchema } from "@spine-event-engine/proto/agent";
+import { validate } from "@spine-event-engine/validation";
+
+const name = create(ModelNameSchema, { value: "studio-plan" });
+const violations = validate(ModelNameSchema, name);
+```
+
+An empty array means the declared checks passed. Use
+`Validate.message(schema, message)` when diagnostics cross a trust boundary;
+it removes field values and redacts placeholder values. Add application rules
+with `ValidatorRegistry.add(schema, validator)`. Each rule returns zero or more
+violations, and a throwing rule is logged without turning its failure into an
+input violation. See the [validation guide](../packages/validation/README.md)
+for a typed rule example.
+
 Continue with the [Proto model reference](../packages/proto/REFERENCE.md) for
 the complete generated-contract and source-provenance rules.
 
@@ -557,8 +593,11 @@ Handlers may return their normal result directly or as exactly one built-in `Pro
 Nested promises and thenable lookalikes are rejected during handler analysis.
 The Entity's handling operation waits until the promise settles. A rejected promise
 discards its draft and produced output, but it cannot undo an HTTP call
-or another external side effect already started by the handler. Database
-transactions cover the short reads and writes, not the asynchronous handler wait.
+or another external side effect already started by the handler. Successful
+processing saves current state and optional histories in ordered operations.
+A later storage failure leaves completed writes in place.
+`DeliveryMonitor` handles the failed reception; its default marks the Inbox
+input delivered.
 
 Process Managers and Agents provide protected `select()` read APIs. They read
 eventually consistent Entity state, so an Aggregate must never use that data

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { clone, create, ScalarType, type Message } from "@bufbuild/protobuf";
+import { clone, create, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import {
   AnySchema,
@@ -27,13 +27,12 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import {
   EventSchema,
   ResponseSchema,
   StatusSchema,
   TenantIdSchema,
-  VersionSchema,
   type Event,
   type TenantId,
 } from "@spine-event-engine/proto";
@@ -55,9 +54,30 @@ import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/ser
 
 import { eventBusAccess, type EventBus, type EventSubscription } from "../bus/event-bus.js";
 import { EventOriginFilters } from "./event-origin-filter.js";
-import type { StandSourceUpdate as StandUpdate } from "./stand-direct-delivery.js";
 
 /* eslint-disable @typescript-eslint/no-extraneous-class */
+
+/**
+ * Preserves committed metadata and detached domain values before public filtering.
+ *
+ * @typeParam Schema The registered state schema.
+ */
+interface StandUpdate<Schema extends MessageSchema = MessageSchema> {
+  /**
+   * Identifier carried by the committed System Event.
+   */
+  readonly packedId: Any;
+
+  /**
+   * Committed current state before filtering.
+   */
+  readonly state: MessageShape<Schema>;
+
+  /**
+   * Committed prior state when the update replaced one.
+   */
+  readonly previousState?: MessageShape<Schema>;
+}
 
 /**
  * Describes a state type that a Stand can observe for a canonical definition.
@@ -71,11 +91,6 @@ export interface StandObservedState {
    * The state schema used for filtering and packing.
    */
   readonly schema: MessageSchema;
-
-  /**
-   * The local state property containing the entity ID.
-   */
-  readonly idField: string;
 }
 
 /**
@@ -115,7 +130,6 @@ interface LifecycleMessage extends Message {
   readonly entity?: { readonly id?: Any; readonly typeName: string };
   readonly state?: Any;
   readonly lastState?: Any;
-  readonly version?: import("@spine-event-engine/proto").Version;
 }
 
 /**
@@ -408,8 +422,6 @@ export class SubscriptionObservers {
       lifecycle.entity.id === undefined
     )
       return;
-    const id = SubscriptionObservers.#entityId(state, lifecycle.entity.id);
-    if (id === undefined) return;
     const lastState =
       lifecycle.lastState === undefined
         ? undefined
@@ -417,13 +429,12 @@ export class SubscriptionObservers {
     if (
       lastState === undefined ||
       matcher.match({
-        typeName: state.schema.typeName,
-        id,
+        packedId: lifecycle.entity.id,
         state: lastState,
       }) === undefined
     )
       return;
-    onUpdate(SubscriptionObservers.#removalUpdate(id, state, subscription, targetIndex));
+    onUpdate(SubscriptionObservers.#removalUpdate(lifecycle.entity.id, subscription, targetIndex));
   }
 
   /**
@@ -446,18 +457,12 @@ export class SubscriptionObservers {
       lifecycle.state === undefined
     )
       return;
-    const id = SubscriptionObservers.#entityId(state, lifecycle.entity.id);
     const entityState = AnyPacker.tryUnpack(lifecycle.state, state.schema);
-    if (id === undefined || entityState === undefined) return;
+    if (entityState === undefined) return;
     const rendered = render(
       Object.freeze({
-        typeName: state.schema.typeName,
-        id,
+        packedId: lifecycle.entity.id,
         state: entityState,
-        ...(lifecycle.version === undefined
-          ? {}
-          : { version: clone(VersionSchema, lifecycle.version) }),
-        ...(tenantId === undefined ? {} : { tenantId: clone(TenantIdSchema, tenantId) }),
       }),
     );
     if (rendered !== undefined) onUpdate(rendered);
@@ -467,8 +472,7 @@ export class SubscriptionObservers {
    * Creates a successful entity update that marks the specified entity ID as no longer matching.
    */
   static #removalUpdate(
-    id: unknown,
-    state: StandObservedState,
+    packedId: Any,
     subscription: Subscription,
     targetIndex: number,
   ): SubscriptionUpdate {
@@ -481,7 +485,7 @@ export class SubscriptionObservers {
         value: create(EntityUpdatesSchema, {
           update: [
             create(EntityStateUpdateSchema, {
-              id: SubscriptionObservers.#packEntityId(state, id),
+              id: packedId,
               kind: { case: "noLongerMatching", value: true },
             }),
           ],
@@ -517,12 +521,12 @@ export class SubscriptionObservers {
           value: create(EntityUpdatesSchema, {
             update: [
               create(EntityStateUpdateSchema, {
-                id: SubscriptionObservers.#packEntityId(state, update.id),
+                id: update.packedId,
                 kind:
                   match === "state"
                     ? {
                         case: "state",
-                        value: AnyPacker.pack(state.schema, clone(state.schema, update.state)),
+                        value: AnyPacker.pack(state.schema, update.state),
                       }
                     : { case: "noLongerMatching", value: true },
               }),
@@ -568,25 +572,20 @@ export class SubscriptionObservers {
     if (
       !change?.entity ||
       AnyPacker.typeNameFrom(change.entity.typeName) !== state.schema.typeName ||
+      change.entity.id === undefined ||
       change.newState === undefined
     )
       return undefined;
     const newState = AnyPacker.tryUnpack(change.newState, state.schema);
-    const id = SubscriptionObservers.#entityId(state, change.entity.id);
-    if (newState === undefined || id === undefined) return undefined;
+    if (newState === undefined) return undefined;
     const oldState =
       change.oldState === undefined
         ? undefined
         : AnyPacker.tryUnpack(change.oldState, state.schema);
     return Object.freeze({
-      typeName: state.schema.typeName,
-      id,
+      packedId: change.entity.id,
       ...(oldState === undefined ? {} : { previousState: oldState }),
       state: newState,
-      ...(change.newVersion === undefined
-        ? {}
-        : { version: clone(VersionSchema, change.newVersion) }),
-      ...(tenantId === undefined ? {} : { tenantId: clone(TenantIdSchema, tenantId) }),
     });
   }
 
@@ -610,11 +609,7 @@ export class SubscriptionObservers {
     const target = subscription.topic?.target[targetIndex];
     if (target?.criterion.case !== "filters") return { match: () => "state" };
     const filters = target.criterion.value;
-    const idField = SubscriptionObservers.#findField(state.schema, state.idField);
-    const identifiers = filters.idFilter?.id.map((value) => {
-      const id = SubscriptionObservers.#decodeId(value, idField?.message);
-      return SubscriptionObservers.#idKey(id, idField?.message);
-    });
+    const identifiers = filters.idFilter?.id.map((value) => PackedIdentity.key(value));
     const idKeys = identifiers === undefined ? undefined : new Set(identifiers);
     const predicate = SubscriptionObservers.#createPredicate(filters.filter, state.schema);
     return {
@@ -622,11 +617,8 @@ export class SubscriptionObservers {
        * Returns state when the new state matches, removal when only the previous state matched, or undefined otherwise.
        */
       match(update) {
-        if (
-          idKeys !== undefined &&
-          !idKeys.has(SubscriptionObservers.#idKey(update.id, idField?.message))
-        ) {
-          return undefined;
+        if (idKeys !== undefined) {
+          if (!idKeys.has(PackedIdentity.key(update.packedId))) return undefined;
         }
         if (predicate(update.state)) return "state";
         return update.previousState !== undefined && predicate(update.previousState)
@@ -770,30 +762,6 @@ export class SubscriptionObservers {
   }
 
   /**
-   * Decodes an Any identifier using its known field schema, preserving Any when that is the declared type.
-   */
-  static #decodeId(value: Any, schema: MessageSchema | undefined): unknown {
-    return schema === undefined
-      ? SubscriptionObservers.#unpackValue(value)
-      : schema.typeName === AnySchema.typeName
-        ? value
-        : AnyPacker.tryUnpack(value, schema);
-  }
-
-  /**
-   * Decodes the ID from a lifecycle or state change using the observed Entity schema.
-   *
-   * @param state Observed Entity metadata.
-   * @param packed Identifier carried by the Event.
-   * @returns The decoded identifier when available.
-   */
-  static #entityId(state: StandObservedState, packed: Any | undefined): unknown {
-    if (packed === undefined) return undefined;
-    const schema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    return SubscriptionObservers.#unpackValue(packed, schema);
-  }
-
-  /**
    * Unpacks a typed Any value when possible, then tries supported protobuf wrapper schemas before
    * returning the original Any.
    */
@@ -823,23 +791,6 @@ export class SubscriptionObservers {
   ]);
 
   /**
-   * Builds a membership key with the same typed comparisons as Entity ID equality.
-   *
-   * @param value Decoded Entity ID.
-   * @param schema Declared message ID schema, when present.
-   * @returns A stable key for membership lookup.
-   */
-  static #idKey(value: unknown, schema?: MessageSchema): unknown {
-    if (schema !== undefined && SubscriptionObservers.#isMessage(value))
-      return `message:${PackedIdentity.key(AnyPacker.pack(schema, value))}`;
-    if (SubscriptionObservers.#isAny(value)) return `any:${PackedIdentity.key(value)}`;
-    if (value instanceof Uint8Array) return `bytes:${Buffer.from(value).toString("hex")}`;
-    if (typeof value === "string") return `string:${value}`;
-    if (typeof value === "number" && Object.is(value, -0)) return "number:-0";
-    return value;
-  }
-
-  /**
    * Compares protobuf messages and Any values by wire bytes, byte arrays by contents, and other values with Object.is.
    */
   static #equals(left: unknown, right: unknown, schema?: MessageSchema): boolean {
@@ -857,84 +808,6 @@ export class SubscriptionObservers {
       return SubscriptionObservers.#sameBytes(left, right);
     }
     return Object.is(left, right);
-  }
-
-  /**
-   * Packs supported Entity identifier values into Any using the state ID field schema or matching protobuf wrapper.
-   */
-  static #packEntityId(state: StandObservedState, id: unknown): Any | undefined {
-    if (SubscriptionObservers.#isAny(id)) return clone(AnySchema, id);
-    const field = state.schema.fields.find(
-      (candidate) => candidate.name === state.idField || candidate.localName === state.idField,
-    );
-    if (field?.fieldKind === "message") {
-      return SubscriptionObservers.#isMessage(id)
-        ? AnyPacker.pack(field.message as MessageSchema, id)
-        : undefined;
-    }
-    if (field?.fieldKind !== "scalar") return undefined;
-    return SubscriptionObservers.#packScalarId(field.scalar, id);
-  }
-
-  /**
-   * Packs an Entity ID with the wrapper prescribed by its declared scalar type.
-   *
-   * @param scalar The declared ID scalar type.
-   * @param id The ID value to pack.
-   * @returns The packed ID, or nothing when the value does not match the type.
-   */
-  static #packScalarId(scalar: ScalarType, id: unknown): Any | undefined {
-    if (scalar === ScalarType.STRING && typeof id === "string")
-      return AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }));
-    if (scalar === ScalarType.BOOL && typeof id === "boolean")
-      return AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: id }));
-    if (scalar === ScalarType.BYTES && id instanceof Uint8Array)
-      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
-    if (typeof id === "number") return SubscriptionObservers.#packNumberId(scalar, id);
-    if (typeof id === "bigint") return SubscriptionObservers.#packBigIntId(scalar, id);
-    return undefined;
-  }
-
-  /**
-   * Packs a 32-bit or floating-point Entity ID with its declared scalar wrapper.
-   *
-   * @param scalar The declared ID scalar type.
-   * @param id The numeric ID value.
-   * @returns The packed ID, or nothing when this is not a numeric scalar type.
-   */
-  static #packNumberId(scalar: ScalarType, id: number): Any | undefined {
-    if (scalar === ScalarType.DOUBLE)
-      return AnyPacker.pack(DoubleValueSchema, create(DoubleValueSchema, { value: id }));
-    if (scalar === ScalarType.FLOAT)
-      return AnyPacker.pack(FloatValueSchema, create(FloatValueSchema, { value: id }));
-    if (scalar === ScalarType.UINT32 || scalar === ScalarType.FIXED32)
-      return AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: id }));
-    if (
-      scalar === ScalarType.INT32 ||
-      scalar === ScalarType.SINT32 ||
-      scalar === ScalarType.SFIXED32
-    )
-      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: id }));
-    return undefined;
-  }
-
-  /**
-   * Packs a 64-bit Entity ID with its declared signedness.
-   *
-   * @param scalar The declared ID scalar type.
-   * @param id The 64-bit ID value.
-   * @returns The packed ID, or nothing when this is not a 64-bit scalar type.
-   */
-  static #packBigIntId(scalar: ScalarType, id: bigint): Any | undefined {
-    if (scalar === ScalarType.UINT64 || scalar === ScalarType.FIXED64)
-      return AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: id }));
-    if (
-      scalar === ScalarType.INT64 ||
-      scalar === ScalarType.SINT64 ||
-      scalar === ScalarType.SFIXED64
-    )
-      return AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }));
-    return undefined;
   }
 
   /**
@@ -958,11 +831,9 @@ export class SubscriptionObservers {
   static #eventTenant(event: Event): TenantId | undefined {
     switch (event.context?.origin.case) {
       case "importContext":
-        return SubscriptionObservers.#tenantValue(event.context.origin.value.tenantId);
+        return event.context.origin.value.tenantId;
       case "pastMessage":
-        return SubscriptionObservers.#tenantValue(
-          event.context.origin.value.actorContext?.tenantId,
-        );
+        return event.context.origin.value.actorContext?.tenantId;
       default:
         return undefined;
     }

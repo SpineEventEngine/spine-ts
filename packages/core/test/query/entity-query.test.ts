@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -27,30 +27,31 @@ import {
 } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker, EntityColumn, EntityQuery, Ordering } from "../../src/index.js";
-import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
+import { AnyPacker } from "@spine-event-engine/base";
+import { EntityColumn, EntityQuery, Ordering } from "@spine-event-engine/core";
+import { GeneratedEntityColumns, GeneratedEntityQueries } from "@spine-event-engine/core/codegen";
 import { EntityQueryDescription } from "../../src/query/entity-query.js";
 import {
   ProjectStatus,
-  ProjectOverviewStateSchema,
-  ProjectOverviewWithMetricsStateSchema,
+  ProjectOverviewSchema,
+  ProjectOverviewWithMetricsSchema,
 } from "../../test-fixtures/entity-column-fixtures.js";
 import { ProjectLeadSchema } from "../../test-fixtures/generated/project_states_pb.js";
 
 const columns = EntityColumn.register(
-  ProjectOverviewStateSchema,
-  GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
-    title: { field: ProjectOverviewStateSchema.field.title, comparison: "ordering" as const },
-    priority: { field: ProjectOverviewStateSchema.field.priority, comparison: "ordering" as const },
-    status: { field: ProjectOverviewStateSchema.field.status, comparison: "equality" as const },
-    dueAt: { field: ProjectOverviewStateSchema.field.dueAt, comparison: "ordering" as const },
-    owner: { field: ProjectOverviewStateSchema.field.owner, comparison: "equality" as const },
+  ProjectOverviewSchema,
+  GeneratedEntityColumns.define(ProjectOverviewSchema, {
+    title: { field: ProjectOverviewSchema.field.title, comparison: "ordering" as const },
+    priority: { field: ProjectOverviewSchema.field.priority, comparison: "ordering" as const },
+    status: { field: ProjectOverviewSchema.field.status, comparison: "equality" as const },
+    whenDue: { field: ProjectOverviewSchema.field.whenDue, comparison: "ordering" as const },
+    owner: { field: ProjectOverviewSchema.field.owner, comparison: "equality" as const },
     fingerprint: {
-      field: ProjectOverviewStateSchema.field.fingerprint,
+      field: ProjectOverviewSchema.field.fingerprint,
       comparison: "ordering" as const,
     },
-    active: { field: ProjectOverviewStateSchema.field.active, comparison: "equality" as const },
-    sequence: { field: ProjectOverviewStateSchema.field.sequence, comparison: "ordering" as const },
+    active: { field: ProjectOverviewSchema.field.active, comparison: "equality" as const },
+    sequence: { field: ProjectOverviewSchema.field.sequence, comparison: "ordering" as const },
   }),
 );
 const context = create(ActorContextSchema, {
@@ -58,38 +59,38 @@ const context = create(ActorContextSchema, {
 });
 const { eq, gt } = EntityQuery;
 const scalarColumns = EntityColumn.register(
-  ProjectOverviewWithMetricsStateSchema,
-  GeneratedEntityColumns.define(ProjectOverviewWithMetricsStateSchema, {
+  ProjectOverviewWithMetricsSchema,
+  GeneratedEntityColumns.define(ProjectOverviewWithMetricsSchema, {
     doubleValue: {
-      field: ProjectOverviewWithMetricsStateSchema.field.doubleValue,
+      field: ProjectOverviewWithMetricsSchema.field.doubleValue,
       comparison: "ordering" as const,
     },
     floatValue: {
-      field: ProjectOverviewWithMetricsStateSchema.field.floatValue,
+      field: ProjectOverviewWithMetricsSchema.field.floatValue,
       comparison: "ordering" as const,
     },
     uint64Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.uint64Value,
+      field: ProjectOverviewWithMetricsSchema.field.uint64Value,
       comparison: "ordering" as const,
     },
     fixed64Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.fixed64Value,
+      field: ProjectOverviewWithMetricsSchema.field.fixed64Value,
       comparison: "ordering" as const,
     },
     uint32Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.uint32Value,
+      field: ProjectOverviewWithMetricsSchema.field.uint32Value,
       comparison: "ordering" as const,
     },
     fixed32Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.fixed32Value,
+      field: ProjectOverviewWithMetricsSchema.field.fixed32Value,
       comparison: "ordering" as const,
     },
     sfixed64Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.sfixed64Value,
+      field: ProjectOverviewWithMetricsSchema.field.sfixed64Value,
       comparison: "ordering" as const,
     },
     sint64Value: {
-      field: ProjectOverviewWithMetricsStateSchema.field.sint64Value,
+      field: ProjectOverviewWithMetricsSchema.field.sint64Value,
       comparison: "ordering" as const,
     },
   }),
@@ -99,7 +100,7 @@ const selectedColumns: Pick<typeof columns, "priority" | "status"> = columns;
 describe("EntityQuery", () => {
   it("rejects an unknown direction before the query reaches storage", () => {
     const builder = EntityQuery.describe({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
     });
@@ -108,7 +109,7 @@ describe("EntityQuery", () => {
 
   it("builds nested generated-style conditions with typed ordered and lifecycle columns", () => {
     const generated = GeneratedEntityQueries.define({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
       accessors: {
@@ -157,7 +158,7 @@ describe("EntityQuery", () => {
 
   it("keeps either branches synchronous and limited to conditions", () => {
     const generated = GeneratedEntityQueries.define({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
       accessors: { title: "title", priority: "priority" },
@@ -247,7 +248,7 @@ describe("EntityQuery", () => {
   it("rejects malformed dynamic generated accessors and empty OR branches", () => {
     expect(() =>
       GeneratedEntityQueries.define({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         columns,
         idField: "id",
         accessors: { build: "title" } as never,
@@ -255,14 +256,14 @@ describe("EntityQuery", () => {
     ).toThrow(/accessor "build" is invalid/u);
     expect(() =>
       GeneratedEntityQueries.define({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         columns,
         idField: "id",
         accessors: { title: "missing" } as never,
       }).create(),
     ).toThrow(/accessor "title" is invalid/u);
     const generated = GeneratedEntityQueries.define({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
       accessors: { title: "title" },
@@ -281,22 +282,22 @@ describe("EntityQuery", () => {
   it("builds an independent context-free description for later execution", () => {
     const bytes = new Uint8Array([1, 2, 3]);
     const owner = create(ProjectLeadSchema, { value: "first" });
-    const dueAt = create(TimestampSchema, { seconds: 12n });
+    const whenDue = create(TimestampSchema, { seconds: 12n });
     const draft = EntityQuery.describe({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
     })
       .byId(...Array.from({ length: 1_201 }, (_, index) => `task-${String(index)}`))
       .where(EntityQuery.eq(columns.fingerprint, bytes))
       .where(EntityQuery.eq(columns.owner, owner))
-      .where(EntityQuery.ge(columns.dueAt, dueAt))
+      .where(EntityQuery.ge(columns.whenDue, whenDue))
       .orderBy(columns.priority)
       .limit(5);
     const built = draft.build();
     bytes[0] = 9;
     owner.value = "later";
-    dueAt.seconds = 99n;
+    whenDue.seconds = 99n;
     draft.where(EntityQuery.eq(columns.title, "Later"));
 
     expect(built.build().context).toBeUndefined();
@@ -321,7 +322,7 @@ describe("EntityQuery", () => {
     });
     expect(plan.predicate.predicates[3]).toMatchObject({
       kind: "comparison",
-      column: "due_at",
+      column: "when_due",
       value: { seconds: 12n },
     });
     expect(built.buildPlan()).toEqual(plan);
@@ -332,7 +333,7 @@ describe("EntityQuery", () => {
   });
 
   it("compiles the shared DSL to a storage-neutral execution plan", () => {
-    const plan = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+    const plan = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
       .byId("task-1")
       .where(EntityQuery.eq(columns.title, "Awaiting"))
       .orderBy(columns.priority, Ordering.descending)
@@ -353,7 +354,7 @@ describe("EntityQuery", () => {
   });
 
   it("compiles IDs, nested predicates, repeated ordering, and a limit", () => {
-    const query = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+    const query = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
       .byId("task-1", "task-2")
       .where(
         EntityQuery.all(
@@ -372,7 +373,7 @@ describe("EntityQuery", () => {
     const roundTripped = fromBinary(QuerySchema, toBinary(QuerySchema, query));
     const filters = roundTripped.target?.criterion;
 
-    expect(roundTripped.target?.type).toBe("spine_ts.client.test.ProjectOverviewState");
+    expect(roundTripped.target?.type).toBe("spine_ts.client.test.ProjectOverview");
     expect(filters?.case).toBe("filters");
     if (filters?.case !== "filters") throw new Error("Expected query filters.");
     expect(filters.value.idFilter?.id).toHaveLength(2);
@@ -420,7 +421,7 @@ describe("EntityQuery", () => {
   it("packs a detached byte range operand with byte-column ordering", () => {
     const bytes = new Uint8Array([1, 2]);
     const query = EntityQuery.describe({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       idField: "id",
     })
@@ -447,7 +448,7 @@ describe("EntityQuery", () => {
 
   it("compile-covers the documented ID and complete comparison-helper surface", () => {
     const documented = EntityQuery.select({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       context,
     })
@@ -468,7 +469,7 @@ describe("EntityQuery", () => {
 
   it("accepts the full uint32 range of positive ResponseFormat limits", () => {
     const query = EntityQuery.select({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       context,
     }).orderBy(columns.priority);
@@ -478,46 +479,46 @@ describe("EntityQuery", () => {
 
   it("rejects invalid runtime limits before wire compilation", () => {
     const unordered = EntityQuery.select({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       context,
     }).limit(1);
     expect(() => unordered.build()).toThrow("Entity query limit requires ordering.");
     expect(() => unordered.buildPlan()).toThrow("Entity query limit requires ordering.");
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(0),
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context }).limit(0),
     ).toThrow("positive integer");
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(1.5),
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context }).limit(1.5),
     ).toThrow("positive integer");
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).byId(),
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context }).byId(),
     ).toThrow("must not be empty");
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).byId(
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context }).byId(
         undefined as never,
       ),
     ).toThrow("must not be empty");
   });
 
   it("types ID filters from the selected Entity state", () => {
-    const query = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    const query = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context });
     query.byId("task-1");
-    // @ts-expect-error A number is not the selected ProjectOverviewState string identifier.
+    // @ts-expect-error A number is not the selected ProjectOverview string identifier.
     query.byId(1);
-    // @ts-expect-error A generated message is not the selected ProjectOverviewState string identifier.
+    // @ts-expect-error A generated message is not the selected ProjectOverview string identifier.
     query.byId(create(TimestampSchema));
   });
 
   it("packs descriptor and system column value families", () => {
-    const query = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+    const query = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
       .where(
         EntityQuery.all(
           EntityQuery.eq(columns.active, false),
           EntityQuery.eq(columns.fingerprint, new Uint8Array([1, 2])),
           EntityQuery.eq(columns.status, ProjectStatus.CLOSED),
           EntityQuery.eq(columns.sequence, 4n),
-          EntityQuery.gt(columns.dueAt, create(TimestampSchema, { seconds: 2n })),
+          EntityQuery.gt(columns.whenDue, create(TimestampSchema, { seconds: 2n })),
           EntityQuery.eq(columns.version, create(VersionSchema, { number: 3 })),
           EntityQuery.eq(columns.archived, false),
           EntityQuery.eq(columns.deleted, false),
@@ -533,21 +534,21 @@ describe("EntityQuery", () => {
 
   it("emits minimal include-all, ID-only, predicate-only, and order-only shapes", () => {
     const includeAll = EntityQuery.select({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       context,
     }).build();
-    const idOnly = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+    const idOnly = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
       .byId("task-1")
       .build();
     const predicateOnly = EntityQuery.select({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       columns,
       context,
     })
       .where(EntityQuery.eq(columns.title, "A"))
       .build();
-    const orderOnly = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+    const orderOnly = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
       .orderBy(columns.title)
       .build();
 
@@ -562,7 +563,7 @@ describe("EntityQuery", () => {
 
   it("packs every frozen numeric scalar family", () => {
     const query = EntityQuery.select({
-      schema: ProjectOverviewWithMetricsStateSchema,
+      schema: ProjectOverviewWithMetricsSchema,
       columns: scalarColumns,
       context,
     })
@@ -598,7 +599,7 @@ describe("EntityQuery", () => {
     const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
     cyclic.predicates.push(cyclic);
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
         .where(cyclic as never)
         .buildPlan(),
     ).toThrow("must not contain cycles");
@@ -608,21 +609,21 @@ describe("EntityQuery", () => {
       deep = { kind: "all", predicates: [deep] };
     }
     expect(
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
         .where(deep as never)
         .buildPlan().predicate,
     ).toBeDefined();
 
     const wide = { kind: "all", predicates: new Array(10_001).fill(leaf) };
     expect(
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context })
         .where(wide as never)
         .buildPlan().predicate,
     ).toBeDefined();
   });
 
   it("accepts more than 10000 distinct top-level predicates", () => {
-    const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    const builder = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context });
     for (let index = 0; index < 10_000; index += 1) {
       builder.where(eq(columns.title, `Task ${String(index)}`));
     }
@@ -633,11 +634,11 @@ describe("EntityQuery", () => {
   it("detaches includeAll criteria in a query description", () => {
     const input = create(QuerySchema, {
       target: {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: { case: "includeAll", value: true },
       },
     });
-    const description = new EntityQueryDescription(ProjectOverviewStateSchema, input, {});
+    const description = new EntityQueryDescription(ProjectOverviewSchema, input, {});
     const left = description.build();
     const right = description.build();
     if (left.target?.criterion.case !== "includeAll") throw new Error("Expected includeAll.");
@@ -652,7 +653,7 @@ describe("EntityQuery", () => {
   it("keeps unknown wire fields when detaching a query description", () => {
     const unknownField = Uint8Array.of(0xa0, 0x06, 0x01);
     const wire = fromBinary(QuerySchema, unknownField);
-    const description = new EntityQueryDescription(ProjectOverviewStateSchema, wire, {});
+    const description = new EntityQueryDescription(ProjectOverviewSchema, wire, {});
     expect(toBinary(QuerySchema, description.build()).slice(-3)).toEqual(unknownField);
   });
 
@@ -663,11 +664,11 @@ describe("EntityQuery", () => {
     cyclic.compositeFilter.push(cyclic);
     const wire = create(QuerySchema, {
       target: create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: { case: "filters", value: create(TargetFiltersSchema, { filter: [cyclic] }) },
       }),
     });
-    expect(() => new EntityQueryDescription(ProjectOverviewStateSchema, wire, {})).toThrow(
+    expect(() => new EntityQueryDescription(ProjectOverviewSchema, wire, {})).toThrow(
       "must not contain cycles",
     );
   });
@@ -677,7 +678,7 @@ describe("EntityQuery", () => {
     cyclic.predicates.push(cyclic);
     expect(
       () =>
-        new EntityQueryDescription(ProjectOverviewStateSchema, create(QuerySchema), {
+        new EntityQueryDescription(ProjectOverviewSchema, create(QuerySchema), {
           predicate: cyclic as never,
         }),
     ).toThrow("must not contain cycles");
@@ -695,14 +696,14 @@ describe("EntityQuery", () => {
 
     for (const [predicate, expected] of malformed) {
       const builder = EntityQuery.select({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         columns,
         context,
       }).where(predicate as never);
       expect(() => builder.build()).toThrow(expected);
       expect(() => builder.buildPlan()).toThrow(expected);
       const draft = EntityQuery.describe({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         columns,
         idField: "id",
       }).where(predicate as never);
@@ -712,9 +713,9 @@ describe("EntityQuery", () => {
 
   it("rejects an ID filter when the target descriptor has no ID field", () => {
     const schemaWithoutFields = {
-      ...ProjectOverviewStateSchema,
+      ...ProjectOverviewSchema,
       fields: [],
-    } as unknown as typeof ProjectOverviewStateSchema;
+    } as unknown as typeof ProjectOverviewSchema;
 
     expect(() =>
       EntityQuery.select({ schema: schemaWithoutFields, columns: columns as never, context })
@@ -727,7 +728,7 @@ describe("EntityQuery", () => {
     expect(() => eq(columns.priority, Number.NaN)).toThrow("wrong type");
     expect(() => eq(columns.active, "true" as never)).toThrow("wrong type");
     expect(() => eq(columns.fingerprint, "bytes" as never)).toThrow("wrong type");
-    expect(() => eq(columns.dueAt, { $typeName: "wrong.Type" } as never)).toThrow("wrong type");
+    expect(() => eq(columns.whenDue, { $typeName: "wrong.Type" } as never)).toThrow("wrong type");
     expect(() => gt(columns.status as never, ProjectStatus.OPEN as never)).toThrow(
       "does not support",
     );
@@ -735,15 +736,13 @@ describe("EntityQuery", () => {
     const valid = eq(columns.title, "A");
     const forged = { ...valid, operator: "unknown" } as never;
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
-        .where(forged)
-        .build(),
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns, context }).where(forged).build(),
     ).toThrow("not recognized");
 
     const { title: omitted, ...withoutTitle } = columns;
     void omitted;
     expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns: withoutTitle, context })
+      EntityQuery.select({ schema: ProjectOverviewSchema, columns: withoutTitle, context })
         .where(valid as never)
         .build(),
     ).toThrow("does not belong");
@@ -755,13 +754,13 @@ describe("EntityQuery", () => {
       gt(columns.status, ProjectStatus.OPEN);
       // @ts-expect-error numeric columns reject string values.
       eq(columns.priority, "high");
-      const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+      const builder = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context });
       // @ts-expect-error equality-only enum columns cannot be used for ordering.
       builder.orderBy(columns.status);
       // @ts-expect-error predicates from a different Projection cannot enter this builder.
       builder.where(eq(scalarColumns.doubleValue, 1));
       const selectedBuilder = EntityQuery.select({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         columns: selectedColumns,
         context,
       });
@@ -777,12 +776,12 @@ describe("EntityQuery", () => {
   });
 
   it("rejects equality-only generated columns from untyped order requests", () => {
-    const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    const builder = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context });
     expect(() => builder.orderBy(columns.deleted as never)).toThrow("does not support ordering");
   });
 
   it("offers no field-selection method on the authored builder", () => {
-    const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    const builder = EntityQuery.select({ schema: ProjectOverviewSchema, columns, context });
     expect("mask" in builder).toBe(false);
   });
 });

@@ -14,6 +14,23 @@ Implementation is still pending.
 
 ## Non-Blocking Questions
 
+### Event messages in client subscriptions (2026-12-28)
+
+The maintainer approved matching the [Spine JVM change to EventUpdates](https://github.com/SpineEventEngine/core-jvm/commit/73ceea93bde5e828a0262749e4e1e2fb6056155b)
+in a future task. The current Protobuf validation task keeps the existing
+subscription format and client callbacks.
+
+Today, Spine TS sends Event envelopes in `EventUpdates.event` (field 1).
+For example, a subscriber to `TaskRenamed` can read the new title from the
+message and the time of the change from the callback's second argument,
+`EventContext`.
+
+In the future task, keep the envelope on the server for filtering and send
+only the packed messages in `EventUpdates.message` (field 2). Update the
+browser and Node.js clients, examples and tests together. The callback
+will receive the message alone. Check callers that read the Event context,
+including the Todo tests for rejections.
+
 ### Simplification of the AI API (2026-12-22)
 
 The project maintainer considers the current AI API too complex and verbose.

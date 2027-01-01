@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,6 +12,19 @@
  * the License.
  */
 
+import {
+  type FieldFilter,
+  FieldFilterSchema as generatedFieldFilterSchema,
+} from "../generated/spine/base/field_filter_pb.js";
+import {
+  type EventFilter,
+  EventFilterSchema as generatedEventFilterSchema,
+} from "../generated/spine/server/event/event_filter_pb.js";
+import {
+  type EventStreamQuery,
+  EventStreamQuerySchema as eventStreamQuerySchema,
+  type EventStreamQuery_Limit,
+} from "../generated/spine/server/event/event_stream_query_pb.js";
 import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { FieldOptions, FileOptions, MessageOptions } from "@bufbuild/protobuf/wkt";
 import {
@@ -104,8 +117,6 @@ import {
   EntityOptionSchema as generatedEntityOptionSchema,
   EntityOption_Kind as generatedEntityOptionKind,
   EntityOption_KindSchema as entityOptionKindSchema,
-  EntityOption_Visibility as generatedEntityOptionVisibility,
-  EntityOption_VisibilitySchema as entityOptionVisibilitySchema,
   EveryIsOptionSchema as everyIsOptionSchema,
   file_spine_options as generatedFileSpineOptions,
   column as generatedColumn,
@@ -409,17 +420,12 @@ export const EntityOption_Kind: typeof generatedEntityOptionKind = generatedEnti
  */
 export const EntityOption_KindSchema: GenEnum<EntityOption["kind"]> = entityOptionKindSchema;
 
-/**
- * Enum for `EntityOption.Visibility`.
- */
-export const EntityOption_Visibility: typeof generatedEntityOptionVisibility =
-  generatedEntityOptionVisibility;
-
-/**
- * Enum descriptor for `EntityOption.Visibility`.
- */
-export const EntityOption_VisibilitySchema: GenEnum<EntityOption["visibility"]> =
-  entityOptionVisibilitySchema;
+/* eslint-disable @typescript-eslint/no-deprecated -- Preserve the upstream deprecation on both exports. */
+export {
+  EntityOption_Visibility,
+  EntityOption_VisibilitySchema,
+} from "../generated/spine/options_pb.js";
+/* eslint-enable @typescript-eslint/no-deprecated */
 
 /**
  * Schema for `spine.base.FieldPath`.
@@ -594,3 +600,26 @@ export const ConstraintViolationSchema: GenMessage<ConstraintViolation> =
 export * from "../generated/spine/core/bounded_context_pb.js";
 export * from "../generated/spine/server/integration/broker_pb.js";
 export * from "../generated/spine/server/transport/transport_pb.js";
+
+/**
+ * Schema for `spine.base.FieldFilter`.
+ */
+export const FieldFilterSchema: GenMessage<FieldFilter> = generatedFieldFilterSchema;
+
+export type { FieldFilter };
+
+/**
+ * Schema for `spine.server.event.EventFilter`.
+ */
+export const EventFilterSchema: GenMessage<EventFilter> = generatedEventFilterSchema;
+
+export type { EventFilter };
+
+/**
+ * Schema for `spine.server.event.EventStreamQuery`.
+ */
+export const EventStreamQuerySchema: GenMessage<EventStreamQuery> = eventStreamQuerySchema;
+
+export { EventStreamQuery_LimitSchema } from "../generated/spine/server/event/event_stream_query_pb.js";
+
+export type { EventStreamQuery, EventStreamQuery_Limit };

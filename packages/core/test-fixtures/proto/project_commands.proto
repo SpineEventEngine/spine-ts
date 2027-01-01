@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,6 +15,11 @@ syntax = "proto3";
 
 package example.project;
 
+// Creates a project with an assigned identifier and initial members.
 message CreateProject {
-  repeated string member_id = 1;
+  // Identifies the project to create.
+  string id = 1;
+
+  // Lists the members to add when creating the project.
+  repeated string member_id = 2;
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,12 +14,13 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandSchema, EventContextSchema, EventSchema } from "@spine-event-engine/proto";
 import { ProjectCreatedSchema } from "../../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  PublishedProjectStateSchema,
+  ProjectOverviewSchema,
+  PublishedProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -41,7 +42,7 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const targetId = Identifiers.pack("string", "project-routed");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
@@ -82,7 +83,7 @@ describe("LocalProjectionInbox", () => {
   });
 
   it("rejects a saved Projection row whose shard differs from its routed target", async () => {
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const targetId = Identifiers.pack("string", "project-mismatch");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
@@ -124,8 +125,8 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const overviewType = ProjectOverviewStateSchema.typeName;
-    const publishedType = PublishedProjectStateSchema.typeName;
+    const overviewType = ProjectOverviewSchema.typeName;
+    const publishedType = PublishedProjectSchema.typeName;
     const strategy: DeliveryStrategy = {
       shardCount: 8,
       shardFor(_id, type) {
@@ -219,7 +220,7 @@ describe("LocalProjectionInbox", () => {
     };
     const inbox = new LocalProjectionInbox("ExternalProjects", readiness, undefined, strategy);
     const deliverTarget = vi.fn(() => Promise.resolve());
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     inbox.register({ targetTypeName, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "project-remote", name: "Remote" });
     const event = SignalEnvelopes.event({
@@ -251,7 +252,7 @@ describe("LocalProjectionInbox", () => {
     const observer = vi.fn();
     const readiness = new DeliveryReadiness(undefined, delivery, undefined, false, observer);
     const inbox = new LocalProjectionInbox("CustomProjects", readiness);
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const deliverTarget = vi.fn(() => Promise.resolve());
     inbox.register({ targetTypeName, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "custom-project", name: "Custom" });
@@ -284,7 +285,7 @@ describe("LocalProjectionInbox", () => {
       "UnroutedProjects",
       new DeliveryReadiness(undefined, delivery, undefined, false, observer),
     );
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const project = create(ProjectCreatedSchema, { id: "unrouted-project", name: "Custom" });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -318,7 +319,7 @@ describe("LocalProjectionInbox", () => {
       entered.resolve(undefined);
       await release.promise;
     });
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     inbox.register({ targetTypeName, deliver: deliverTarget });
     readiness.configureDirect((message) => inbox.deliver(message));
     const event = SignalEnvelopes.event({

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,27 +18,27 @@ import { FieldOptionsSchema, MessageOptionsSchema } from "@bufbuild/protobuf/wkt
 import { column, entity } from "@spine-event-engine/proto";
 
 export {
-  ProjectStateSchema,
+  ProjectSchema,
   ProjectStatus,
-  ProjectOverviewWithLabelCatalogStateSchema,
-  ProjectOverviewWithDisplayLabelStateSchema,
-  ProjectOverviewWithTagsStateSchema,
-  ProjectWorkflowStateSchema,
-  ProjectOverviewStateSchema,
-  ProjectOverviewWithMetricsStateSchema,
+  ProjectWorkflowSchema,
+  ProjectOverviewSchema,
+  ProjectOverviewWithMetricsSchema,
 } from "./generated/project_states_pb.js";
+export {
+  ProjectOverviewWithLabelCatalogSchema,
+  ProjectOverviewWithDisplayLabelSchema,
+  ProjectOverviewWithTagsSchema,
+} from "./generated/invalid_column_states_pb.js";
 export type { ProjectLead } from "./generated/project_states_pb.js";
-import { ProjectOverviewStateSchema } from "./generated/project_states_pb.js";
-import type { ProjectOverviewState } from "./generated/project_states_pb.js";
+import { ProjectOverviewSchema } from "./generated/project_states_pb.js";
+import type { ProjectOverview } from "./generated/project_states_pb.js";
 
-export function projectionSchemaWithRawEntityOption(
-  data: Uint8Array,
-): GenMessage<ProjectOverviewState> {
+export function projectionSchemaWithRawEntityOption(data: Uint8Array): GenMessage<ProjectOverview> {
   const options = create(MessageOptionsSchema);
   options.$unknown = [{ no: entity.number, wireType: 2, data }];
   return {
-    ...ProjectOverviewStateSchema,
-    proto: { ...ProjectOverviewStateSchema.proto, options },
+    ...ProjectOverviewSchema,
+    proto: { ...ProjectOverviewSchema.proto, options },
   };
 }
 
@@ -46,7 +46,7 @@ export function projectionFieldWithRawColumnOption(data: Uint8Array) {
   const options = create(FieldOptionsSchema);
   options.$unknown = [{ no: column.number, wireType: 0, data }];
   return {
-    ...ProjectOverviewStateSchema.field.title,
-    proto: { ...ProjectOverviewStateSchema.field.title.proto, options },
+    ...ProjectOverviewSchema.field.title,
+    proto: { ...ProjectOverviewSchema.field.title.proto, options },
   };
 }

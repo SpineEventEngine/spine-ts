@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import type { MessageShape } from "@bufbuild/protobuf";
-import { type MessageInterface, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageInterface, type MessageSchema } from "@spine-event-engine/base";
 import type { EventContext } from "@spine-event-engine/proto";
 import type {
   RepositoryEntityType,
@@ -176,18 +176,23 @@ export class StateUpdateRouting<
    */
   route(
     schemaOrToken: MessageSchema | MessageInterface<object, InterfaceRouteSchemas>,
-    via: StateUpdateRoute<Id>,
+    via: (...args: never[]) => unknown,
   ): this {
     if (typeof via !== "function")
       throw new TypeError("State-update routing requires a route function.");
     const state = StateUpdateRoutingInternals.state(this);
     if (RoutingDeclarations.isInterfaceTokenCandidate(schemaOrToken)) {
-      RoutingDeclarations.routeInterface(state, schemaOrToken, via, "State-update routing");
+      RoutingDeclarations.routeInterface(
+        state,
+        schemaOrToken,
+        via as StateUpdateRoute<Id>,
+        "State-update routing",
+      );
     } else {
       RoutingDeclarations.exact(
         state,
         schemaOrToken,
-        via,
+        via as StateUpdateRoute<Id>,
         "State-update routing has a duplicate exact state-update route.",
       );
     }

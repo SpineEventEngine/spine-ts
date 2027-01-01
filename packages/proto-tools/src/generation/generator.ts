@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -30,7 +30,7 @@ import {
 } from "node:fs";
 import { constants } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, matchesGlob, relative, resolve } from "node:path";
+import { basename, dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
@@ -43,7 +43,6 @@ import { ModelGraph, type ResolvedModel, type ResolvedModelGraph } from "../mode
 import { ManifestFile, type ManifestFileOperations } from "../io/atomic-manifest.js";
 import { generatedSource, normalizeGeneratedTree } from "./generated-source-policy.js";
 import { assertSourceViewCurrent, modelSourceView, writeViewRecord } from "./source-view.js";
-import type { ModelSourceView } from "./source-view.js";
 import { StandaloneModelFreshness } from "./standalone-model-freshness.js";
 import { LegacyVisibilityWarning } from "./legacy-visibility-warning.js";
 
@@ -85,25 +84,6 @@ export interface GenerationOperations {
     output: string,
     owned: readonly string[],
     packageName: string,
-    runner?: SubprocessRunner,
-  ) => void;
-
-  /**
-   * Executes interface companion generation after primary Buf generation succeeds.
-   *
-   * @param moduleRoot The temporary Buf module root.
-   * @param output The temporary generated-output directory.
-   * @param owned The package-relative Proto paths to generate.
-   * @param packageName The owning model package name.
-   * @param sourceView The bounded authored-source and staged-output compiler view.
-   * @param runner The optional subprocess runner.
-   */
-  readonly runInterfacePhase?: (
-    moduleRoot: string,
-    output: string,
-    owned: readonly string[],
-    packageName: string,
-    sourceView: ModelSourceView,
     runner?: SubprocessRunner,
   ) => void;
 
@@ -280,14 +260,14 @@ const BufTemplate = Object.freeze({
   /**
    * Describes one TypeScript plugin for Buf's generation template.
    *
-   * @param executable Direct executable or Node plugin module.
-   * @param node Whether Node must launch the module.
+   * @param executable Node plugin module.
    * @returns YAML lines for the plugin.
    */
-  plugin(executable: string, node: boolean): readonly string[] {
+  plugin(executable: string): readonly string[] {
     return [
-      node ? "  - local:" : `  - local: ${executable}`,
-      ...(node ? [`      - ${process.execPath}`, `      - ${executable}`] : []),
+      "  - local:",
+      `      - ${process.execPath}`,
+      `      - ${executable}`,
       "    out: output",
       "    opt:",
       "      - target=ts",
@@ -299,14 +279,12 @@ const BufTemplate = Object.freeze({
    * Writes the normal Buf template with query generation for model packages.
    *
    * @param moduleRoot Staged Buf module directory.
-   * @param protocGenEs Protobuf-ES generator executable.
    */
-  write(moduleRoot: string, protocGenEs: string): void {
+  write(moduleRoot: string): void {
     writeFileSync(join(moduleRoot, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n", "utf8");
     const plugins = [
-      ...BufTemplate.plugin(protocGenEs, false),
-      ...BufTemplate.plugin(BufTemplate.pluginPath("rejection-generator"), true),
-      ...BufTemplate.plugin(BufTemplate.pluginPath("entity-query-generator"), true),
+      ...BufTemplate.plugin(BufTemplate.pluginPath("spine-generator")),
+      "    strategy: all",
     ];
     writeFileSync(
       join(moduleRoot, "buf.gen.yaml"),
@@ -626,13 +604,7 @@ const protoGeneration = Object.freeze({
    */
   emitModel(stage: ModelGenerationStage, manifest: ProtoManifest): string[] {
     const { packageRoot, config, operations, graph, moduleRoot, output } = stage;
-    protoGeneration.copyOwnedSources(
-      packageRoot,
-      config.protoRoot,
-      moduleRoot,
-      manifest.protoFiles,
-    );
-    for (const model of graph.models) protoGeneration.copyDependencySources(model, moduleRoot);
+    protoGeneration.prepareModel(stage, manifest);
     (operations.runBuf ?? protoGeneration.runBuf)(
       moduleRoot,
       output,
@@ -641,8 +613,7 @@ const protoGeneration = Object.freeze({
       operations.runProcess,
     );
     const warnings = protoGeneration.modelWarnings(stage, manifest);
-    protoGeneration.emitCompanions(stage, manifest);
-    protoGeneration.assertRejectionRuntimeDependency(packageRoot, config.packageName, output);
+    protoGeneration.assertCompanionRuntimeDependencies(packageRoot, config.packageName, output);
     (operations.rewriteImports ?? protoGeneration.rewriteDependencyImports)(
       output,
       graph.protoOwners,
@@ -660,6 +631,29 @@ const protoGeneration = Object.freeze({
   },
 
   /**
+   * Copies Proto sources and passes the compiler view to the Buf plugin.
+   *
+   * @param stage The model generation stage.
+   * @param manifest The selected model Proto paths.
+   */
+  prepareModel(stage: ModelGenerationStage, manifest: ProtoManifest): void {
+    const { packageRoot, config, operations, graph, moduleRoot } = stage;
+    protoGeneration.copyOwnedSources(
+      packageRoot,
+      config.protoRoot,
+      moduleRoot,
+      manifest.protoFiles,
+    );
+    for (const model of graph.models) protoGeneration.copyDependencySources(model, moduleRoot);
+    if (operations.runBuf === undefined)
+      writeFileSync(
+        join(moduleRoot, ".spine-source-view.json"),
+        `${JSON.stringify(stage.sourceView)}\n`,
+        "utf8",
+      );
+  },
+
+  /**
    * Reads authored Entity visibility warnings from the staged Buf descriptor.
    *
    * @param stage Staged generation state.
@@ -673,27 +667,6 @@ const protoGeneration = Object.freeze({
       readFileSync(descriptorPath),
       join(stage.sourceView.packageRoot, stage.config.protoRoot),
       manifest.protoFiles,
-    );
-  },
-
-  /**
-   * Writes interface companions through the configured process seam.
-   *
-   * @param stage Staged generation state.
-   * @param manifest Package manifest.
-   */
-  emitCompanions(stage: ModelGenerationStage, manifest: ProtoManifest): void {
-    const { config, operations, moduleRoot, output, sourceView } = stage;
-    const runInterfacePhase =
-      operations.runInterfacePhase ??
-      (operations.runBuf === undefined ? protoGeneration.runInterfacePhase : () => undefined);
-    runInterfacePhase(
-      moduleRoot,
-      output,
-      manifest.protoFiles,
-      config.packageName,
-      sourceView,
-      operations.runProcess,
     );
   },
 
@@ -923,7 +896,7 @@ const protoGeneration = Object.freeze({
     const sources = imports.flatMap((model) => ProtoManifest.read(model.root).protoFiles);
     return generatedSource(
       [
-        'import { TypeRegistry } from "@spine-event-engine/core";',
+        'import { TypeRegistry } from "@spine-event-engine/base";',
         ...imports.map(
           (model, index) =>
             `import { ${model.moduleExport} as ${aliases[index] ?? "model"} } from ${JSON.stringify(model.name)};`,
@@ -963,19 +936,13 @@ const protoGeneration = Object.freeze({
   },
 
   /**
-   * Checks for a direct core runtime dependency when query or rejection code was generated.
+   * Reads direct dependencies from the model package manifest.
    *
-   * @param packageRoot Model package directory containing package.json.
+   * @param packageRoot Directory containing package.json.
    * @param packageName Package named in dependency errors.
-   * @param output Staged generated files inspected for query or rejection companions.
+   * @returns Dependencies declared for runtime use.
    */
-  assertRejectionRuntimeDependency(packageRoot: string, packageName: string, output: string): void {
-    const files = protoGeneration.files(output);
-    const rejections = files.some((file) => file.endsWith("rejections.ts"));
-    const queries = files.some(
-      (file) => file.endsWith("_query.ts") || file.endsWith("_app_query.ts"),
-    );
-    if (!rejections && !queries) return;
+  runtimeDependencies(packageRoot: string, packageName: string): Record<string, unknown> {
     let dependencies: unknown;
     try {
       const packageJson: unknown = JSON.parse(
@@ -988,17 +955,47 @@ const protoGeneration = Object.freeze({
     } catch {
       ProtoGenerationErrors.fail(packageName, "cannot read package runtime dependencies");
     }
+    return dependencies !== null && typeof dependencies === "object"
+      ? (dependencies as Record<string, unknown>)
+      : {};
+  },
+
+  /**
+   * Checks direct runtime dependencies required by generated companions.
+   *
+   * @param packageRoot Model package directory containing package.json.
+   * @param packageName Package named in dependency errors.
+   * @param output Staged generated files inspected for companions.
+   */
+  assertCompanionRuntimeDependencies(
+    packageRoot: string,
+    packageName: string,
+    output: string,
+  ): void {
+    const files = protoGeneration.files(output);
+    const interfaceRoot = join(output, "interfaces") + sep;
+    const interfaces = files.some(
+      (file) => file.startsWith(interfaceRoot) && file.endsWith(".ts") && !file.endsWith("_pb.ts"),
+    );
+    const rejections = files.some((file) => file.endsWith("rejections.ts"));
+    const queries = files.some(
+      (file) => file.endsWith("_query.ts") || file.endsWith("_app_query.ts"),
+    );
+    if (!interfaces && !rejections && !queries) return;
+    const runtimeDependencies = protoGeneration.runtimeDependencies(packageRoot, packageName);
+    if (interfaces && typeof runtimeDependencies["@spine-event-engine/base"] !== "string")
+      ProtoGenerationErrors.fail(
+        packageName,
+        "interface generation requires direct runtime dependency @spine-event-engine/base",
+      );
+    if (!rejections && !queries) return;
     const requirement =
       rejections && queries
         ? "rejection and Entity query generation require"
         : rejections
           ? "rejection generation requires"
           : "Entity query generation requires";
-    if (
-      dependencies === null ||
-      typeof dependencies !== "object" ||
-      typeof (dependencies as Record<string, unknown>)["@spine-event-engine/core"] !== "string"
-    )
+    if (typeof runtimeDependencies["@spine-event-engine/core"] !== "string")
       ProtoGenerationErrors.fail(
         packageName,
         `${requirement} direct runtime dependency @spine-event-engine/core`,
@@ -1095,8 +1092,7 @@ const protoGeneration = Object.freeze({
     runner: SubprocessRunner = (command, arguments_, options) =>
       spawnSync(command, arguments_, options),
   ): void {
-    const protocGenEs = protoGeneration.resolveTool("@bufbuild/protoc-gen-es/bin/protoc-gen-es");
-    BufTemplate.write(moduleRoot, protocGenEs);
+    BufTemplate.write(moduleRoot);
     const buf = protoGeneration.resolveTool("@bufbuild/buf/bin/buf");
     const generated = runner(
       buf,
@@ -1121,66 +1117,6 @@ const protoGeneration = Object.freeze({
   },
 
   /**
-   * Creates interface companions after primary Proto generation.
-   *
-   * @param moduleRoot Staged Buf module directory.
-   * @param output Staged generated-output directory.
-   * @param owned Proto paths belonging to the model.
-   * @param packageName Package named in interface generation failures.
-   * @param sourceView Authored-source view passed to the companion plugin.
-   * @param runner Subprocess seam used for Buf invocation.
-   */
-  runInterfacePhase(
-    moduleRoot: string,
-    output: string,
-    owned: readonly string[],
-    packageName: string,
-    sourceView: ModelSourceView,
-    runner: SubprocessRunner = (command, arguments_, options) =>
-      spawnSync(command, arguments_, options),
-  ): void {
-    writeFileSync(
-      join(moduleRoot, ".spine-source-view.json"),
-      `${JSON.stringify(sourceView)}\n`,
-      "utf8",
-    );
-    const interfaceGenerator = fileURLToPath(
-      new URL(
-        import.meta.url.endsWith(".ts") ? "./interface-generator.ts" : "./interface-generator.js",
-        import.meta.url,
-      ),
-    );
-    writeFileSync(
-      join(moduleRoot, "buf.interfaces.gen.yaml"),
-      [
-        "version: v2",
-        "plugins:",
-        "  - local:",
-        `      - ${process.execPath}`,
-        `      - ${interfaceGenerator}`,
-        "    out: output",
-        "    opt:",
-        "      - target=ts",
-        "      - import_extension=js",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    const buf = protoGeneration.resolveTool("@bufbuild/buf/bin/buf");
-    const generated = runner(
-      buf,
-      [
-        "generate",
-        "--template",
-        "buf.interfaces.gen.yaml",
-        ...owned.flatMap((file) => ["--path", file]),
-      ],
-      { cwd: moduleRoot, encoding: "utf8", timeout: bufTimeoutMs, maxBuffer: bufMaxBuffer },
-    );
-    protoGeneration.assertBufResult(packageName, "interface generation", generated);
-  },
-
-  /**
    * Converts a failed Buf subprocess result into a package-scoped error.
    *
    * @param packageName Package named in the error.
@@ -1189,7 +1125,7 @@ const protoGeneration = Object.freeze({
    */
   assertBufResult(
     packageName: string,
-    phase: "generation" | "interface generation" | "validation",
+    phase: "generation" | "validation",
     result: SpawnSyncReturns<string>,
   ): void {
     if (result.error !== undefined) {

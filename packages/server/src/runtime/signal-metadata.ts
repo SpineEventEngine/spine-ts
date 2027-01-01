@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -23,7 +23,9 @@ import {
   type Any,
   type Timestamp,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, Time, type TimeProvider } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time, type TimeProvider } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   type ActorContext,
@@ -53,7 +55,7 @@ export interface SignalMetadataOptions {
   // prettier-ignore
 
   /**
-   * Supplies precise timestamps; defaults to shared `Time` from `@spine-event-engine/core/time`.
+   * Supplies precise timestamps; defaults to shared `Time` from `@spine-event-engine/time`.
    */
   readonly timeProvider?: TimeProvider;
 }

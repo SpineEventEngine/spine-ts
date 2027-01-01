@@ -51,16 +51,11 @@ describe("internal fixture Buf boundary", () => {
           [
             "version: v2",
             "plugins:",
-            "  - local: protoc-gen-es",
-            "    out: output",
             "  - local:",
             "      - node",
-            "      - rejection-generator.js",
+            "      - spine-generator.js",
             "    out: output",
-            "  - local:",
-            "      - node",
-            "      - entity-query-generator.js",
-            "    out: output",
+            "    strategy: all",
             "",
           ].join("\n"),
         );
@@ -78,7 +73,7 @@ describe("internal fixture Buf boundary", () => {
             "--template",
             "buf.gen.yaml",
             "--path",
-            "entity-metadata/invalid-column.proto",
+            "entity-metadata/invalid_column_states.proto",
             "--path",
             "entity-metadata/project_states.proto",
           ],
@@ -89,16 +84,18 @@ describe("internal fixture Buf boundary", () => {
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
-        expect(calls[0]).toContain("entity-metadata/invalid-column.proto");
-        expect(readFileSync(join(root, "buf.fixtures.base.yaml"), "utf8")).not.toContain(
-          "entity-query-generator",
-        );
+        expect(calls[0]).toContain("entity-metadata/project_states.proto");
         if (fixture === "core") {
           expect(calls).toHaveLength(1);
+          expect(calls[0]).toContain("entity-metadata/invalid_column_states.proto");
         } else {
           expect(calls).toHaveLength(2);
-          expect(calls[1]).toContain("entity-metadata/project_states.proto");
-          expect(calls[1]).not.toContain("entity-metadata/invalid-column.proto");
+          expect(calls[0]).not.toContain("entity-metadata/invalid_column_states.proto");
+          expect(calls[1]).toContain("entity-metadata/invalid_column_states.proto");
+          expect(calls[1]).not.toContain("entity-metadata/project_states.proto");
+          const raw = readFileSync(join(root, "buf.fixtures.raw.yaml"), "utf8");
+          expect(raw).toContain("protoc-gen-es");
+          expect(raw).not.toContain("spine-generator");
         }
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -109,23 +106,26 @@ describe("internal fixture Buf boundary", () => {
   it("rolls back a different invalid server fixture column", async () => {
     const root = process.cwd();
     const live = join(root, "packages/server/test-fixtures");
-    const stage = mkdtempSync(join(live, ".fixture-query-test-"));
+    const stage = realpathSync(mkdtempSync(join(tmpdir(), "spine-fixture-query-test-")));
     const executable = prepareProtoToolsBootstrap(root);
     try {
+      symlinkSync(join(live, "node_modules"), join(stage, "node_modules"), "junction");
       for (const name of ["package.json", "spine-proto.json", "proto"])
         cpSync(join(live, name), join(stage, name), { recursive: true });
       await generateProtoFixtures(executable, stage, stage, "server");
       const manifest = readFileSync(join(stage, "spine-proto-manifest.json"), "utf8");
       const query = join(stage, "generated/entity-metadata/project_states_query.ts");
       const priorQuery = readFileSync(query, "utf8");
-      expect(existsSync(join(stage, "generated/entity-metadata/invalid-column_pb.ts"))).toBe(true);
-      expect(existsSync(join(stage, "generated/entity-metadata/invalid-column_query.ts"))).toBe(
-        false,
+      expect(existsSync(join(stage, "generated/entity-metadata/invalid_column_states_pb.ts"))).toBe(
+        true,
       );
+      expect(
+        existsSync(join(stage, "generated/entity-metadata/invalid_column_states_query.ts")),
+      ).toBe(false);
       const invalid = readFileSync(
-        join(stage, "proto/entity-metadata/invalid-column.proto"),
+        join(stage, "proto/entity-metadata/invalid_column_states.proto"),
         "utf8",
-      ).replace("InvalidColumnState", "AnotherInvalidColumnState");
+      ).replace("InvalidColumnProject", "AnotherInvalidColumnState");
       writeFileSync(join(stage, "proto/entity-metadata/another-invalid-column.proto"), invalid);
       await expect(generateProtoFixtures(executable, stage, stage, "server")).rejects.toThrow(
         /column "tags" must be singular/u,
@@ -1158,10 +1158,11 @@ describe("proto-workflow", () => {
     expect(existsSync(second)).toBe(false);
   }, 30_000);
 
-  it("includes generated companion plugins in the bootstrap output", () => {
+  it("includes the single Spine plugin and its stages in the bootstrap output", () => {
     const root = fileURLToPath(new URL("..", import.meta.url));
     const executable = prepareProtoToolsBootstrap(root);
     try {
+      expect(existsSync(join(dirname(executable), "../generation/spine-generator.js"))).toBe(true);
       expect(existsSync(join(dirname(executable), "../generation/rejection-generator.js"))).toBe(
         true,
       );
@@ -1187,6 +1188,7 @@ describe("proto-workflow", () => {
       "packages/server/test-fixtures/generated",
       "packages/server-blackbox-tests/generated",
       "packages/core/test-fixtures/generated",
+      "packages/validation/test-fixtures/generated",
       "packages/testing/test-fixtures/generated",
       "examples/todo/generated",
       "examples/projects/generated",
@@ -1201,6 +1203,7 @@ describe("proto-workflow", () => {
       "packages/server/test-fixtures/generated",
       "packages/server-blackbox-tests/generated",
       "packages/core/test-fixtures/generated",
+      "packages/validation/test-fixtures/generated",
       "packages/testing/test-fixtures/generated",
       "examples/todo/generated",
       "examples/projects/generated",
@@ -1257,10 +1260,14 @@ describe("proto-workflow", () => {
       existsSync("packages/server/test-fixtures/generated/entity-metadata/project_commands_pb.ts"),
     ).toBe(true);
     expect(
-      existsSync("packages/server/test-fixtures/generated/entity-metadata/invalid-column_pb.ts"),
+      existsSync(
+        "packages/server/test-fixtures/generated/entity-metadata/invalid_column_states_pb.ts",
+      ),
     ).toBe(true);
     expect(
-      existsSync("packages/server/test-fixtures/generated/entity-metadata/invalid-column_query.ts"),
+      existsSync(
+        "packages/server/test-fixtures/generated/entity-metadata/invalid_column_states_query.ts",
+      ),
     ).toBe(false);
     expect(
       existsSync("packages/server/test-fixtures/generated/entity-metadata/project_states_query.ts"),
@@ -1284,7 +1291,7 @@ describe("proto-workflow", () => {
     expect(existsSync("packages/testing/test-fixtures/proto/project_commands.proto")).toBe(true);
     expect(existsSync("packages/core/test-fixtures/generated/project_commands_pb.ts")).toBe(true);
     expect(existsSync("packages/core/test-fixtures/generated/project_states_pb.ts")).toBe(true);
-    expect(existsSync("packages/core/test-fixtures/generated/project_states_query.ts")).toBe(false);
+    expect(existsSync("packages/core/test-fixtures/generated/project_states_query.ts")).toBe(true);
     expect(existsSync("packages/testing/test-fixtures/generated/project_states_pb.ts")).toBe(true);
   });
 

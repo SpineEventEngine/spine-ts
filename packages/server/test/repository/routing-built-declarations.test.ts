@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -29,18 +29,18 @@ const packageRoot = join(process.cwd(), "packages/server");
 const common = `
 import { Aggregate, Projection, Repository, CommandRouting, EventRouting,
   StateUpdateRouting, type RepositoryOptions } from "@spine-event-engine/server";
-import { ProjectStateSchema, ProjectOverviewStateSchema } from
+import { ProjectSchema, ProjectOverviewSchema } from
   "./test-fixtures/generated/repository-routing/project_states_pb.js";
-class PrimaryAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class PrimaryAggregate extends Aggregate<string, typeof ProjectSchema> {
   primary(): void {}
 }
-class OtherAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class OtherAggregate extends Aggregate<string, typeof ProjectSchema> {
   other(): void {}
 }
-class PrimaryProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class PrimaryProjection extends Projection<string, typeof ProjectOverviewSchema> {
   primary(): void {}
 }
-class OtherProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class OtherProjection extends Projection<string, typeof ProjectOverviewSchema> {
   other(): void {}
 }
 `;
@@ -48,41 +48,41 @@ class OtherProjection extends Projection<string, typeof ProjectOverviewStateSche
 const cases: Readonly<Record<string, string>> = {
   valid: `
 const command: RepositoryOptions<typeof PrimaryAggregate> = {
-  entityType: PrimaryAggregate, schema: ProjectStateSchema,
+  entityType: PrimaryAggregate, schema: ProjectSchema,
   commandRouting: CommandRouting.create(PrimaryAggregate),
 };
 const event: RepositoryOptions<typeof PrimaryAggregate> = {
-  entityType: PrimaryAggregate, schema: ProjectStateSchema,
+  entityType: PrimaryAggregate, schema: ProjectSchema,
   eventRouting: EventRouting.create(PrimaryAggregate),
 };
 const state: RepositoryOptions<typeof PrimaryProjection> = {
-  entityType: PrimaryProjection, schema: ProjectOverviewStateSchema,
+  entityType: PrimaryProjection, schema: ProjectOverviewSchema,
   stateUpdateRouting: StateUpdateRouting.create(PrimaryProjection),
 };
 new Repository(command);
 new Repository(event);
 new Repository(state);
-new Repository({ entityType: OtherAggregate, schema: ProjectStateSchema,
+new Repository({ entityType: OtherAggregate, schema: ProjectSchema,
   commandRouting: CommandRouting.create<string>(),
   eventRouting: EventRouting.create<string>() });
-new Repository({ entityType: OtherProjection, schema: ProjectOverviewStateSchema,
+new Repository({ entityType: OtherProjection, schema: ProjectOverviewSchema,
   stateUpdateRouting: StateUpdateRouting.create<string>() });
 `,
   commandOption: `const value: RepositoryOptions<typeof OtherAggregate> = {
-  entityType: OtherAggregate, schema: ProjectStateSchema,
+  entityType: OtherAggregate, schema: ProjectSchema,
   commandRouting: CommandRouting.create(PrimaryAggregate) };`,
   commandRepository: `new Repository({ entityType: OtherAggregate,
-  schema: ProjectStateSchema, commandRouting: CommandRouting.create(PrimaryAggregate) });`,
+  schema: ProjectSchema, commandRouting: CommandRouting.create(PrimaryAggregate) });`,
   eventOption: `const value: RepositoryOptions<typeof OtherAggregate> = {
-  entityType: OtherAggregate, schema: ProjectStateSchema,
+  entityType: OtherAggregate, schema: ProjectSchema,
   eventRouting: EventRouting.create(PrimaryAggregate) };`,
   eventRepository: `new Repository({ entityType: OtherAggregate,
-  schema: ProjectStateSchema, eventRouting: EventRouting.create(PrimaryAggregate) });`,
+  schema: ProjectSchema, eventRouting: EventRouting.create(PrimaryAggregate) });`,
   stateOption: `const value: RepositoryOptions<typeof OtherProjection> = {
-  entityType: OtherProjection, schema: ProjectOverviewStateSchema,
+  entityType: OtherProjection, schema: ProjectOverviewSchema,
   stateUpdateRouting: StateUpdateRouting.create(PrimaryProjection) };`,
   stateRepository: `new Repository({ entityType: OtherProjection,
-  schema: ProjectOverviewStateSchema,
+  schema: ProjectOverviewSchema,
   stateUpdateRouting: StateUpdateRouting.create(PrimaryProjection) });`,
 };
 

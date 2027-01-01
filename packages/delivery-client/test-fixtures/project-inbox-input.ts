@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,13 +13,14 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
-import { Time } from "@spine-event-engine/core/time";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { CommandContextSchema, CommandSchema } from "@spine-event-engine/proto";
 import type { ShardIndex } from "@spine-event-engine/server";
 import type { InboxMessageInput } from "@spine-event-engine/server/spi/delivery";
 import { CreateProjectSchema } from "@spine-event-engine/server-test-fixtures/entity/project_commands_pb.js";
-import { ProjectStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
+import { ProjectSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 
 /**
  * Creates a pending Command for the Project handler in this fixture.
@@ -38,7 +39,7 @@ export function projectInboxInput(projectId: string, shard: ShardIndex): InboxMe
   return {
     inboxId: {
       targetId: Identifiers.pack("string", projectId),
-      targetTypeName: ProjectStateSchema.typeName,
+      targetTypeName: ProjectSchema.typeName,
     },
     signalId: signal.id.uuid,
     signal: AnyPacker.pack(CommandSchema, signal),

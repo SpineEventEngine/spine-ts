@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,8 @@
  */
 
 import { create, type Message } from "@bufbuild/protobuf";
-import { AnyPacker, Ordering } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId } from "@spine-event-engine/proto";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -240,52 +241,6 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
   }
 
   /**
-   * Returns physical Entity-family tables for an Agent transaction.
-   *
-   * @returns Current and configured history table names.
-   */
-  tableNames(): readonly string[] {
-    return [
-      this.#current.tableName(),
-      ...(this.#states ? [this.#states.tableName()] : []),
-      ...(this.#events ? [this.#events.tableName()] : []),
-    ];
-  }
-
-  /**
-   * Binds Entity-family work to the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Entity work to run on that connection.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.#current.withConnection(connection, () =>
-      this.#states === undefined
-        ? this.#events === undefined
-          ? work()
-          : this.#events.withConnection(connection, work)
-        : this.#states.withConnection(connection, () =>
-            this.#events === undefined ? work() : this.#events.withConnection(connection, work),
-          ),
-    );
-  }
-
-  /**
-   * Reads current Entity state with the Agent transaction lock.
-   *
-   * @param id Typed Entity ID.
-   * @returns Current record when present.
-   */
-  readCurrentLocked(id: I): Promise<EntityRecord | undefined> {
-    return this.#current.readLocked(id);
-  }
-
-  /**
    * Reads current state and one other record family in one data statement.
    *
    * @typeParam J Other family identifier.
@@ -301,33 +256,6 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
     otherId: J,
   ): Promise<{ readonly first: EntityRecord | undefined; readonly second: T | undefined }> {
     return this.#current.readWith(id, other, otherId);
-  }
-
-  /**
-   * Writes current state inside an already admitted Agent transaction.
-   *
-   * @param record Committed current Entity state.
-   * @returns Completion after the record write.
-   */
-  writeCurrentAdmitted(record: EntityRecord): Promise<void> {
-    return this.#current.writeAdmitted(record);
-  }
-
-  /**
-   * Returns configured Entity history writers for the Agent transaction.
-   *
-   * @returns Transaction-bound immutable history appenders.
-   */
-  commitCapability(): {
-    appendStateImmutable(record: EntityRecord): Promise<void>;
-    appendDiagnosticImmutable(record: Event): Promise<void>;
-  } {
-    return {
-      appendStateImmutable: (record: EntityRecord) =>
-        this.#states?.appendAdmitted(record) ?? Promise.resolve(),
-      appendDiagnosticImmutable: (record: Event) =>
-        this.#events?.appendAdmitted(record) ?? Promise.resolve(),
-    };
   }
 }
 
@@ -354,15 +282,6 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   }
 
   /**
-   * Returns the current-record table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
    * Reads current state with another prepared record family in one statement.
    *
    * @typeParam J Other family identifier.
@@ -378,31 +297,6 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
     otherId: J,
   ): Promise<{ readonly first: EntityRecord | undefined; readonly second: T | undefined }> {
     return this.records.readPair(id, other, otherId);
-  }
-
-  /**
-   * Executes current-record work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Current-record work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
-
-  /**
-   * Reads and locks one current Entity record.
-   *
-   * @param id Typed Entity ID.
-   * @returns Current record when present.
-   */
-  readLocked(id: I): Promise<EntityRecord | undefined> {
-    return this.records.readLocked(id);
   }
 
   /**
@@ -489,7 +383,7 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
 }
 
 /**
- * Provides retained Entity state history through immutable records.
+ * Provides retained Entity state history through records.
  *
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
@@ -499,7 +393,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * Connects the Entity layout to its state-history handle.
    *
    * @param input Defines the Entity ID and state schemas.
-   * @param records Stores immutable state-history records.
+   * @param records Stores state-history records.
    * @param spec Declares the columns for this state history.
    * @param onAdmit Admits complete public state-history operations.
    */
@@ -511,34 +405,10 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
   ) {}
 
   /**
-   * Returns the state-history table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
-   * Executes state-history work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work State-history work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
-
-  /**
-   * Writes one immutable state record.
+   * Writes one state record.
    *
    * @param record Supplies the retained state.
-   * @returns Completion after insertion or identical retry.
+   * @returns Completion after replacement by ID.
    */
   append(record: EntityRecord): Promise<void> {
     return this.onAdmit(() => this.appendAdmitted(record));
@@ -551,7 +421,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns Stored result.
    */
   appendAdmitted(record: EntityRecord): Promise<void> {
-    return this.records.writeImmutable(record);
+    return this.records.write(record);
   }
 
   /**
@@ -714,7 +584,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
 }
 
 /**
- * Provides retained diagnostic Event history through immutable records.
+ * Provides retained diagnostic Event history through records.
  *
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
@@ -724,7 +594,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    * Connects the Entity layout to its diagnostic-history handle.
    *
    * @param input Defines the Entity ID and state schemas.
-   * @param records Stores immutable diagnostic Events.
+   * @param records Stores diagnostic Events.
    * @param onAdmit Admits complete public Event-history operations.
    */
   constructor(
@@ -734,34 +604,10 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
   ) {}
 
   /**
-   * Returns the diagnostic Event-history table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
-   * Executes Event-history work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Event-history work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
-
-  /**
-   * Writes one immutable diagnostic Event.
+   * Replaces one diagnostic Event by ID.
    *
    * @param record Supplies the retained Event.
-   * @returns Completion after insertion or identical retry.
+   * @returns Completion after replacement by ID.
    */
   append(record: Event): Promise<void> {
     return this.onAdmit(() => this.appendAdmitted(record));
@@ -774,7 +620,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    * @returns Stored result.
    */
   appendAdmitted(record: Event): Promise<void> {
-    return this.records.writeImmutable(record);
+    return this.records.write(record);
   }
 
   /**

@@ -286,5 +286,59 @@
     "name": "applicationProtoEsbuildPlugin",
     "disposition": "necessity",
     "reason": "TypeScript public API boundary: applicationProtoEsbuildPlugin links the catalog and native package imports in custom Node builds."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/base/src/type/message-interface.ts",
+    "kind": "function-declaration",
+    "identity": "dataProperty()#1",
+    "name": "dataProperty",
+    "disposition": "necessity",
+    "reason": "JavaScript descriptor boundary: dataProperty avoids invoking untrusted accessors during generated schema validation."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/base/src/type/message-interface.ts",
+    "kind": "function-declaration",
+    "identity": "indexedDataProperties()#1",
+    "name": "indexedDataProperties",
+    "disposition": "necessity",
+    "reason": "JavaScript descriptor boundary: indexedDataProperties reads bounded indexed data properties without invoking untrusted accessors."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/base/src/type/message-interface.ts",
+    "kind": "function-declaration",
+    "identity": "descriptorTreeIncludes()#1",
+    "name": "descriptorTreeIncludes",
+    "disposition": "necessity",
+    "reason": "JavaScript descriptor boundary: descriptorTreeIncludes bounds recursive generated schema containment validation."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/base/src/type/message-interface.ts",
+    "kind": "function-declaration",
+    "identity": "isMessageSchema()#1",
+    "name": "isMessageSchema",
+    "disposition": "necessity",
+    "reason": "TypeScript runtime validation boundary: isMessageSchema validates untyped MessageInterfaces.define membership before immutable nominal-token construction."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/base/src/string/stringifier.ts",
+    "kind": "function-declaration",
+    "identity": "defaultMessageStringifier()#1",
+    "name": "defaultMessageStringifier",
+    "disposition": "necessity",
+    "reason": "TypeScript Stringifier boundary: defaultMessageStringifier constructs the shared compact Proto JSON mapping without owning registry state."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/validation/src/traversal/validation.ts",
+    "kind": "function-declaration",
+    "identity": "validate()#1",
+    "name": "validate",
+    "disposition": "necessity",
+    "reason": "The public TypeScript validate function provides one entry point for standalone and framework validation."
   }
 ]

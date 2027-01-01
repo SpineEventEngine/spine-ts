@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,10 +12,18 @@
  * the License.
  */
 
-import { create, type Message } from "@bufbuild/protobuf";
+import { create, ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnySchema, StringValueSchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import {
+  AnySchema,
+  EnumValueSchema,
+  StringValueSchema,
+  TimestampSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+  type Any,
+} from "@bufbuild/protobuf/wkt";
+import { AnyPacker } from "@spine-event-engine/base";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import {
@@ -28,30 +36,45 @@ import { Aggregate, Projection, Repository, SpecScanner } from "../../src/index.
 import {
   EntityIds,
   EntityRecords,
+  entityIdKind,
+  entityRecordSpec,
   entityStorageDescriptor,
 } from "../../src/entity/entity-storage-descriptor.js";
 import { describeEntityMetadata } from "../../src/entity/entity-metadata.js";
 import { repositorySpecScanner } from "../../src/entity/spec-scanner.js";
 import {
   ProjectOverviewIdSchema,
-  ProjectEnvelopeStateSchema,
-  ProjectOverviewStateSchema,
-  ProjectPortfolioStateSchema,
-  ProjectStateSchema,
+  type ProjectOverviewId,
+  ProjectEnvelopeSchema,
+  ProjectOverviewSchema,
+  ProjectPortfolioSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import {
+  Fixed32ProjectSchema,
+  Fixed64ProjectSchema,
+  Int32WrappedProjectSchema,
+  Int64WrappedProjectSchema,
+  DecimalProjectSchema,
+  PhaseProjectSchema,
+  ProjectPhase,
+  StringWrappedProjectSchema,
+  UInt32ProjectSchema,
+  UInt32WrappedProjectSchema,
+  UInt64ProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../../core/test-fixtures/generated/identity_states_pb.js";
 
-type ProjectOverviewId = Message<"ProjectOverviewId"> & { value: string };
+const MessageIdStateSchema = ProjectPortfolioSchema;
 
-const MessageIdStateSchema = ProjectPortfolioStateSchema;
-
-class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
-class AlternateAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
+class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {}
+class AlternateAggregate extends Aggregate<string, typeof ProjectSchema> {}
 class MessageIdProjection extends Projection<ProjectOverviewId, typeof MessageIdStateSchema> {}
-class EnvelopeIdProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {}
+class EnvelopeIdProjection extends Projection<Any, typeof ProjectEnvelopeSchema> {}
 class DerivedTaskProjection extends TaskProjection {}
 
 function register(entityType: unknown, schema: GenMessage<Message>): void {
-  new Repository({ entityType: entityType as never, schema });
+  new Repository({ entityType: entityType as never, schema: schema as never });
 }
 
 function scan(entityType: unknown) {
@@ -59,9 +82,57 @@ function scan(entityType: unknown) {
 }
 
 describe("SpecScanner", () => {
+  it.each([
+    [UInt32ProjectSchema, 0xffff_ffff, "uint32"],
+    [Fixed32ProjectSchema, 0xffff_ffff, "uint32"],
+    [UInt64ProjectSchema, (1n << 64n) - 1n, "uint64"],
+    [DecimalProjectSchema, "18446744073709551615", "string"],
+    [Fixed64ProjectSchema, (1n << 64n) - 1n, "uint64"],
+    [PhaseProjectSchema, ProjectPhase.REVIEWING, "enum"],
+    [StringWrappedProjectSchema, "project-1", "string"],
+    [Int32WrappedProjectSchema, -1, "int32"],
+    [UInt32WrappedProjectSchema, 0xffff_ffff, "uint32"],
+    [Int64WrappedProjectSchema, -1n, "int64"],
+    [UInt64WrappedProjectSchema, (1n << 64n) - 1n, "uint64"],
+  ] as const)(
+    "stores the declared %s Entity ID without changing its value",
+    async (schema, id, kind) => {
+      const property = schema.fields[0]?.localName;
+      if (!property) throw new Error("Missing Entity ID field.");
+      const state = create(schema as GenMessage<Message>, { [property]: id });
+      const record = EntityRecords.pack(schema, id, state, 1n, { archived: false, deleted: false });
+      const spec = entityRecordSpec(schema, []);
+      expect(spec.idType).toBe(kind);
+      expect(spec.idValueIn(record)).toBe(id);
+      expect(EntityRecords.unpack(schema, record).state).toEqual(state);
+      const descriptor = entityStorageDescriptor(
+        { name: schema.typeName, multitenant: false },
+        spec,
+      );
+      const factory = new InMemoryStorageFactory();
+      const storage = factory.createEntityStorage(descriptor) as {
+        current: {
+          write(record: EntityRecord): Promise<void>;
+          read(key: typeof id): Promise<EntityRecord | undefined>;
+        };
+        close(): void;
+      };
+      try {
+        await storage.current.write(record);
+        const found = await storage.current.read(id);
+        expect(found?.entityId).toEqual(record.entityId);
+        expect(found && spec.idValueIn(found)).toBe(id);
+        expect(found?.entityId && descriptor.id.unpack(found.entityId)).toBe(id);
+      } finally {
+        storage.close();
+        await factory.close();
+      }
+    },
+  );
+
   it("reuses matching repository metadata and rejects another state descriptor", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
-    const metadata = describeEntityMetadata(ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
+    const metadata = describeEntityMetadata(ProjectOverviewSchema);
     const matching = repositorySpecScanner.scan(TaskProjection, metadata);
 
     expect(matching.idType).toBe("string");
@@ -73,12 +144,12 @@ describe("SpecScanner", () => {
     ).toThrow();
   });
   it("packs scalar and message IDs identically from validated descriptors", () => {
-    const scalarField = describeEntityMetadata(ProjectOverviewStateSchema).idField.descriptor;
+    const scalarField = describeEntityMetadata(ProjectOverviewSchema).idField.descriptor;
     const messageField = describeEntityMetadata(MessageIdStateSchema).idField.descriptor;
     const messageId = create(ProjectOverviewIdSchema, { value: "project-1" });
 
     expect(EntityIds.packField(scalarField, "project-1")).toEqual(
-      EntityIds.pack(ProjectOverviewStateSchema, "project-1"),
+      EntityIds.pack(ProjectOverviewSchema, "project-1"),
     );
     expect(EntityIds.packField(messageField, messageId)).toEqual(
       EntityIds.pack(MessageIdStateSchema, messageId),
@@ -86,11 +157,39 @@ describe("SpecScanner", () => {
     expect(() => EntityIds.packField(scalarField, 42)).toThrow();
     expect(() => EntityIds.packField(messageField, { value: 42 })).toThrow();
   });
+  it("preserves unsigned ID field kinds when packing producer and record identities", () => {
+    const original = describeEntityMetadata(ProjectOverviewSchema).idField.descriptor;
+    const uint32 = { ...original, fieldKind: "scalar", scalar: ScalarType.UINT32 } as DescField;
+    const uint64 = { ...original, fieldKind: "scalar", scalar: ScalarType.UINT64 } as DescField;
+    expect(entityIdKind(uint32)).toBe("uint32");
+    expect(entityIdKind(uint64)).toBe("uint64");
+    expect(
+      AnyPacker.tryUnpack(EntityIds.packField(uint32, 0xffff_ffff), UInt32ValueSchema)?.value,
+    ).toBe(0xffff_ffff);
+    expect(
+      AnyPacker.tryUnpack(EntityIds.packField(uint64, (1n << 64n) - 1n), UInt64ValueSchema)?.value,
+    ).toBe((1n << 64n) - 1n);
+    const wrapper = { ...original, fieldKind: "message", message: UInt64ValueSchema } as DescField;
+    expect(entityIdKind(wrapper)).toBe("uint64");
+    expect(
+      AnyPacker.tryUnpack(EntityIds.packField(wrapper, (1n << 64n) - 1n), UInt64ValueSchema)?.value,
+    ).toBe((1n << 64n) - 1n);
+    const enumeration = {
+      ...original,
+      fieldKind: "enum",
+      enum: { values: [{ name: "READY", number: 2 }] },
+    } as unknown as DescField;
+    expect(entityIdKind(enumeration)).toBe("enum");
+    expect(AnyPacker.tryUnpack(EntityIds.packField(enumeration, 2), EnumValueSchema)?.name).toBe(
+      "READY",
+    );
+    expect(() => EntityIds.packField(enumeration, 0)).toThrow(/zero/);
+  });
   it("derives its current EntityRecord specification from the Entity class alone", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const spec = scan(TaskProjection);
 
-    expect(spec.sourceType).toBe(ProjectOverviewStateSchema);
+    expect(spec.sourceType).toBe(ProjectOverviewSchema);
     expect(spec.recordType.typeName).toBe("spine.server.entity.EntityRecord");
     expect(spec.idType).toBe("string");
     expect(spec.columns.map((column) => column.name)).toEqual([
@@ -110,7 +209,7 @@ describe("SpecScanner", () => {
   });
 
   it("materializes default lifecycle and Version columns from an incomplete persisted record", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const spec = scan(TaskProjection);
     const record = create(EntityRecordSchema);
 
@@ -122,13 +221,13 @@ describe("SpecScanner", () => {
   });
 
   it("reads its current-record ID from the packed EntityRecord envelope", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const spec = scan(TaskProjection);
     const record = create(EntityRecordSchema, {
       entityId: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "task-1" })),
       state: AnyPacker.pack(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "different-state-id", name: "First" }),
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "different-state-id", name: "First" }),
       ),
     });
 
@@ -148,7 +247,7 @@ describe("SpecScanner", () => {
   });
 
   it("round-trips a declared Any Entity ID through current storage", async () => {
-    register(EnvelopeIdProjection, ProjectEnvelopeStateSchema);
+    register(EnvelopeIdProjection, ProjectEnvelopeSchema);
     const spec = scan(EnvelopeIdProjection);
     const descriptor = entityStorageDescriptor(
       { name: "EnvelopeProjects", multitenant: false },
@@ -158,8 +257,8 @@ describe("SpecScanner", () => {
       ProjectOverviewIdSchema,
       create(ProjectOverviewIdSchema, { value: "selected" }),
     );
-    const state = create(ProjectEnvelopeStateSchema, { id, name: "Selected" });
-    const record = EntityRecords.pack(ProjectEnvelopeStateSchema, id, state, 1n, {
+    const state = create(ProjectEnvelopeSchema, { id, name: "Selected" });
+    const record = EntityRecords.pack(ProjectEnvelopeSchema, id, state, 1n, {
       archived: false,
       deleted: false,
     });
@@ -177,9 +276,7 @@ describe("SpecScanner", () => {
       expect(found?.entityId).toEqual(id);
       expect(found && spec.idValueIn(found)).toEqual(id);
       expect(found?.entityId && descriptor.id.unpack(found.entityId)).toEqual(id);
-      expect(found?.state && AnyPacker.unpack(found.state, ProjectEnvelopeStateSchema)).toEqual(
-        state,
-      );
+      expect(found?.state && AnyPacker.unpack(found.state, ProjectEnvelopeSchema)).toEqual(state);
       expect(await storage.current.read(create(AnySchema))).toBeUndefined();
     } finally {
       storage.close();
@@ -188,8 +285,8 @@ describe("SpecScanner", () => {
   });
 
   it("keeps EntityRecord shared while isolating Entity source types", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
-    register(AlternateAggregate, ProjectStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
+    register(AlternateAggregate, ProjectSchema);
 
     const projection = scan(TaskProjection);
     const alternate = scan(AlternateAggregate);
@@ -197,16 +294,16 @@ describe("SpecScanner", () => {
     expect(projection.recordType).toBe(alternate.recordType);
     expect(projection.recordType).toBe(EntityRecordSchema);
     expect(projection.sourceType).not.toBe(alternate.sourceType);
-    expect(projection.sourceType).toBe(ProjectOverviewStateSchema);
-    expect(alternate.sourceType).toBe(ProjectStateSchema);
+    expect(projection.sourceType).toBe(ProjectOverviewSchema);
+    expect(alternate.sourceType).toBe(ProjectSchema);
   });
 
   it("unpacks a record state once when two state columns are materialized", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const spec = scan(TaskProjection);
     const packedState = AnyPacker.pack(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, { id: "task-1", name: "First", priority: 1 }),
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "task-1", name: "First", priority: 1 }),
     );
     let stateReads = 0;
     const record = new Proxy(Object.freeze(create(EntityRecordSchema, { state: packedState })), {
@@ -222,7 +319,7 @@ describe("SpecScanner", () => {
   });
 
   it("does not inherit generated schema metadata from an Entity superclass", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
 
     expect(() => scan(DerivedTaskProjection)).toThrow(/no generated state schema metadata/);
   });
@@ -230,19 +327,19 @@ describe("SpecScanner", () => {
   it("keeps unpack caches separate for the same envelope under different state schemas", () => {
     const record = create(EntityRecordSchema, {
       state: AnyPacker.pack(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "task-1", name: "First", priority: 1 }),
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "task-1", name: "First", priority: 1 }),
       ),
     });
 
-    expect(EntityRecords.unpack(ProjectOverviewStateSchema, record).state).toMatchObject({
+    expect(EntityRecords.unpack(ProjectOverviewSchema, record).state).toMatchObject({
       name: "First",
     });
-    expect(() => EntityRecords.unpack(ProjectStateSchema, record)).toThrow(/state schema/);
+    expect(() => EntityRecords.unpack(ProjectSchema, record)).toThrow(/state schema/);
   });
 
   it("rejects missing or mismatched EntityRecord envelopes", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const spec = scan(TaskProjection);
 
     expect(() => spec.idValueIn(create(EntityRecordSchema))).toThrow(/ID does not match/);
@@ -250,15 +347,15 @@ describe("SpecScanner", () => {
       spec.idValueIn(
         create(EntityRecordSchema, {
           entityId: AnyPacker.pack(
-            ProjectOverviewStateSchema,
-            create(ProjectOverviewStateSchema, { id: "wrong-id-envelope" }),
+            ProjectOverviewSchema,
+            create(ProjectOverviewSchema, { id: "wrong-id-envelope" }),
           ),
         }),
       ),
     ).toThrow(/ID does not match/);
     expect(() =>
       EntityRecords.unpack(
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         create(EntityRecordSchema, {
           state: AnyPacker.pack(StringValueSchema, create(StringValueSchema)),
         }),
@@ -266,9 +363,9 @@ describe("SpecScanner", () => {
     ).toThrow(/state schema/);
     expect(() =>
       EntityRecords.unpack(
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         create(EntityRecordSchema, {
-          state: AnyPacker.pack(ProjectOverviewStateSchema, create(ProjectOverviewStateSchema)),
+          state: AnyPacker.pack(ProjectOverviewSchema, create(ProjectOverviewSchema)),
           version: create(VersionSchema, { number: -1 }),
         }),
       ),
@@ -276,18 +373,12 @@ describe("SpecScanner", () => {
   });
 
   it("packs authoritative scalar and message IDs while rejecting invalid versions", () => {
-    const scalarState = create(ProjectOverviewStateSchema, { id: "state-id", name: "First" });
-    const scalar = EntityRecords.pack(
-      ProjectOverviewStateSchema,
-      "authoritative-id",
-      scalarState,
-      1n,
-      {
-        archived: true,
-        deleted: false,
-      },
-    );
-    register(TaskProjection, ProjectOverviewStateSchema);
+    const scalarState = create(ProjectOverviewSchema, { id: "state-id", name: "First" });
+    const scalar = EntityRecords.pack(ProjectOverviewSchema, "authoritative-id", scalarState, 1n, {
+      archived: true,
+      deleted: false,
+    });
+    register(TaskProjection, ProjectOverviewSchema);
     expect(scan(TaskProjection).idValueIn(scalar)).toBe("authoritative-id");
 
     const messageId = create(ProjectOverviewIdSchema, { value: "message-id" });
@@ -301,13 +392,13 @@ describe("SpecScanner", () => {
     register(MessageIdProjection, MessageIdStateSchema);
     expect(scan(MessageIdProjection).idValueIn(message)).toEqual(messageId);
     expect(() =>
-      EntityRecords.pack(ProjectOverviewStateSchema, "id", scalarState, -1n, {
+      EntityRecords.pack(ProjectOverviewSchema, "id", scalarState, -1n, {
         archived: false,
         deleted: false,
       }),
     ).toThrow(/non-negative/);
     expect(() =>
-      EntityRecords.pack(ProjectOverviewStateSchema, "id", scalarState, 2_147_483_648n, {
+      EntityRecords.pack(ProjectOverviewSchema, "id", scalarState, 2_147_483_648n, {
         archived: false,
         deleted: false,
       }),
@@ -320,20 +411,18 @@ describe("SpecScanner", () => {
       timestamp: create(TimestampSchema, { seconds: 42n, nanos: 9 }),
     });
     const record = EntityRecords.pack(
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       "task-1",
-      create(ProjectOverviewStateSchema, { id: "state-id", name: "First" }),
+      create(ProjectOverviewSchema, { id: "state-id", name: "First" }),
       version,
       { archived: false, deleted: false },
     );
 
-    expect(EntityRecords.unpack(ProjectOverviewStateSchema, record).versionMessage).toEqual(
-      version,
-    );
+    expect(EntityRecords.unpack(ProjectOverviewSchema, record).versionMessage).toEqual(version);
   });
 
   it("keeps descriptor ID decoding and keying fail-closed", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const descriptor = entityStorageDescriptor(
       { name: "Tasks", multitenant: false },
       scan(TaskProjection),
@@ -341,10 +430,7 @@ describe("SpecScanner", () => {
 
     expect(
       descriptor.id.unpack(
-        AnyPacker.pack(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "wrong" }),
-        ),
+        AnyPacker.pack(ProjectOverviewSchema, create(ProjectOverviewSchema, { id: "wrong" })),
       ),
     ).toBeUndefined();
     expect(() => descriptor.id.key(null as never)).toThrow(/string/i);
@@ -352,10 +438,10 @@ describe("SpecScanner", () => {
   });
 
   it("reuses matching metadata for storage ID keys without changing packed IDs", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const context = { name: "Tasks", multitenant: false } as const;
     const spec = scan(TaskProjection);
-    const metadata = describeEntityMetadata(ProjectOverviewStateSchema);
+    const metadata = describeEntityMetadata(ProjectOverviewSchema);
     const regular = entityStorageDescriptor(context, spec);
     const prepared = entityStorageDescriptor(context, spec, metadata);
 
@@ -368,7 +454,7 @@ describe("SpecScanner", () => {
   });
 
   it("round-trips scalar Entity IDs through the storage codec packer", () => {
-    register(TaskProjection, ProjectOverviewStateSchema);
+    register(TaskProjection, ProjectOverviewSchema);
     const descriptor = entityStorageDescriptor(
       { name: "Tasks", multitenant: false },
       scan(TaskProjection),
@@ -389,7 +475,7 @@ describe("SpecScanner", () => {
   });
 
   it("rejects missing state and message-shaped ID envelopes", () => {
-    expect(() => EntityRecords.unpack(ProjectOverviewStateSchema, {} as EntityRecord)).toThrow(
+    expect(() => EntityRecords.unpack(ProjectOverviewSchema, {} as EntityRecord)).toThrow(
       /state schema/,
     );
     register(MessageIdProjection, MessageIdStateSchema);
@@ -399,8 +485,8 @@ describe("SpecScanner", () => {
       spec.idValueIn(
         create(EntityRecordSchema, {
           entityId: AnyPacker.pack(
-            ProjectOverviewStateSchema,
-            create(ProjectOverviewStateSchema, { id: "wrong-message-id" }),
+            ProjectOverviewSchema,
+            create(ProjectOverviewSchema, { id: "wrong-message-id" }),
           ),
         }),
       ),

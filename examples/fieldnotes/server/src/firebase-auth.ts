@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { applicationDefault, deleteApp, initializeApp, type App } from "firebase-admin/app";
 import { AuthErrorCode, FirebaseAuthError, getAuth } from "firebase-admin/auth";
 import type { AuthenticatedPrincipal } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 
 /**
  * Verified Firebase claim fields needed by the Fieldnotes exchange.

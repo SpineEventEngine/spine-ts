@@ -186,7 +186,7 @@ describe("package metadata", () => {
     expect(rootPackage.devDependencies.vitest).toBe("4.1.12");
     expect(rootPackage.devDependencies["@vitest/coverage-v8"]).toBe("4.1.12");
     expect(messageBoardWeb.devDependencies.vitest).toBe("4.1.12");
-    expect(workspace.overrides?.["js-yaml"]).toBe("4.3.2");
+    expect(workspace.overrides?.["js-yaml"]).toBe("4.3.3");
     expect(workspace.overrides?.["smol-toml"]).toBe("1.7.1");
   });
 
@@ -207,7 +207,7 @@ describe("package metadata", () => {
   it("declares Apache-2.0 for every framework package without classifying examples as publishable", () => {
     const frameworkPackages = productionPackagePaths(repoRoot);
 
-    expect(frameworkPackages).toHaveLength(21);
+    expect(frameworkPackages).toHaveLength(24);
     expect(
       frameworkPackages.every((path) => readJson(`${path}/package.json`).license === "Apache-2.0"),
     ).toBe(true);
@@ -226,7 +226,7 @@ describe("package metadata", () => {
       access: "public",
     };
 
-    expect(frameworkPackages).toHaveLength(21);
+    expect(frameworkPackages).toHaveLength(24);
     for (const packagePath of frameworkPackages) {
       const packageJson = readJson(`${packagePath}/package.json`);
 
@@ -250,6 +250,7 @@ describe("package metadata", () => {
       "packages/core/test-fixtures/package.json",
       "packages/server/test-fixtures/package.json",
       "packages/testing/test-fixtures/package.json",
+      "packages/validation/test-fixtures/package.json",
     ]) {
       expect(readJson(fixturePackage).private).toBe(true);
     }
@@ -284,6 +285,7 @@ describe("package metadata", () => {
       "packages/ai",
       "packages/ai-vercel-ax",
       "packages/auth",
+      "packages/base",
       "packages/client-node",
       "packages/client-react",
       "packages/client-web",
@@ -305,7 +307,10 @@ describe("package metadata", () => {
       "packages/storage-postgres",
       "packages/testing",
       "packages/testing/test-fixtures",
+      "packages/time",
       "packages/transport",
+      "packages/validation",
+      "packages/validation/test-fixtures",
     ]);
     expect(
       workspacePackages.every(

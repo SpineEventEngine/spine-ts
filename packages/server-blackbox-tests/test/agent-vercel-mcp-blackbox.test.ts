@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, Mcp, ModelRef } from "@spine-event-engine/ai";
 import { VercelAx } from "@spine-event-engine/ai-vercel-ax";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   AiOutcome,
   AiFailureCode,
@@ -40,7 +40,7 @@ import { BlackBox } from "@spine-event-engine/testing";
 import { describe, expect, it } from "vitest";
 import { DraftRecoverySupportReplySchema } from "../generated/spine/server/testing/support_recovery_commands_pb.js";
 import { SupportReplyDraftedSchema } from "../generated/spine/server/testing/support_agent_events_pb.js";
-import { SupportRecoveryStateSchema } from "../generated/spine/server/testing/support_recovery_states_pb.js";
+import { SupportRecoverySchema } from "../generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyAgentIdSchema } from "../generated/spine/server/testing/support_agent_states_pb.js";
 import {
   ChatgptPlanSupportAgent,
@@ -432,14 +432,14 @@ const startEndpoints = async (
 const supportRepository = (chatgptPlan = false) =>
   new Repository({
     entityType: chatgptPlan ? ChatgptPlanSupportAgent : McpSupportAgent,
-    schema: SupportRecoveryStateSchema,
+    schema: SupportRecoverySchema,
     ai: { models: [chatgptPlan ? chatgptPlanSupportModel : mcpSupportModel] },
     handlers: new HandlerRegistryIngestor().ingest({
       receivers: [
         {
           receiverKind: "entity",
           receiverType: chatgptPlan ? ChatgptPlanSupportAgent : McpSupportAgent,
-          stateSchema: SupportRecoveryStateSchema,
+          stateSchema: SupportRecoverySchema,
           handlers: [
             {
               kind: "command-assignment",
@@ -451,7 +451,7 @@ const supportRepository = (chatgptPlan = false) =>
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<McpSupportAgent, typeof SupportRecoveryStateSchema>,
+    })[0] as EntityHandlersMetadata<McpSupportAgent, typeof SupportRecoverySchema>,
     events: [SupportReplyDraftedSchema],
   });
 

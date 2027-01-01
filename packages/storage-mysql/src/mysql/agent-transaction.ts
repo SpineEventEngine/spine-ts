@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,7 +12,7 @@
  * the License.
  */
 
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection } from "mysql2/promise";
 
 /**
  * Coordinates native MySQL Agent execution transactions.
@@ -35,21 +35,14 @@ export class MysqlAgentTransaction {
   /**
    * Commits one fenced Agent mutation in a native transaction.
    *
-   * @param tables Lists participating physical tables.
    * @param work Performs the connection-bound mutation.
    * @typeParam T The mutation result type.
    * @returns Returns the work result.
    */
-  async commit<T>(
-    tables: readonly string[],
-    work: (connection: PoolConnection) => Promise<T>,
-  ): Promise<T> {
+  async commit<T>(work: (connection: PoolConnection) => Promise<T>): Promise<T> {
     const connection = await this.connections.acquire();
     const connectionStatus = { reusable: true };
     try {
-      const transactional = await this.allTransactional(connection, tables);
-      if (!transactional)
-        throw new Error("MySQL Agent execution requires transactional record tables.");
       return await this.commitTransaction(connection, work, () => {
         connectionStatus.reusable = false;
       });
@@ -63,41 +56,6 @@ export class MysqlAgentTransaction {
         }
       }
     }
-  }
-
-  /**
-   * Checks every declared live Agent table for native transaction support.
-   * @param tables Participating physical table names.
-   * @returns Completion after a read-only InnoDB inspection.
-   */
-  async check(tables: readonly string[]): Promise<void> {
-    const connection = await this.connections.acquire();
-    try {
-      if (!(await this.allTransactional(connection, tables)))
-        throw new Error("MySQL Agent execution requires transactional record tables.");
-    } finally {
-      this.connections.release(connection);
-    }
-  }
-
-  /**
-   * Determines whether every participating table supports transactions.
-   *
-   * @param connection Provides the connection used for metadata inspection.
-   * @param tables Lists participating physical tables.
-   * @returns Resolves whether every table uses InnoDB.
-   */
-  private async allTransactional(
-    connection: PoolConnection,
-    tables: readonly string[],
-  ): Promise<boolean> {
-    const [rows] = await connection.query<(RowDataPacket & { engine?: string })[]>(
-      "SELECT engine AS engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN (?)",
-      [tables],
-    );
-    return (
-      rows.length === tables.length && rows.every((row) => row.engine?.toLowerCase() === "innodb")
-    );
   }
 
   /**

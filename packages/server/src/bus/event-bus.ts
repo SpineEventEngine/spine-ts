@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,8 +13,15 @@
  */
 
 import { clone, create, equals } from "@bufbuild/protobuf";
-import { AnyPacker, KnownTypes, Validate, type MessageSchema } from "@spine-event-engine/core";
-import { EventContextSchema, EventSchema, type Event } from "@spine-event-engine/proto";
+import { AnyPacker, KnownTypes, type MessageSchema } from "@spine-event-engine/base";
+import { Validate, ValidatorRegistry, FieldViolation } from "@spine-event-engine/validation";
+import {
+  EventContextSchema,
+  EventSchema,
+  FieldPathSchema,
+  TemplateStringSchema,
+  type Event,
+} from "@spine-event-engine/proto";
 import type { EventStore } from "@spine-event-engine/storage";
 import { eventStoreAccess } from "@spine-event-engine/storage/provider";
 import type { ILogLayer } from "loglayer";
@@ -32,9 +39,28 @@ import { DomainEventSchemas, isSystemEventSchema } from "../context/domain-event
 
 export { isSystemEventSchema } from "../context/domain-event-schema.js";
 
-const storedDispatchers = new WeakMap<EventBus, (event: Event) => Promise<void>>();
+// Only Event.message requires a known payload on the server. Other Any fields
+// can carry types from another Bounded Context.
+ValidatorRegistry.add(EventSchema, {
+  /**
+   * Checks for an unknown payload type using the result of the nested Any check.
+   *
+   * @param _event Envelope whose message was checked.
+   * @param context Results of the current validation pass.
+   * @returns A violation only for an unresolved Event message type.
+   */
+  validate(_event, context) {
+    if (context.unresolvedTypeName(EventSchema.field.message) === undefined) return [];
+    return [
+      new FieldViolation(
+        create(TemplateStringSchema, { withPlaceholders: "Unknown Event message type." }),
+        create(FieldPathSchema, { fieldName: ["message"] }),
+      ),
+    ];
+  },
+});
+
 const eventBusRuntimes = new WeakMap<EventBus, SingleProcessServerRuntime>();
-const storedFollowUpDispatchers = new WeakMap<EventBus, (event: Event) => Promise<void>>();
 const followUpPosters = new WeakMap<EventBus, (event: Event) => Promise<void>>();
 
 /**
@@ -69,7 +95,6 @@ const eventBusCloseFinishers = new WeakMap<EventBus, () => Promise<void>>();
 const eventBusAborters = new WeakMap<EventBus, () => void>();
 const eventBusWorkCounters = new WeakMap<EventBus, () => number>();
 const forgettingBus: unique symbol = Symbol("forgetting-bus");
-const forgettingBuses = new WeakSet<EventBus>();
 const eventBusRoles = new WeakMap<EventBus, EventBusRole>();
 const eventBusLoggers = new WeakMap<EventBus, ILogLayer>();
 const eventAdmissions = new WeakMap<
@@ -132,22 +157,6 @@ interface EventBusAccess {
     eventStore: EventStore | undefined,
     dispatchers?: Iterable<EventDispatcher>,
   ): EventBus;
-
-  /**
-   * Dispatches one already-stored Event without another append.
-   * @param eventBus Target bus.
-   * @param event Captured Event envelope.
-   * @returns Completion after recipient dispatch.
-   */
-  postStored(eventBus: EventBus, event: Event): Promise<void>;
-
-  /**
-   * Queues an already-stored Event as a trusted follow-up.
-   * @param eventBus Target bus.
-   * @param event Captured Event envelope.
-   * @returns Completion after recipient dispatch.
-   */
-  postStoredFollowUp(eventBus: EventBus, event: Event): Promise<void>;
 
   /**
    * Queues a produced Event after active bus work.
@@ -304,8 +313,6 @@ export class EventBus {
     this.#eventStore = ownedStore === forgettingBus ? undefined : ownedStore;
     this.#started = this.#runtime.start();
     eventBusRuntimes.set(this, this.#runtime);
-    storedDispatchers.set(this, (event) => this.#postStored(event));
-    storedFollowUpDispatchers.set(this, (event) => this.#postStoredFollowUp(event));
     followUpPosters.set(this, (event) => this.#postFollowUp(event));
     exclusiveWorkers.set(this, (work) => this.#runExclusive(work));
     subscriberRegistrars.set(this, (typeName, subscriber) => this.#subscribe(typeName, subscriber));
@@ -354,6 +361,18 @@ export class EventBus {
     EventBusRoles.validateDispatcher(eventBusRoles.get(this) ?? "domain", dispatcher);
     this.#registry.register(dispatcher);
     return dispatcher;
+  }
+
+  /**
+   * Returns the persistent Event Store for this bus.
+   * The bus closes the store when it shuts down.
+   *
+   * @returns The store used before Event routing.
+   * @throws When called on an internal bus without persistence.
+   */
+  eventStore(): EventStore {
+    if (this.#eventStore === undefined) throw new Error("This EventBus has no Event Store.");
+    return this.#eventStore;
   }
 
   /**
@@ -453,54 +472,10 @@ export class EventBus {
    * @returns Completion of routing.
    */
   async #routeAccepted(event: Event, typeName: string): Promise<void> {
+    if (this.#eventStore !== undefined) await this.#eventStore.append(event);
     const dispatchers = this.#registry.find(typeName, event.context?.external === true);
-
-    if (forgettingBuses.has(this)) {
-      const accepted = await this.#accept(event, dispatchers);
-      await this.#deliverAccepted(event, accepted);
-      return;
-    }
-
-    const eventStore = this.#eventStore;
-    if (eventStore === undefined) {
-      throw new Error("EventBus requires an EventStore.");
-    }
-
-    let acceptedDispatchers: readonly AcceptedEventDispatcher[] = [];
-    const stored = await eventStore.acceptThenAppend(event, async (accepted) => {
-      acceptedDispatchers = await this.#accept(accepted, dispatchers);
-    });
-
-    await this.#deliverAccepted(stored, acceptedDispatchers);
-  }
-
-  /**
-   * Queues an already-stored Event for recipient acceptance and dispatch without appending it again.
-   */
-  #postStored(event: Event): Promise<void> {
-    const accepted = clone(EventSchema, event);
-
-    if (this.#intakeState === "closed") {
-      return Promise.reject(new ServerRuntimeStateError("enqueue", "closed"));
-    }
-
-    return this.#runExclusive(() => this.#dispatchStored(accepted));
-  }
-
-  /**
-   * Queues an already-stored follow-up Event behind current runtime work without appending it again.
-   */
-  #postStoredFollowUp(event: Event): Promise<void> {
-    const accepted = clone(EventSchema, event);
-
-    if (this.#intakeState === "closed") {
-      return Promise.reject(new ServerRuntimeStateError("enqueue", "closed"));
-    }
-
-    this.#acceptedWorkCount++;
-    return this.#started.then(() =>
-      runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatchStored(accepted)),
-    );
+    const accepted = await this.#accept(event, dispatchers);
+    await this.#deliverAccepted(event, accepted);
   }
 
   /**
@@ -517,28 +492,6 @@ export class EventBus {
     return this.#started.then(() =>
       runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatch(accepted, true)),
     );
-  }
-
-  /**
-   * Validates and accepts a stored Event, dispatches its accepted recipients, and notifies
-   * subscribers without storing it.
-   */
-  async #dispatchStored(event: Event): Promise<void> {
-    const typeName = AnyPacker.typeName(event.message);
-
-    if (!typeName) {
-      throw new Error("EventBus requires a valid event.message.typeUrl.");
-    }
-
-    const dispatchers = this.#registry.find(typeName, event.context?.external === true);
-    this.#validate(event, typeName);
-    const route = async () => {
-      const accepted = await this.#accept(event, dispatchers);
-      await this.#deliverAccepted(event, accepted);
-    };
-    const admit = eventAdmissions.get(this);
-    if (admit) await admit(event, true, route);
-    else await route();
   }
 
   /**
@@ -597,15 +550,7 @@ export class EventBus {
 
     EventBusRoles.validateSchema(eventBusRoles.get(this) ?? "domain", schema);
 
-    const message =
-      event.message === undefined ? undefined : AnyPacker.tryUnpack(event.message, schema);
-
-    if (message === undefined) {
-      throw new Error("Event payload does not match its registered schema.");
-    }
-
     Validate.check(EventSchema, event);
-    Validate.check(schema, message);
   }
 
   /**
@@ -807,7 +752,6 @@ const EventBusRoles = Object.freeze({
   ): EventBus {
     const eventBus = new EventBus((eventStore ?? forgettingBus) as EventStore, []);
     eventBusRoles.set(eventBus, "system");
-    if (eventStore === undefined) forgettingBuses.add(eventBus);
     for (const dispatcher of dispatchers) eventBus.register(dispatcher);
     return eventBus;
   },
@@ -920,7 +864,7 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
     eventBus: EventBus,
     onAdmit: (event: Event, followUp: boolean, route: () => Promise<void>) => Promise<void>,
   ): void {
-    if (!storedDispatchers.has(eventBus))
+    if (!eventBusRuntimes.has(eventBus))
       throw new TypeError("Event admission requires an EventBus instance.");
     eventAdmissions.set(eventBus, onAdmit);
   },
@@ -929,7 +873,7 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
    * Removes the logger associated with a valid EventBus.
    */
   clearLogger(eventBus: EventBus): void {
-    if (!storedDispatchers.has(eventBus)) {
+    if (!eventBusRuntimes.has(eventBus)) {
       throw new TypeError("EventBus logger requires an EventBus instance.");
     }
     eventBusLoggers.delete(eventBus);
@@ -939,7 +883,7 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
    * Associates a structured diagnostic logger with a valid EventBus.
    */
   installLogger(eventBus: EventBus, logger: ILogLayer): void {
-    if (!storedDispatchers.has(eventBus)) {
+    if (!eventBusRuntimes.has(eventBus)) {
       throw new TypeError("EventBus logger requires an EventBus instance.");
     }
     eventBusLoggers.set(eventBus, logger);
@@ -950,7 +894,6 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
    */
   createForgettingBus(dispatchers: Iterable<EventDispatcher> = []): EventBus {
     const eventBus = new EventBus(forgettingBus as never, dispatchers);
-    forgettingBuses.add(eventBus);
     return eventBus;
   },
 
@@ -962,32 +905,6 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
     dispatchers: Iterable<EventDispatcher> = [],
   ): EventBus {
     return EventBusRoles.createSystem(eventStore, dispatchers);
-  },
-
-  /**
-   * Dispatches an already-persisted Event through this bus without appending it to the store.
-   */
-  postStored(eventBus: EventBus, event: Event): Promise<void> {
-    const postStored = storedDispatchers.get(eventBus);
-
-    if (postStored === undefined) {
-      throw new TypeError("Stored event dispatch requires an EventBus instance.");
-    }
-
-    return postStored(event);
-  },
-
-  /**
-   * Schedules dispatch of an already-persisted Event as follow-up runtime work.
-   */
-  postStoredFollowUp(eventBus: EventBus, event: Event): Promise<void> {
-    const postStoredFollowUp = storedFollowUpDispatchers.get(eventBus);
-
-    if (postStoredFollowUp === undefined) {
-      throw new TypeError("Stored follow-up event dispatch requires an EventBus instance.");
-    }
-
-    return postStoredFollowUp(event);
   },
 
   /**

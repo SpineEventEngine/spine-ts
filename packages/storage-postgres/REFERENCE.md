@@ -108,20 +108,18 @@ and collisions before DDL, DML, or catalog inspection.
 ## Entity commit behavior
 
 The provider captures and validates one Entity commit input before database I/O,
-then prepares its record families. It writes state history, diagnostic Events,
-canonical delivery Events, and finally the current state as ordered independent
-records. A later failure leaves the completed prefix in place; an Event row
-alone does not prove that the current state was written. Concurrent commits can
-interleave, including their current-state writes. This is not one SQL
-transaction across the four families.
+then prepares its record families. It writes current state, state history, and
+diagnostic Entity Events as ordered independent records. A later failure leaves
+the completed prefix in place; a diagnostic Event row alone does not prove
+that the state-history write completed. Concurrent commits can interleave.
+These records do not share one SQL transaction. EventBus writes delivery
+Events through the separate Event Store path.
 
-After preparation succeeds, a PostgreSQL deadlock (`40P01`) or serialization
-failure (`40001`) during the ordered record writes triggers one replay of the
-captured input. A failure during preparation is not retried. Commit does not
-rerun the handler or create new
-versions or Event IDs. An immutable retry accepts an existing row only when its
-wire bytes match; the same ID with different bytes is a collision. A caller
-retry must likewise reuse the original versions and Event IDs. See the
+If PostgreSQL reports a deadlock (`40P01`) or serialization failure (`40001`),
+the adapter returns the error without replaying the writes. For example, if
+the current state was saved and the history write failed, the new state
+remains visible and no diagnostic Events are written for this commit.
+Each write replaces the row with the same ID. See the
 [shared storage contract](../storage/REFERENCE.md) for the provider SPI and
 cross-provider limits.
 
@@ -139,9 +137,8 @@ as the first argument does not configure any Agent state type.
 
 The table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`ID`, and the complete serialized entry in `bytes`. RecordStorage writes the
-entry on the transaction connection. A retry compares the original Agent ID,
-kind, record ID, conversation ID, timestamp, and payload. Three per-table
+`ID`, and the complete serialized entry in `bytes`. RecordStorage replaces each entry by ID on the transaction connection.
+When one group repeats an ID, the last entry sets its payload and ordering fields. Three per-table
 B-tree indexes support full, kind-filtered, and conversation pages. Each uses
 `DESC NULLS LAST` on both time columns to match the record query. Their
 selector expressions use digests so wide original identifiers remain available;
@@ -154,13 +151,14 @@ The provider returns a page of entries plus a cursor when more entries exist.
 ## Agent live persistence
 
 Agent history entries use the per-type tenant table above.
-`appendAll()` writes the complete immutable group in one PostgreSQL transaction.
-Agent saves use `EntityCommitStorage.commitAgent()` to compare the
-exact Entity state and Agent attributes, then commit state, attributes,
-and history atomically. An attributes-only turn need not advance the
+`appendAll()` writes the complete group in one PostgreSQL transaction.
+An Agent turn writes changed Entity state, replaces active attributes, then
+appends its audit entries. The three operations settle in order and can leave
+a completed prefix after a failure. `writeAgentAttributes()` replaces the
+complete active record. An attributes-only turn need not advance the
 Entity Version. A saved pending call does not replay execution after restart.
-No database transaction remains open while a model request runs. Factory shutdown drains admitted operations before
-closing their retained connections.
+No database transaction remains open while a model request runs. Factory
+shutdown drains admitted operations before closing their retained connections.
 
 ## Lifecycle and errors
 

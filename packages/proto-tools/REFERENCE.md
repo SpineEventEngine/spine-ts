@@ -51,7 +51,7 @@ whose `spine-proto.json` it should read:
 
 The package also exposes `applicationProtoVitePlugin(packageRoot)` for Vite
 builds, development, and Vitest, and `applicationProtoEsbuildPlugin(packageRoot)`
-for custom Node builds. Both bind Core's `#spine-application-proto` import to the
+for custom Node builds. Both bind the base package's `#spine-application-proto` import to the
 generated catalog. The Node plugin also resolves native dependencies from their
 declared package chain at runtime. It processes each emitted JavaScript file,
 including split chunks and in-memory `outputFiles` from `write: false`; callers
@@ -102,7 +102,38 @@ typed same-directory rejection companion. An eligible Entity state gets a
 same-directory `_query.ts` companion. Either companion imports core at runtime,
 so the model must declare `@spine-event-engine/core` in its direct runtime
 `package.json` dependencies when either is generated. Models with neither
-companion do not need this dependency for generation.
+companion do not need this dependency for generation. Interface companions
+import `MessageInterfaces` at runtime. Declare `@spine-event-engine/base` in
+the model's direct runtime dependencies when generating them.
+
+Entity schemas retain their original export name and additionally export a
+type under that name. The type checks the identifier and Entity kind in class
+generic arguments. The first declared state field supplies the identifier
+type, regardless of its field name. Query names preserve the complete message
+name supplied by the model author. Aggregate, Projection, Process Manager, and
+Agent states receive distinct schema types. `AGENT = 5` is a Spine TS addition
+to the JVM Entity-kind options. `ENTITY = 4` remains in the Proto contract and
+does not identify a concrete TS Entity class.
+
+Model generation uses one Buf plugin request with `strategy: all`, so authored
+interfaces can cover messages from different Proto directories. The plugin
+checks the fresh Protobuf-ES output in memory and returns one response with
+unique output paths. Every message in `commands.proto` or `*_commands.proto`
+in the application or model counts as a Command, including nested messages.
+A Command or Entity state without fields fails generation. Generation also
+rejects a Command or Entity state whose first field is
+a real `oneof` member, a list, a map, `bool`, `bytes`, `float`, `double`, or one of
+`BoolValue`, `BytesValue`, `FloatValue`, `DoubleValue`, and `Struct` from
+`google.protobuf`. An optional field's synthetic `oneof` is allowed. A
+separate identifier message may contain a `oneof`.
+
+A first field can use `string`, an integer scalar (`int32`, `uint32`, `sint32`,
+`fixed32`, `sfixed32` or their 64-bit counterparts), the corresponding string
+or integer wrapper, an enum or a message such as `TaskId`. For example, an
+`UInt64Value` ID has type `bigint` on a generated state. The descriptor tells
+the query builder which wrapper to pack for `byId()`. The server and the
+subscription client recover the same value using that field declaration.
+
 The generated Entity query companion exposes equality, range, and order accessors for annotated
 scalar `bytes` columns. Their values are `Uint8Array` and use unsigned lexicographic byte order;
 `bool`, enum, and ordinary message columns remain equality-only.
@@ -116,7 +147,8 @@ generated output.
 
 Model generation and application-local Proto builds warn about each explicit
 `(entity).visibility` in authored source, including `DEFAULT`. For example, a
-message named `Sku` with `option (entity).visibility = NONE;` can produce
+message named `Sku` with `option (entity).kind = PROJECTION;` and
+`option (entity).visibility = NONE;` can produce
 this warning (the path and position depend on the source).
 
 ```text

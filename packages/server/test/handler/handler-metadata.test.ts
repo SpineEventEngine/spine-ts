@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -37,9 +37,9 @@ import {
   SupportTicketUpdatedSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
-  type SupportReplyAgentState,
+  type SupportReplyDraft,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
   type CreateProject,
@@ -50,9 +50,9 @@ import {
   ProjectCreatedSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
-  ProjectStateSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 class TaskProjection {
@@ -68,7 +68,7 @@ class TaskProjection {
     void event;
   }
 
-  subscribeState(state: ProjectOverviewState): void {
+  subscribeState(state: ProjectOverview): void {
     void state;
   }
 
@@ -101,7 +101,7 @@ class TaskProjection {
   }
 }
 
-class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   draft(command: DraftSupportReply): SupportReplyDrafted {
     void command;
     throw Error("Fixture method is not invoked.");
@@ -121,12 +121,12 @@ class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
     void event;
   }
 
-  apply(state: SupportReplyAgentState): void {
+  apply(state: SupportReplyDraft): void {
     void state;
   }
 }
 
-class AssignedProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class AssignedProjection extends Projection<string, typeof ProjectOverviewSchema> {
   assignCreate(command: CreateProject): void {
     void command;
   }
@@ -179,7 +179,7 @@ describe("handler metadata", () => {
   it("accepts Agent assignment and reaction handlers", () => {
     const metadata = EntityHandlers.define(
       SupportReplyAgent,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       (builder) => [
         builder.assign(DraftSupportReplySchema, "draft"),
         builder.react(SupportTicketUpdatedSchema, "react"),
@@ -194,38 +194,33 @@ describe("handler metadata", () => {
 
   it("rejects Agent event and state subscriptions", () => {
     expect(() =>
-      EntityHandlers.define(SupportReplyAgent, SupportReplyAgentStateSchema, (builder) => [
+      EntityHandlers.define(SupportReplyAgent, SupportReplyDraftSchema, (builder) => [
         builder.subscribe(SupportTicketUpdatedSchema, "subscribe"),
       ]),
     ).toThrow(HandlerMetadataError);
     expect(() =>
-      EntityHandlers.define(SupportReplyAgent, SupportReplyAgentStateSchema, (builder) => [
-        builder.subscribe(SupportReplyAgentStateSchema, "apply"),
+      EntityHandlers.define(SupportReplyAgent, SupportReplyDraftSchema, (builder) => [
+        builder.subscribe(SupportReplyDraftSchema, "apply"),
       ]),
     ).toThrow(HandlerMetadataError);
   });
 
   it("rejects Projection command assignments from explicit metadata", () => {
-    const entity = describeEntityMetadata(ProjectOverviewStateSchema);
+    const entity = describeEntityMetadata(ProjectOverviewSchema);
 
     expect(() =>
-      EntityHandlers.define(AssignedProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(AssignedProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "assignCreate"),
       ]),
     ).toThrow(/Projection entities cannot use @Assign/i);
 
-    const metadata = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
-        builder.react(ProjectCreatedSchema, "reactToCreated"),
-      ],
-    );
+    const metadata = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
+      builder.react(ProjectCreatedSchema, "reactToCreated"),
+    ]);
 
     expect(metadata.entity).toMatchObject({
       fullTypeName: entity.fullTypeName,
-      kind: entity.kind,
       internal: entity.internal,
     });
     expect(metadata.entityType).toBe(TaskProjection);
@@ -253,14 +248,10 @@ describe("handler metadata", () => {
   });
 
   it("keeps Entity-state subscriptions out of Event subscription metadata", () => {
-    const metadata = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
-        builder.subscribe(ProjectOverviewStateSchema, "subscribeState"),
-      ],
-    );
+    const metadata = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
+      builder.subscribe(ProjectOverviewSchema, "subscribeState"),
+    ]);
 
     expect(metadata.handlers.map((handler) => handler.kind)).toEqual([
       "event-subscription",
@@ -293,12 +284,12 @@ describe("handler metadata", () => {
 
   it("rejects method names that do not exist on the entity prototype", () => {
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "missingMethod" as never),
       ]),
     ).toThrow(HandlerMetadataError);
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "missingMethod" as never),
       ]),
     ).toThrow(/normal class method syntax/);
@@ -307,12 +298,12 @@ describe("handler metadata", () => {
   it("documents that callable-name typing is narrower at runtime than TypeScript can express", () => {
     expectTypeOf<"accessorHandler">().toExtend<HandlerMethodName<AccessorProjection>>();
     expect(() =>
-      EntityHandlers.define(AccessorProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(AccessorProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "accessorHandler"),
       ]),
     ).toThrow(HandlerMetadataError);
     expect(() =>
-      EntityHandlers.define(AccessorProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(AccessorProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "accessorHandler"),
       ]),
     ).toThrow(/normal class method/);
@@ -321,7 +312,7 @@ describe("handler metadata", () => {
 
   it("rejects inherited built-ins as handler method names", () => {
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "toString" as never),
       ]),
     ).toThrow(HandlerMetadataError);
@@ -329,7 +320,7 @@ describe("handler metadata", () => {
 
   it("rejects constructor as a handler method name", () => {
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
         builder.assign(CreateProjectSchema, "constructor" as never),
       ]),
     ).toThrow(HandlerMetadataError);
@@ -337,7 +328,7 @@ describe("handler metadata", () => {
 
   it("rejects handler records not created by the registration builder", () => {
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
         {
           ...builder.assign(CreateProjectSchema, "assignCreate"),
         },
@@ -348,15 +339,13 @@ describe("handler metadata", () => {
   it("rejects handler records created by another registration builder", () => {
     const foreignHandlers = EntityHandlers.define(
       ForeignProjection,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       (builder) => [builder.assign(CreateProjectSchema, "foreignOnly")],
     );
     const foreignHandler = foreignHandlers.handlers[0];
 
     expect(() =>
-      EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, () => [
-        foreignHandler as never,
-      ]),
+      EntityHandlers.define(TaskProjection, ProjectOverviewSchema, () => [foreignHandler as never]),
     ).toThrow(/registration builder/);
   });
 });
@@ -365,30 +354,26 @@ describe("handler metadata registry", () => {
   it("registers entity handler metadata and exposes frozen deterministic lookup views", () => {
     const projectionHandlers = EntityHandlers.define(
       TaskProjection,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
     );
-    const aggregateHandlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectCreatedSchema, "subscribeArchived"),
-        builder.react(ProjectCreatedSchema, "reactToArchived"),
-      ],
-    );
+    const aggregateHandlers = EntityHandlers.define(TaskProjection, ProjectSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeArchived"),
+      builder.react(ProjectCreatedSchema, "reactToArchived"),
+    ]);
 
     const registry = new HandlerMetadataRegistry([projectionHandlers, aggregateHandlers]);
 
     expect(registry.listEntityHandlers()).toEqual([projectionHandlers, aggregateHandlers]);
-    expect(registry.findByState(ProjectOverviewStateSchema.typeName)).toEqual([projectionHandlers]);
-    expect(registry.findByState(ProjectStateSchema.typeName)).toEqual([aggregateHandlers]);
+    expect(registry.findByState(ProjectOverviewSchema.typeName)).toEqual([projectionHandlers]);
+    expect(registry.findByState(ProjectSchema.typeName)).toEqual([aggregateHandlers]);
     expect(
       registry
         .findByMessage(ProjectCreatedSchema.typeName)
         .map((entry) => [entry.entity.fullTypeName, entry.handler.kind, entry.handler.methodName]),
     ).toEqual([
-      [ProjectStateSchema.typeName, "event-subscription", "subscribeArchived"],
-      [ProjectStateSchema.typeName, "event-reaction", "reactToArchived"],
+      [ProjectSchema.typeName, "event-subscription", "subscribeArchived"],
+      [ProjectSchema.typeName, "event-reaction", "reactToArchived"],
     ]);
     expect(registry.findCommandAssignment(CreateProjectSchema.typeName)?.handler).toBe(
       projectionHandlers.commandAssignments[0],
@@ -401,10 +386,10 @@ describe("handler metadata registry", () => {
   });
 
   it("rejects duplicate command assignments in one caller-owned registry", () => {
-    const first = EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+    const first = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
-    const second = EntityHandlers.define(OtherProjection, ProjectStateSchema, (builder) => [
+    const second = EntityHandlers.define(OtherProjection, ProjectSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
 
@@ -422,11 +407,11 @@ describe("handler metadata registry", () => {
   });
 
   it("allows fan-out metadata for event subscribers and reactors", () => {
-    const first = EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+    const first = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
       builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
       builder.react(ProjectCreatedSchema, "reactToCreated"),
     ]);
-    const second = EntityHandlers.define(TaskProjection, ProjectStateSchema, (builder) => [
+    const second = EntityHandlers.define(TaskProjection, ProjectSchema, (builder) => [
       builder.subscribe(ProjectCreatedSchema, "subscribeArchived"),
       builder.react(ProjectCreatedSchema, "reactToArchived"),
     ]);
@@ -441,12 +426,10 @@ describe("handler metadata registry", () => {
   it("keeps registries caller-owned and does not instantiate or invoke handlers", () => {
     PassiveProjection.constructorCount = 0;
     PassiveProjection.invocationCount = 0;
-    const first = EntityHandlers.define(
-      PassiveProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
-    );
-    const second = EntityHandlers.define(OtherProjection, ProjectStateSchema, (builder) => [
+    const first = EntityHandlers.define(PassiveProjection, ProjectOverviewSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assignCreate"),
+    ]);
+    const second = EntityHandlers.define(OtherProjection, ProjectSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
 

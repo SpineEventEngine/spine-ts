@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -22,16 +22,16 @@ import {
 import { readAgentHistoryPage } from "@spine-event-engine/server/testing";
 import type { BlackBox } from "../src/black-box/black-box.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
-  SupportKnowledgeStateSchema,
+  SupportKnowledgeSchema,
   type SupportKnowledgeId,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
-class TypedHistoryAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {}
+class TypedHistoryAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {}
 class TypedKnowledgeProjection extends Projection<
   SupportKnowledgeId,
-  typeof SupportKnowledgeStateSchema
+  typeof SupportKnowledgeSchema
 > {}
 
 /**

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,6 +16,7 @@ import { create, toBinary, type Message, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
 import {
   EventIdSchema,
+  EventStreamQuerySchema,
   EventSchema,
   type Event,
   TenantIdSchema,
@@ -43,7 +44,8 @@ import {
   eventHistorySpec,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker, Identifiers, Ordering, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers, Ordering } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -401,16 +403,24 @@ describe("PostgreSQL live storage acceptance", () => {
         }
       }
       await expect(second.appendAll(records)).resolves.toBeUndefined();
-      await expect(first.read(query)).resolves.toEqual(records);
+      await expect(
+        readEvents(
+          first,
+          query.ids.map((id) => id.value),
+        ),
+      ).resolves.toEqual(records);
       const identical = await Promise.allSettled([
         first.append(secondEvent),
         second.append(secondEvent),
       ]);
       expect(identical.every(({ status }) => status === "fulfilled")).toBe(true);
-      await expect(second.append(event(`${run}-second`, "other-task"))).rejects.toThrow(
-        /unique event IDs/,
-      );
-      await expect(first.read(query)).resolves.toEqual(records);
+      await expect(second.append(event(`${run}-second`, "other-task"))).resolves.toBeUndefined();
+      await expect(
+        readEvents(
+          first,
+          query.ids.map((id) => id.value),
+        ),
+      ).resolves.toEqual([firstEvent, event(`${run}-second`, "other-task")]);
       if (process.env.SPINE_TS_TRACE_MARKERS === "1") {
         const marker = new Pool({ connectionString: url });
         try {
@@ -440,9 +450,9 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await first.append(event(eventId, "task-first"));
       await second.append(event(eventId, "task-second"));
-      expect((await first.read())[0]?.message).toEqual(event(eventId, "task-first").message);
-      expect((await second.read())[0]?.message).toEqual(event(eventId, "task-second").message);
-      await expect(first.append(event(eventId, "conflict"))).rejects.toThrow(/unique event IDs/);
+      expect((await readEvents(first))[0]?.message).toEqual(event(eventId, "task-first").message);
+      expect((await readEvents(second))[0]?.message).toEqual(event(eventId, "task-second").message);
+      await expect(first.append(event(eventId, "conflict"))).resolves.toBeUndefined();
     } finally {
       await Promise.all([first.close(), second.close()]);
     }
@@ -570,7 +580,7 @@ describe("PostgreSQL live storage acceptance", () => {
       await storage.writeAll([...records].reverse());
       expect(
         (await storage.query(spec.queryBuilder().orderBy(spec.column("assignee")).build())).map(
-          (value) => value.id?.value,
+          (value) => value.id?.value ?? "",
         ),
       ).toEqual(["a", "b", "c"]);
       const assignee = spec.column("assignee");
@@ -582,7 +592,7 @@ describe("PostgreSQL live storage acceptance", () => {
           .orderBy(assignee, Ordering.ascending)
           .build(),
       );
-      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
+      expect(belowHighest.map((value) => value.id?.value ?? "")).toEqual(["b"]);
     } finally {
       storage.close();
     }
@@ -748,17 +758,13 @@ describe("PostgreSQL live storage acceptance", () => {
       await expect(records.writeAll([event("first"), event("second")])).rejects.toThrow();
       await expect(records.read("first")).resolves.toEqual(event("first"));
       await expect(records.read("second")).resolves.toBeUndefined();
-      const immutable = records as unknown as { writeImmutable(record: Event): Promise<void> };
-      await expect(immutable.writeImmutable(event("first"))).resolves.toBeUndefined();
-      await expect(immutable.writeImmutable(event("first", "conflict"))).rejects.toThrow(
-        /collides/i,
+      await records.write(event("first", "replaced"));
+      const replaced = await records.read("first");
+      expect(replaced && toBinary(EventSchema, replaced)).toEqual(
+        toBinary(EventSchema, event("first", "replaced")),
       );
-      await expect(records.read("first")).resolves.toEqual(event("first"));
       const contenders = [event("race", "left"), event("race", "right")];
-      const results = await Promise.allSettled(
-        contenders.map((candidate) => immutable.writeImmutable(candidate)),
-      );
-      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      await Promise.all(contenders.map((candidate) => records.write(candidate)));
       const winner = await records.read("race");
       expect(contenders.map((candidate) => toBinary(EventSchema, candidate))).toContainEqual(
         winner === undefined ? undefined : toBinary(EventSchema, winner),
@@ -887,10 +893,8 @@ describe("PostgreSQL live storage acceptance", () => {
       await expect(commits.commit(mutation)).rejects.toThrow();
       await expect(entity.states.backward("partial", 1)).resolves.toEqual(mutation.states);
       await expect(entity.events.backward("partial", 1)).resolves.toEqual([]);
-      await expect(entity.current.read("partial")).resolves.toBeUndefined();
-      await expect(
-        events.read({ ids: [create(EventIdSchema, { value: "partial-delivery" })] }),
-      ).resolves.toEqual([]);
+      await expect(entity.current.read("partial")).resolves.toEqual(mutation.next);
+      await expect(readEvents(events, ["partial-delivery"])).resolves.toEqual([]);
     } finally {
       if (target !== undefined)
         await pool.query(`ALTER TABLE ${target} DROP CONSTRAINT IF EXISTS ${quoted(constraint)}`);
@@ -1135,4 +1139,21 @@ function requireUrl(name: string): string {
   const value = process.env[name];
   if (value === undefined || value.length === 0) throw new Error(`${name} is required.`);
   return value;
+}
+
+/**
+ * Collects a successful Event Store read through its observer API.
+ * @param store Event Store selected for the test.
+ * @param ids Optional Event IDs selected after the stream completes.
+ * @returns Matching Events in stream order.
+ */
+async function readEvents(store: EventStore, ids?: readonly string[]): Promise<Event[]> {
+  const rows: Event[] = [];
+  await store.read(create(EventStreamQuerySchema), {
+    onNext(event) {
+      rows.push(event);
+    },
+    onCompleted: () => undefined,
+  });
+  return ids === undefined ? rows : rows.filter((event) => ids.includes(event.id?.value ?? ""));
 }

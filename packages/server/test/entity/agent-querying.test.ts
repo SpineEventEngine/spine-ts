@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -26,16 +26,16 @@ import { processManagerQueryAccess } from "../../src/entity/entity.js";
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   SupportKnowledgeIdSchema,
-  SupportKnowledgeStateSchema,
+  SupportKnowledgeSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import * as supportQueries from "../../test-fixtures/generated/entity-metadata/support_agent_states_query.js";
 
-class SupportReplyLookup extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class SupportReplyLookup extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   readKnowledge() {
     return this.select(
-      supportQueries.SupportKnowledgeStateQuery.create().answer().is("delivery").build(),
+      supportQueries.SupportKnowledgeQuery.create().answer().is("delivery").build(),
     );
   }
 }
@@ -45,15 +45,15 @@ describe("Agent query access", () => {
     const agent = create(SupportReplyAgentIdSchema, { ticketNumber: "T-46" });
     const lookup = new SupportReplyLookup({
       id: agent,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id: agent }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id: agent }),
       version: create(VersionSchema, { number: 0 }),
     });
     const context = create(ActorContextSchema, {
       actor: create(UserIdSchema, { value: "support-reader" }),
       tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant-1" } }),
     });
-    const article = create(SupportKnowledgeStateSchema, {
+    const article = create(SupportKnowledgeSchema, {
       id: create(SupportKnowledgeIdSchema, { articleNumber: "K-1" }),
       answer: "delivery",
     });

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,8 @@
 import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, type TimeProvider } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time, type TimeProvider } from "@spine-event-engine/time";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -36,7 +37,7 @@ import {
 } from "@spine-event-engine/server-test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 // prettier-ignore
 import {
-  ProjectMilestoneOverviewStateSchema,
+  ProjectMilestoneOverviewSchema,
 } from "@spine-event-engine/server-test-fixtures/generated/repository-routing/project_states_pb.js";
 import { DeliveryClient } from "../src/client/client.js";
 import { RemoteInbox } from "../src/remote/adapters.js";
@@ -161,7 +162,7 @@ function projectionMessage(index: number, name = `Project ${String(index + 1)}`)
     id: { value: id, shard: ShardIndex.single() },
     inboxId: {
       targetId: AnyPacker.pack(ProjectMilestoneIdSchema, milestone),
-      targetTypeName: ProjectMilestoneOverviewStateSchema.typeName,
+      targetTypeName: ProjectMilestoneOverviewSchema.typeName,
     },
     signalId: event.id?.value ?? "",
     signal: AnyPacker.pack(EventSchema, event),

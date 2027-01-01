@@ -282,15 +282,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/entity/entity-storage-descriptor.ts",
     "kind": "function-declaration",
-    "identity": "canonicalEntityIdKey()#1",
-    "name": "canonicalEntityIdKey",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration canonicalEntityIdKey()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/entity/entity-storage-descriptor.ts",
-    "kind": "function-declaration",
     "identity": "entityRecordSpec()#1",
     "name": "entityRecordSpec",
     "disposition": "necessity",
@@ -302,17 +293,8 @@
     "kind": "function-declaration",
     "identity": "entityStorageDescriptor()#1",
     "name": "entityStorageDescriptor",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration entityStorageDescriptor()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/entity/entity-storage-descriptor.ts",
-    "kind": "function-declaration",
-    "identity": "standEntityStorageDescriptor()#1",
-    "name": "standEntityStorageDescriptor",
     "disposition": "necessity",
-    "reason": "TypeScript Entity storage-codec boundary: standEntityStorageDescriptor remains standalone because repository and provider construction share the exact stand entity storage descriptor operation."
+    "reason": "TypeScript storage provider boundary: entityStorageDescriptor is the exported repository construction step that retains the schema, columns, and ID codec together."
   },
   {
     "rule": "standalone-function",
@@ -340,15 +322,6 @@
     "name": "createEntityTransaction",
     "disposition": "migration-debt",
     "reason": "Pre-T-0080 observed standalone declaration createEntityTransaction()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/entity/entity-transition-validation.ts",
-    "kind": "function-declaration",
-    "identity": "validateEntityStateTransition()#1",
-    "name": "validateEntityStateTransition",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration validateEntityStateTransition()#1 requires remediation by the assigned slice."
   },
   {
     "rule": "standalone-function",
@@ -606,24 +579,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/services/spine-services.ts",
     "kind": "function-declaration",
-    "identity": "decodeQueryIdValue()#1",
-    "name": "decodeQueryIdValue",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration decodeQueryIdValue()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
-    "identity": "decodeSubscriptionIdValue()#1",
-    "name": "decodeSubscriptionIdValue",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration decodeSubscriptionIdValue()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
     "identity": "errorStatus()#1",
     "name": "errorStatus",
     "disposition": "migration-debt",
@@ -682,15 +637,6 @@
     "name": "invalidQueryError",
     "disposition": "migration-debt",
     "reason": "Pre-T-0080 observed standalone declaration invalidQueryError()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
-    "identity": "isAny()#1",
-    "name": "isAny",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration isAny()#1 requires remediation by the assigned slice."
   },
   {
     "rule": "standalone-function",
@@ -894,15 +840,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/services/spine-services.ts",
     "kind": "function-declaration",
-    "identity": "validateQueryIds()#1",
-    "name": "validateQueryIds",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration validateQueryIds()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
     "identity": "validateReadQuery()#1",
     "name": "validateReadQuery",
     "disposition": "migration-debt",
@@ -1029,15 +966,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/stand/subscription-registry.ts",
     "kind": "function-declaration",
-    "identity": "sameSubscription()#1",
-    "name": "sameSubscription",
-    "disposition": "necessity",
-    "reason": "TypeScript Protobuf boundary: sameSubscription compares canonical wire bytes without owning subscription lifecycle state."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/stand/subscription-registry.ts",
-    "kind": "function-declaration",
     "identity": "subscriptionId()#1",
     "name": "subscriptionId",
     "disposition": "necessity",
@@ -1083,10 +1011,19 @@
     "rule": "standalone-function",
     "file": "packages/server/src/entity/entity-storage-descriptor.ts",
     "kind": "function-declaration",
-    "identity": "primitiveIdKind()#1",
-    "name": "primitiveIdKind",
+    "identity": "entityIdKind()#1",
+    "name": "entityIdKind",
     "disposition": "necessity",
-    "reason": "TypeScript Entity descriptor boundary: primitiveIdKind maps generated scalar ID fields into the shared typed RecordSpec contract."
+    "reason": "TypeScript Entity descriptor boundary: entityIdKind keeps repository specifications and record decoding on the same validated primitive ID kind."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/server/src/entity/entity-storage-descriptor.ts",
+    "kind": "function-declaration",
+    "identity": "scalarWrapperKind()#1",
+    "name": "scalarWrapperKind",
+    "disposition": "necessity",
+    "reason": "TypeScript Entity descriptor boundary: scalarWrapperKind gives record specification and ID kind validation the same allowed wrapper mapping."
   },
   {
     "rule": "standalone-function",

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { create, isMessage, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -180,7 +181,7 @@ describe("MysqlEntityStorage independent histories", () => {
     storage.close();
   });
 
-  it("uses immutable insertion for state and diagnostic Event histories", async () => {
+  it("replaces state and diagnostic Event histories by ID", async () => {
     const current = fakeRecords([]);
     const states = fakeRecords([]);
     const diagnostics = fakeRecords([]);
@@ -190,8 +191,8 @@ describe("MysqlEntityStorage independent histories", () => {
     const diagnostic = event("task", "event", 1, 1n);
     await storage.states.append(state);
     await storage.events.append(diagnostic);
-    expect(states.immutable).toEqual([state]);
-    expect(diagnostics.immutable).toEqual([diagnostic]);
+    expect(states.written).toEqual([state]);
+    expect(diagnostics.written).toEqual([diagnostic]);
     storage.close();
   });
 
@@ -351,11 +352,10 @@ function fakeRecords(values: object[]) {
   return {
     recordSpec: stateHistorySpec(TaskSchema).spec,
     values,
-    immutable: [] as object[],
+    written: [] as object[],
     read: () => Promise.resolve(undefined),
-    write: () => Promise.reject(new Error("Mutable history write is forbidden.")),
-    writeImmutable(value: object) {
-      this.immutable.push(value);
+    write(value: object) {
+      this.written.push(value);
       return Promise.resolve();
     },
     query: () => Promise.resolve([...values]),

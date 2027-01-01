@@ -10,5 +10,18 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../client-web" }, { "path": "../core" }, { "path": "../proto" }]
+  "references": [
+    {
+      "path": "../client-web"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../base"
+    }
+  ]
 }

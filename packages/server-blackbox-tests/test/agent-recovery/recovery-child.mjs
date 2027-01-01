@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { Datastore } from "@google-cloud/datastore";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import {
   AgentHistoryEntrySchema,
   CallModelSchema,
@@ -46,7 +46,7 @@ import { setTimeout } from "node:timers";
 import * as Commands from "../../dist/generated/spine/server/testing/support_recovery_commands_pb.js";
 import "../../dist/generated/spine-bootstrap.js";
 import { SupportReplyAgentIdSchema } from "../../dist/generated/spine/server/testing/support_agent_states_pb.js";
-import { SupportRecoveryStateSchema } from "../../dist/generated/spine/server/testing/support_recovery_states_pb.js";
+import { SupportRecoverySchema } from "../../dist/generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyProposalSchema } from "../../dist/generated/spine/server/testing/support_recovery_types_pb.js";
 import { SupportRecoveryAgent, recoveryReplyModel } from "../../dist/src/agent/recovery-agent.js";
 import {
@@ -81,7 +81,7 @@ async function nativeFactory(stringifiers) {
     return PostgresStorageFactory.newBuilder()
       .setOptions({ url, schema: process.env.SPINE_TS_POSTGRESQL_SCHEMA })
       .setStringifierRegistry(stringifiers)
-      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
+      .setTableName(SupportRecoverySchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "mysql") {
@@ -90,7 +90,7 @@ async function nativeFactory(stringifiers) {
     return MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)
-      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
+      .setTableName(SupportRecoverySchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "datastore") {
@@ -131,23 +131,7 @@ class CutStorageFactory extends StorageFactory {
       createAgentHistoryStorage: (input) => this.history(input),
     });
     EntityCommitStorageFactories.register(this, {
-      createEntityCommitStorage: (input) => {
-        const storage = EntityCommitStorageFactories.create(native, input);
-        const commit = storage.commitAgent.bind(storage);
-        storage.commitAgent = async (change) => {
-          await commit(change);
-          if (
-            mode === "crash" &&
-            cutName === "request" &&
-            !this.cut &&
-            savedCallIds(change.historyEntries).length
-          ) {
-            this.cut = true;
-            await barrier("request-saved");
-          }
-        };
-        return storage;
-      },
+      createEntityCommitStorage: (input) => EntityCommitStorageFactories.create(native, input),
     });
     StoragePreparations.register(this, StoragePreparations.for(native));
   }
@@ -157,6 +141,10 @@ class CutStorageFactory extends StorageFactory {
     const appendAll = storage.appendAll.bind(storage);
     storage.appendAll = async (id, entries) => {
       await appendAll(id, entries);
+      if (mode === "crash" && cutName === "request" && !this.cut && savedCallIds(entries).length) {
+        this.cut = true;
+        await barrier("request-saved");
+      }
       if (mode === "crash" && cutName === "response" && !this.cut && hasResponse(entries)) {
         this.cut = true;
         await barrier("response-saved");
@@ -266,7 +254,7 @@ async function run() {
   try {
     const stateBefore = await context
       .stand()
-      .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+      .queryVersioned(SupportRecoverySchema, { ids: [id] })
       .then((rows) => rows[0]?.state);
     const before = await box.readAgentHistory(repository, id, { pageSize: 40 });
     await send({
@@ -290,7 +278,7 @@ async function run() {
         () =>
           context
             .stand()
-            .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+            .queryVersioned(SupportRecoverySchema, { ids: [id] })
             .then((rows) => rows[0]?.state),
         (value) => value?.proposedReply === "A reviewer can help.",
       );

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,7 @@ import {
   clone,
   create,
   equals,
-  ScalarType,
+  getOption,
   toBinary,
   type Message,
   type MessageShape,
@@ -31,20 +31,16 @@ import {
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
   TimestampSchema,
   type Any,
   type Timestamp,
 } from "@bufbuild/protobuf/wkt";
-import {
-  ValidationException,
-  type MessageSchema,
-  RejectionThrowable,
-  Validate,
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  Time,
-} from "@spine-event-engine/core";
+import { type MessageSchema, AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { RejectionThrowable, Identifiers } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
+import { ValidationException, Validate } from "@spine-event-engine/validation";
 import {
   CommandContextSchema,
   ActorContextSchema,
@@ -64,18 +60,18 @@ import {
   type Version,
   VersionSchema,
   EntityOption_Kind,
+  entity,
 } from "@spine-event-engine/proto";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import type { Query } from "@spine-event-engine/proto/client";
 import { EntityTypeNameSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_type_pb.js";
 import {
-  EntityRecordSchema,
+  LifecycleFlagsSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import {
   type StorageContext,
   type StorageFactory,
-  EventStore,
   type StorageMode,
   type NormalizedQueryPlan,
   type NormalizedQueryEntry,
@@ -83,7 +79,6 @@ import {
 } from "@spine-event-engine/storage";
 import {
   TenantBoundary,
-  eventStoreAccess,
   StoragePreparations,
   type StoragePreparationMode,
 } from "@spine-event-engine/storage/provider";
@@ -101,6 +96,10 @@ import {
 // prettier-ignore
 import type {
   ActiveAgentRecord,
+} from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
+// prettier-ignore
+import {
+  ActiveAgentRecordSchema,
 } from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import {
   AgentHistoryStorageFactories,
@@ -181,7 +180,7 @@ import {
   type AgentHistoryScope,
 } from "../agent/agent-history.js";
 import { AgentLiveAiRuntime } from "../agent/agent-live-ai-runtime.js";
-import { AgentLiveAudit } from "../agent/agent-live-audit.js";
+import { AgentHistoryWriteErrors, AgentLiveAudit } from "../agent/agent-live-audit.js";
 import { AgentLiveBudget } from "../agent/agent-live-budget.js";
 import { AgentLiveReadRuntime } from "../agent/agent-live-read-runtime.js";
 import { AgentLiveInteractionEvents } from "../agent/agent-live-interaction-events.js";
@@ -209,6 +208,7 @@ import {
   entityHistoryAccess,
   processManagerQueryAccess,
   transactionalEntityAccess,
+  TransactionalEntity,
 } from "../entity/entity.js";
 import {
   describeEntityMetadata,
@@ -221,6 +221,8 @@ import {
 import {
   EntityIds,
   EntityRecords,
+  entityIdKind,
+  scalarWrapperKind,
   entityStorageDescriptor,
 } from "../entity/entity-storage-descriptor.js";
 import { repositorySpecScanner } from "../entity/spec-scanner.js";
@@ -256,8 +258,7 @@ import {
 import { DeclaredRejections } from "../handler/declared-rejections.js";
 import { standAccess, type Stand } from "../stand/stand.js";
 import { TransitionValidationError } from "./command-errors.js";
-import { MessageIds, PrimitiveIds } from "./primitive-id.js";
-import { ImplicitRequiredIds } from "../entity/implicit-required-id.js";
+import { MessageIds } from "./primitive-id.js";
 
 /**
  * Represents an Aggregate, Projection, or Process Manager with a state schema.
@@ -265,10 +266,7 @@ import { ImplicitRequiredIds } from "../entity/implicit-required-id.js";
  * @typeParam Schema Generated state schema of the Entity instance.
  */
 type RepositoryEntityInstance<Schema extends DescriptorMessageSchema = DescriptorMessageSchema> =
-  | Aggregate<unknown, Schema>
-  | Projection<unknown, Schema>
-  | ProcessManager<unknown, Schema>
-  | Agent<unknown, Schema>;
+  TransactionalEntity<unknown, Schema> & { readonly entityFamily: EntityFamily };
 
 /**
  * Generated state schema declared by a repository's Entity class.
@@ -276,15 +274,7 @@ type RepositoryEntityInstance<Schema extends DescriptorMessageSchema = Descripto
  * @typeParam EntityType Entity constructor whose state schema is selected.
  */
 export type RepositoryStateSchema<EntityType extends RepositoryEntityType> =
-  EntityType["prototype"] extends Aggregate<unknown, infer Schema>
-    ? Schema
-    : EntityType["prototype"] extends Projection<unknown, infer Schema>
-      ? Schema
-      : EntityType["prototype"] extends ProcessManager<unknown, infer Schema>
-        ? Schema
-        : EntityType["prototype"] extends Agent<unknown, infer Schema>
-          ? Schema
-          : never;
+  EntityType["prototype"]["schema"];
 
 /**
  * Selects the ID type declared by a repository Entity constructor.
@@ -292,15 +282,7 @@ export type RepositoryStateSchema<EntityType extends RepositoryEntityType> =
  * @typeParam EntityType Entity constructor whose ID type is selected.
  */
 export type RepositoryEntityId<EntityType extends RepositoryEntityType> =
-  EntityType["prototype"] extends Aggregate<infer Id, DescriptorMessageSchema>
-    ? Id
-    : EntityType["prototype"] extends Projection<infer Id, DescriptorMessageSchema>
-      ? Id
-      : EntityType["prototype"] extends ProcessManager<infer Id, DescriptorMessageSchema>
-        ? Id
-        : EntityType["prototype"] extends Agent<infer Id, DescriptorMessageSchema>
-          ? Id
-          : never;
+  EntityType["prototype"]["id"];
 
 /**
  * Selects the tenant boundary for a trusted Agent repository read.
@@ -435,11 +417,12 @@ type RepositoryHandlersOptionFor<EntityType extends RepositoryEntityType> =
  *
  * @typeParam EntityType Entity constructor being configured.
  */
-type StateRoutingOption<EntityType extends RepositoryEntityType> =
-  EntityType["prototype"] extends Projection<unknown, DescriptorMessageSchema>
-    ? | StateUpdateRouting<RepositoryEntityId<EntityType>, NoInfer<EntityType>>
-      | StateUpdateRouting<RepositoryEntityId<EntityType>>
-    : never;
+type StateRoutingOption<EntityType extends RepositoryEntityType> = EntityType["prototype"] extends {
+  readonly entityFamily: "projection";
+}
+  ? | StateUpdateRouting<RepositoryEntityId<EntityType>, NoInfer<EntityType>>
+    | StateUpdateRouting<RepositoryEntityId<EntityType>>
+  : never;
 
 /**
  * Detects a TypeScript union while preserving the complete input type.
@@ -710,7 +693,7 @@ export type RepositoryOptions<
   EntityType extends RepositoryEntityType & ConcreteRepositoryEntityType<EntityType>,
 > = RepositoryOptionsBase<EntityType> &
   RepositoryCreationOption<EntityType> &
-  (EntityType["prototype"] extends Aggregate<unknown, DescriptorMessageSchema>
+  (EntityType["prototype"] extends { readonly entityFamily: "aggregate" }
     ? {
         /**
          * Checks the specified number of recent emitted Event causes for an Aggregate.
@@ -871,7 +854,7 @@ export class RepositoryIdentityError extends Error {
  * creation callback. A Bounded Context builder registers the repository. During
  * context assembly, it opens record storage and installs handlers and Inbox
  * targets. Aggregate handlers store state and a diagnostic event journal;
- * Projection and Process Manager handlers store state in Stand. The `events`
+ * Projection and Process Manager handlers store current state through repository storage. The `events`
  * option lists generated event schemas that handlers may emit.
  *
  * @typeParam EntityType One concrete Aggregate, Projection, or Process Manager
@@ -1530,7 +1513,6 @@ interface RepositoryStorageLifetime {
   readonly ports: Set<RepositoryClosePort>;
   readonly commits: Set<EntityCommitStorage>;
   readonly active: Set<Promise<unknown>>;
-  eventStore?: EventStore;
   closing?: Promise<void>;
   idleOutcome?: { error?: Error };
   open: boolean;
@@ -1863,6 +1845,29 @@ export interface RepositoryAccess {
   // prettier-ignore
 
   /**
+   * Returns records selected by an admitted query on a registered repository.
+   *
+   * @param repository Repository registered for the target type.
+   * @param plan Query translated to record columns.
+   * @param tenantId Tenant selected by the caller when applicable.
+   * @returns Current records matching the query.
+   */
+  findRecords(
+    repository: RepositoryView,
+    plan: NormalizedQueryPlan<unknown>,
+    tenantId?: TenantId,
+  ): Promise<readonly NormalizedQueryEntry<unknown, EntityRecord>[]>;
+
+  /**
+   * Clears current Projection records before replaying stored Events.
+   *
+   * @param repository Repository preparing to rebuild the Projection.
+   * @param context Selected Bounded Context and tenant.
+   * @returns Number of removed records.
+   */
+  clearProjection(repository: RepositoryView, context: StorageContext): Promise<number>;
+
+  /**
    * Determines whether a value is a repository view.
    *
    * @param repository The value to inspect.
@@ -2067,6 +2072,46 @@ export interface RepositoryAccess {
  * @internal
  */
 export const repositoryAccess: RepositoryAccess = Object.freeze({
+  /**
+   * Executes a query on the same storage used by Entity handlers.
+   */
+  async findRecords(
+    repository: RepositoryView,
+    plan: NormalizedQueryPlan<unknown>,
+    tenantId?: TenantId,
+  ): Promise<readonly NormalizedQueryEntry<unknown, EntityRecord>[]> {
+    const runtime = repositoryRuntimes.get(repository);
+    if (!runtime) throw new Error("Entity queries require an active repository.");
+    const context = RepositoryTenants.storageContextForTenant(runtime.context, tenantId);
+    return RepositoryStorage.track(repository, () =>
+      RepositoryStorage.current(repository, runtime, context).query(plan),
+    );
+  },
+
+  /**
+   * Marks each live Projection record deleted using the result of the original query.
+   * Catch-up replays stored Events after all selected Projections have been cleared.
+   */
+  async clearProjection(repository: RepositoryView, context: StorageContext): Promise<number> {
+    const runtime = repositoryRuntimes.get(repository);
+    if (!runtime || repository.entityFamily !== "projection")
+      throw new Error("Catch-up requires an active Projection repository.");
+    return RepositoryStorage.track(repository, async () => {
+      const storage = RepositoryStorage.current(repository, runtime, context);
+      const entries = await storage.query({
+        predicate: { kind: "comparison", column: "deleted", operator: "equal", value: false },
+      });
+      for (const { record } of entries) {
+        const lifecycleFlags = create(LifecycleFlagsSchema, {
+          ...record.lifecycleFlags,
+          deleted: true,
+        });
+        await storage.write({ ...record, lifecycleFlags });
+      }
+      return entries.length;
+    });
+  },
+
   /**
    * Checks whether a value is a registered Repository.
    *
@@ -2656,6 +2701,26 @@ interface AggregateSnapshot {
 }
 
 /**
+ * Reports an admitted repository load or mandatory write as a failed reception.
+ */
+const RepositoryReception = {
+  /**
+   * Records an error in loading or saving the Entity before propagating it.
+   *
+   * @typeParam T Result of the repository operation.
+   * @param work Operation required to complete the reception.
+   * @returns The successful result.
+   */
+  async required<T>(work: () => Promise<T> | T): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      throw receptionObservation.recordPostHandlerFailure(error);
+    }
+  },
+};
+
+/**
  * Dependencies and initial state supplied when constructing an Aggregate.
  */
 interface AggregateConstructorOptions {
@@ -2866,7 +2931,7 @@ class RepositoryReadScope<
       return RepositoryCreation.create(repository, {
         id: entry.id,
         schema: repository.stateSchema,
-        state: clone(repository.stateSchema, stored.state as never),
+        state: RepositoryEntities.stateForInstance(repository, entry.id, stored.state),
         version: stored.versionMessage,
         lifecycle: { archived: stored.archived, deleted: stored.deleted },
       }) as InstanceType<EntityType>;
@@ -2895,14 +2960,7 @@ class RepositoryReadScope<
       throw new TypeError("Repository query must select the receiving Entity state schema.");
     await this.#runtime.onAdmit(this.#context.tenantId);
     const plan = RepositoryReadPredicates.plan(query.buildPlan());
-    return RepositoryStorage.track(this.#repository, () => {
-      const storage = RepositoryStorage.repositoryReadEntityStorage(
-        this.#repository,
-        this.#runtime.storageFactory,
-        RepositoryStorage.entityStorageInput(this.#repository, this.#context),
-      );
-      return storage.current.query(plan);
-    });
+    return repositoryAccess.findRecords(this.#repository, plan, this.#context.tenantId);
   }
 }
 
@@ -2969,7 +3027,7 @@ class AggregateExecutionSupport {
   }
 
   /**
-   * Restores an Aggregate from Stand or creates its initial state and binds history.
+   * Restores an Aggregate from repository storage or creates its initial state and binds history.
    *
    * @param entityId Aggregate identifier to load.
    * @returns Aggregate instance, current record, history ports, and version.
@@ -2984,15 +3042,13 @@ class AggregateExecutionSupport {
       this.#runtime.storageFactory,
       storageInput,
     );
-    const current = await standAccess.readCurrent(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
+    const current = await RepositoryReception.required(() => storage.current.read(entityId));
+    const entity = this.#instantiateAggregate(
       entityId,
-      this.#storageContext.tenantId === undefined
-        ? {}
-        : { tenantId: this.#storageContext.tenantId },
+      current === undefined
+        ? undefined
+        : EntityRecords.unpack(this.#repository.stateSchema, current),
     );
-    const entity = this.#instantiateAggregate(entityId, current);
     const eventCache = RepositoryHistoryInternals.bindEntityHistory(
       this.#repository,
       entity,
@@ -3018,7 +3074,7 @@ class AggregateExecutionSupport {
    */
   #loadedAggregate(
     entityId: unknown,
-    current: Awaited<ReturnType<typeof standAccess.readCurrent>>,
+    current: EntityRecord | undefined,
     entity: object,
     storage: RepositoryEntityStorage<unknown, Message>,
     storageInput: EntityStorageInput<unknown, Message>,
@@ -3026,25 +3082,16 @@ class AggregateExecutionSupport {
   ): LoadedAggregate {
     return Object.freeze({
       commits: storage.commits,
-      current:
-        current === undefined
-          ? undefined
-          : EntityRecords.pack(
-              this.#repository.stateSchema,
-              entityId,
-              current.state,
-              current.versionMessage,
-              { archived: current.archived, deleted: current.deleted },
-            ),
+      current,
       entity,
       oldState:
         current === undefined
           ? undefined
-          : clone(this.#repository.stateSchema, current.state as never),
+          : EntityRecords.unpack(this.#repository.stateSchema, current).state,
       states: storage.states,
       events: storage.events,
       eventCache,
-      version: current?.version ?? 0n,
+      version: BigInt(current?.version?.number ?? 0),
       storageInput,
     });
   }
@@ -3077,57 +3124,34 @@ class AggregateExecutionSupport {
    * @param entityId Aggregate identifier.
    * @param events Produced Events to retain.
    * @param diagnostics Events to retain in the diagnostic history.
-   * @returns `true` after a successful commit; conflicts throw.
+   * @returns Prepared record after a successful commit; conflicts throw.
    */
   async persistAggregateUpdate(
     loaded: LoadedAggregate,
     entityId: unknown,
     events: readonly Event[],
     diagnostics: readonly Event[] = events,
-  ): Promise<boolean> {
-    const lifecycle = RepositoryEntities.repositoryLifecycle(loaded.entity);
-    const state = RepositoryEntities.repositoryState(loaded.entity) as Message;
+  ): Promise<EntityRecord> {
     const versionMessage = RepositoryEntities.repositoryVersion(loaded.entity);
-    const deferred = await standAccess.deferUpdate(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
-      state,
-      RepositoryStand.standUpdateOptions(this.#storageContext.tenantId, versionMessage, lifecycle),
-      this.#repository.metadata,
+    const record = await RepositoryReception.required(() =>
+      RepositoryEntities.packRecord(this.#repository, entityId, loaded.entity, versionMessage),
     );
-    try {
-      await this.#commitAggregateRecord(loaded, entityId, events, diagnostics, deferred);
-      DispatchGuards.recordCommitted(
-        this.#repository,
-        this.#storageContext,
-        entityId,
-        events,
-        BigInt(versionMessage.number),
-      );
-    } catch (error) {
-      deferred.cancel();
-      throw error;
-    }
-    this.#notifyAggregate(deferred, events);
-    return true;
-  }
-
-  /**
-   * Notifies Stand after an Aggregate commit and reports delivery failure.
-   *
-   * @param deferred Deferred Stand update created before the commit.
-   * @param events Produced Events available for failure reporting.
-   */
-  #notifyAggregate(
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
-    events: readonly Event[],
-  ): void {
-    try {
-      deferred.notify();
-    } catch (error) {
-      const event = events[events.length - 1];
-      if (event !== undefined) this.#runtime.publisher.reportFailure("event", event, error);
-    }
+    await RepositoryReception.required(async () => {
+      try {
+        await this.#commitAggregateRecord(loaded, entityId, diagnostics, record);
+      } catch (error) {
+        RepositoryHistoryInternals.uncertain(loaded.entity);
+        throw error;
+      }
+    });
+    DispatchGuards.recordCommitted(
+      this.#repository,
+      this.#storageContext,
+      entityId,
+      events,
+      BigInt(versionMessage.number),
+    );
+    return record;
   }
 
   /**
@@ -3135,27 +3159,23 @@ class AggregateExecutionSupport {
    *
    * @param loaded Loaded Aggregate and commit storage.
    * @param entityId Aggregate identifier.
-   * @param events Produced Events to retain and publish.
    * @param diagnostics Events to retain in the diagnostic history.
-   * @param deferred Stand update containing the prepared record.
+   * @param record Prepared current Entity record.
    * @returns Completion after the storage commit.
    */
   async #commitAggregateRecord(
     loaded: LoadedAggregate,
     entityId: unknown,
-    events: readonly Event[],
     diagnostics: readonly Event[],
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
+    record: EntityRecord,
   ): Promise<void> {
-    const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
     await loaded.commits.commit({
       context: this.#storageContext,
       entity: loaded.storageInput,
       entityId,
       next: record,
       ...(loaded.storageInput.stateHistory ? { states: [record] } : {}),
-      diagnostics: diagnostics.map((event) => clone(EventSchema, event)),
-      events,
+      diagnostics,
     });
     RepositoryHistoryInternals.committed(loaded, record, diagnostics);
   }
@@ -3167,7 +3187,7 @@ class AggregateExecutionSupport {
    * @param entityId Aggregate identifier.
    * @param events Produced Events to persist and dispatch.
    * @param dispatch Publishes one committed Event.
-   * @param onPersisted Runs after durable persistence.
+   * @param onPersisted Runs after durable persistence with the saved record.
    * @param diagnostics Events to retain in diagnostic history with this commit.
    * @returns Completion after the Event handoff attempts settle.
    */
@@ -3176,12 +3196,11 @@ class AggregateExecutionSupport {
     entityId: unknown,
     events: readonly Event[],
     dispatch: (event: Event) => Promise<void>,
-    onPersisted: () => Promise<void> | void,
+    onPersisted: (record: EntityRecord) => Promise<void> | void,
     diagnostics: readonly Event[] = events,
   ): Promise<void> {
-    const committed = await this.persistAggregateUpdate(loaded, entityId, events, diagnostics);
-    if (!committed) return;
-    await onPersisted();
+    const record = await this.persistAggregateUpdate(loaded, entityId, events, diagnostics);
+    await onPersisted(record);
     await withoutDeliveryCommitFence(async () => {
       await Promise.all(
         events.map(async (event) => {
@@ -3206,7 +3225,14 @@ class AggregateExecutionSupport {
     const options: AggregateConstructorOptions = {
       id: entityId,
       schema: this.#repository.stateSchema,
-      state: current?.state ?? this.#defaultState(entityId),
+      state:
+        current === undefined
+          ? this.#defaultState(entityId)
+          : RepositoryEntities.stateForInstance(
+              this.#repository,
+              entityId,
+              current.state as Message,
+            ),
       version: current?.versionMessage ?? create(VersionSchema),
     };
 
@@ -3225,7 +3251,7 @@ class AggregateExecutionSupport {
    */
   #defaultState(entityId: unknown): unknown {
     return create(this.#repository.stateSchema, {
-      [this.#repository.idField.localName]: entityId,
+      [this.#repository.idField.localName]: structuredClone(entityId),
     });
   }
 }
@@ -3327,7 +3353,9 @@ class AggregateCommandExecution {
     },
     check?: (loaded: LoadedAggregate) => Promise<void>,
   ): Promise<void> {
-    const loaded = await this.#support.loadAggregate(intake.route.entityId);
+    const loaded = await RepositoryReception.required(() =>
+      this.#support.loadAggregate(intake.route.entityId),
+    );
     await check?.(loaded);
     this.#publishCommandDispatch(intake.route.entityId);
     let produced: unknown;
@@ -3398,13 +3426,12 @@ class AggregateCommandExecution {
     entityId: unknown,
     events: readonly Event[],
   ): Promise<void> {
-    const committedVersion = loaded.version + 1n;
     await this.#support.persistAggregateAndDispatch(
       loaded,
       entityId,
       events,
-      (event) => this.#runtime.publisher.publishCommittedEvent(event),
-      () => {
+      (event) => this.#runtime.publisher.publishEvent(event),
+      (record) => {
         if (!RepositoryEntities.repositoryChanged(loaded.entity)) return;
         EntityStateChangePublisher.command(
           this.#runtime,
@@ -3420,7 +3447,9 @@ class AggregateCommandExecution {
               },
           RepositoryEntities.repositoryState(loaded.entity) as Message,
           RepositoryEntities.repositoryLifecycle(loaded.entity),
-          RepositorySignals.eventVersionNumber(committedVersion),
+          RepositoryEntities.repositoryVersion(loaded.entity),
+          loaded.current,
+          record,
         );
       },
     );
@@ -3669,7 +3698,7 @@ class AggregateEventExecution {
     },
     check?: (loaded: LoadedAggregate) => Promise<void>,
   ): Promise<void> {
-    const loaded = await this.#support.loadAggregate(entityId);
+    const loaded = await RepositoryReception.required(() => this.#support.loadAggregate(entityId));
     if (
       this.#event.context?.external === true &&
       loaded.entity instanceof Entity &&
@@ -3703,9 +3732,9 @@ class AggregateEventExecution {
       loaded,
       entityId,
       produced,
-      (event) => this.#runtime.publisher.publishReactorEvent(event),
-      () => {
-        this.#publishStateChange(loaded, entityId);
+      (event) => this.#runtime.publisher.publishEvent(event),
+      (record) => {
+        this.#publishStateChange(loaded, entityId, record);
       },
       produced,
     );
@@ -3716,8 +3745,9 @@ class AggregateEventExecution {
    *
    * @param loaded Aggregate before and after handling.
    * @param entityId Target Aggregate identifier.
+   * @param record Prepared record saved by the commit.
    */
-  #publishStateChange(loaded: LoadedAggregate, entityId: unknown): void {
+  #publishStateChange(loaded: LoadedAggregate, entityId: unknown, record: EntityRecord): void {
     if (!RepositoryEntities.repositoryChanged(loaded.entity)) return;
     EntityStateChangePublisher.event(
       this.#runtime,
@@ -3728,7 +3758,9 @@ class AggregateEventExecution {
       this.#lifecycleSnapshot(loaded),
       RepositoryEntities.repositoryState(loaded.entity) as Message,
       RepositoryEntities.repositoryLifecycle(loaded.entity),
-      RepositorySignals.eventVersionNumber(loaded.version + 1n),
+      RepositoryEntities.repositoryVersion(loaded.entity),
+      loaded.current,
+      record,
     );
   }
 
@@ -4033,9 +4065,11 @@ class ProjectionEventExecution {
    */
   async #executeTarget(entityId: unknown, subscribers: RepositoryEventSubscribers): Promise<void> {
     const packedMessage = EntityInvocation.requireSignalMessage(this.#event.message, "event");
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
     const mode: EntityLoadMode = this.#rebuild ? "rebuild" : "stored";
-    const loaded = await this.#loadProjection(entityId, tenantOptions, mode);
+    const loaded = await RepositoryReception.required(() =>
+      this.#loadProjection(entityId, tenantOptions, mode),
+    );
     if (
       this.#event.context?.external === true &&
       loaded.entity instanceof Entity &&
@@ -4047,7 +4081,6 @@ class ProjectionEventExecution {
     await this.#invokeSubscribers(loaded.entity, subscribers, packedMessage);
     await this.#storeIfChanged(
       loaded,
-      tenantOptions,
       loaded.current === undefined
         ? undefined
         : EntityRecords.unpack(this.#repository.stateSchema, loaded.current).state,
@@ -4068,8 +4101,10 @@ class ProjectionEventExecution {
     state: Message,
     subscribers: RepositoryStateSubscribers,
   ): Promise<void> {
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
-    const loaded = await this.#loadProjection(entityId, tenantOptions, "stored");
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
+    const loaded = await RepositoryReception.required(() =>
+      this.#loadProjection(entityId, tenantOptions, "stored"),
+    );
     if (
       this.#event.context?.external === true &&
       loaded.entity instanceof Entity &&
@@ -4079,7 +4114,6 @@ class ProjectionEventExecution {
     await this.#invokeStateSubscribers(loaded.entity, subscribers, state);
     await this.#storeIfChanged(
       loaded,
-      tenantOptions,
       loaded.current === undefined
         ? undefined
         : EntityRecords.unpack(this.#repository.stateSchema, loaded.current).state,
@@ -4114,17 +4148,15 @@ class ProjectionEventExecution {
   }
 
   /**
-   * Persists changed Projection state, notifies Stand, and publishes the change.
+   * Persists changed Projection state and publishes the change.
    *
    * @param loaded Projection and commit storage.
-   * @param tenantOptions Stand tenant selection.
    * @param oldState State before delivery, when present.
    * @param mode Stored or rebuild loading mode.
    * @returns Completion after a changed state is stored and published.
    */
   async #storeIfChanged(
     loaded: LoadedRepositoryEntity,
-    tenantOptions: { readonly tenantId?: TenantId },
     oldState: Message | undefined,
     mode: EntityLoadMode,
   ): Promise<void> {
@@ -4136,50 +4168,25 @@ class ProjectionEventExecution {
     const state = RepositoryEntities.repositoryState(loaded.entity) as Message;
     const version = RepositoryEntities.repositoryVersion(loaded.entity);
     const lifecycle = RepositoryEntities.repositoryLifecycle(loaded.entity);
-    const deferred = await standAccess.deferUpdate(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
-      state,
-      RepositoryStand.standUpdateOptions(tenantOptions.tenantId, version, lifecycle),
-      this.#repository.metadata,
+    const record = await RepositoryReception.required(() =>
+      EntityRecords.pack(
+        this.#repository.stateSchema,
+        entityId,
+        state,
+        version,
+        lifecycle,
+        this.#repository.idField,
+      ),
     );
-    await this.#commitProjectionOrCancel(loaded, entityId, deferred);
-    this.#notifyProjection(deferred);
-    this.#publishProjectionChange(loaded, oldState, mode, state, lifecycle, version);
-  }
-
-  /**
-   * Cancels a deferred Stand update when Projection storage rejects its commit.
-   *
-   * @param loaded Loaded Projection and commit storage.
-   * @param entityId Projection identifier.
-   * @param deferred Deferred Stand update to cancel if storage rejects the commit.
-   * @returns Completion after a successful storage commit.
-   */
-  async #commitProjectionOrCancel(
-    loaded: LoadedRepositoryEntity,
-    entityId: unknown,
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
-  ): Promise<void> {
-    try {
-      await this.#commitProjectionRecord(loaded, entityId, deferred);
-    } catch (error) {
-      deferred.cancel();
-      throw error;
-    }
-  }
-
-  /**
-   * Notifies Stand after a Projection commit and reports delivery failure.
-   *
-   * @param deferred Deferred Stand update to notify.
-   */
-  #notifyProjection(deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>): void {
-    try {
-      deferred.notify();
-    } catch (error) {
-      this.#runtime.publisher.reportFailure("event", this.#event, error);
-    }
+    await RepositoryReception.required(async () => {
+      try {
+        await this.#commitProjectionRecord(loaded, entityId, record);
+      } catch (error) {
+        RepositoryHistoryInternals.uncertain(loaded.entity);
+        throw error;
+      }
+    });
+    this.#publishProjectionChange(loaded, oldState, mode, state, lifecycle, version, record);
   }
 
   /**
@@ -4187,15 +4194,14 @@ class ProjectionEventExecution {
    *
    * @param loaded Loaded Projection and commit storage.
    * @param entityId Projection identifier.
-   * @param deferred Stand update containing the prepared record.
+   * @param record Prepared current Entity record.
    * @returns Completion after the storage commit.
    */
   async #commitProjectionRecord(
     loaded: LoadedRepositoryEntity,
     entityId: unknown,
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
+    record: EntityRecord,
   ): Promise<void> {
-    const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
     await loaded.commits.commit({
       context: loaded.storageInput.context,
       entity: loaded.storageInput,
@@ -4215,6 +4221,7 @@ class ProjectionEventExecution {
    * @param state Accepted Projection state.
    * @param lifecycle Accepted lifecycle flags.
    * @param version Committed Spine Version.
+   * @param record Prepared record saved by the commit.
    */
   #publishProjectionChange(
     loaded: LoadedRepositoryEntity,
@@ -4223,6 +4230,7 @@ class ProjectionEventExecution {
     state: Message,
     lifecycle: EntityLifecycleFlags,
     version: Version,
+    record: EntityRecord,
   ): void {
     EntityStateChangePublisher.event(
       this.#runtime,
@@ -4240,7 +4248,9 @@ class ProjectionEventExecution {
             },
       state,
       lifecycle,
-      version.number,
+      version,
+      loaded.current,
+      record,
     );
   }
 
@@ -4385,7 +4395,7 @@ class ProjectionEventExecution {
    * Restores or creates a Projection and binds its storage history.
    *
    * @param entityId Target Projection identifier.
-   * @param options Stand tenant selection.
+   * @param options Repository tenant selection.
    * @param mode Stored or rebuild loading mode.
    * @returns Loaded Projection, current record, and commit storage.
    */
@@ -4394,19 +4404,18 @@ class ProjectionEventExecution {
     options: { readonly tenantId?: TenantId },
     mode: EntityLoadMode,
   ): Promise<LoadedRepositoryEntity> {
-    const stored = await standAccess.readCurrent(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
-      entityId,
-      options,
-    );
+    const storedRecord = await this.#readProjectionRecord(entityId, options);
+    const stored =
+      storedRecord === undefined
+        ? undefined
+        : EntityRecords.unpack(this.#repository.stateSchema, storedRecord);
     const entity = RepositoryEntities.instantiate(
       this.#repository,
       entityId,
       stored,
       mode === "rebuild" && stored?.deleted === true,
     );
-    const { commits, events, agentHistory, storageInput } = RepositoryEntities.bindStorage(
+    const ports = RepositoryEntities.bindStorage(
       this.#repository,
       this.#runtime,
       options.tenantId,
@@ -4416,18 +4425,39 @@ class ProjectionEventExecution {
     return RepositoryEntities.loaded(
       entity,
       stored,
-      commits,
-      events,
-      agentHistory,
-      storageInput,
+      ports.commits,
+      ports.events,
+      ports.agentHistory,
+      ports.storageInput,
       this.#repository.stateSchema,
       entityId,
+      storedRecord,
+    );
+  }
+
+  /**
+   * Reads the current Projection record through registered repository storage.
+   *
+   * @param entityId Target Projection ID.
+   * @param options Tenant selection.
+   * @returns Stored record, if present.
+   */
+  async #readProjectionRecord(
+    entityId: unknown,
+    options: { readonly tenantId?: TenantId },
+  ): Promise<EntityRecord | undefined> {
+    return RepositoryReception.required(() =>
+      RepositoryStorage.current(
+        this.#repository,
+        this.#runtime,
+        RepositoryTenants.storageContextForTenant(this.#runtime.context, options.tenantId),
+      ).read(entityId),
     );
   }
 }
 
 /**
- * Binds Process Manager query access to Stand for one handler invocation.
+ * Binds Process Manager query access for one handler invocation.
  *
  * @typeParam Schema Generated Projection state descriptor.
  */
@@ -4588,19 +4618,24 @@ class ProcessManagerExecutionSupport {
    * Restores or creates a Process Manager and binds its history storage.
    *
    * @param entityId Process Manager identifier to load.
-   * @param options Stand tenant selection.
+   * @param options Repository tenant selection.
    * @returns Loaded instance, current record, and commit storage.
    */
   async load(
     entityId: unknown,
     options: { readonly tenantId?: TenantId },
   ): Promise<LoadedRepositoryEntity> {
-    const stored = await standAccess.readCurrent(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
-      entityId,
-      options,
+    const storedRecord = await RepositoryReception.required(() =>
+      RepositoryStorage.current(
+        this.#repository,
+        this.#runtime,
+        RepositoryTenants.storageContextForTenant(this.#runtime.context, options.tenantId),
+      ).read(entityId),
     );
+    const stored =
+      storedRecord === undefined
+        ? undefined
+        : EntityRecords.unpack(this.#repository.stateSchema, storedRecord);
     const entity = RepositoryEntities.instantiate(this.#repository, entityId, stored, false);
     const { commits, events, agentHistory, storageInput } = RepositoryEntities.bindStorage(
       this.#repository,
@@ -4618,46 +4653,44 @@ class ProcessManagerExecutionSupport {
       storageInput,
       this.#repository.stateSchema,
       entityId,
+      storedRecord,
     );
   }
 
   /**
-   * Stores changed Process Manager state or produced Events under one Version.
+   * Stores changed state and records the Events in the configured histories.
    *
    * @param loaded Process Manager and commit storage.
-   * @param options Stand tenant selection.
-   * @param diagnostics Input and produced Events to retain when configured.
-   * @param producedEvents Delivery Events to save before current state.
-   * @returns `true` after a successful commit or unchanged no-op.
+   * @param producedEvents Domain Events emitted during this reception.
+   * @returns Prepared record after a changed commit, or `true` for an unchanged state.
    */
   async commit(
     loaded: LoadedRepositoryEntity,
-    options: { readonly tenantId?: TenantId },
-    diagnostics: readonly Event[],
     producedEvents: readonly Event[],
-  ): Promise<boolean> {
+  ): Promise<true | EntityRecord> {
     const version = RepositoryEntities.repositoryVersion(loaded.entity);
     const priorNumber = loaded.current?.version?.number ?? 0;
     if (version.number === priorNumber) {
-      await this.#appendUnchangedDiagnostics(loaded, diagnostics);
-      await RepositoryStorage.eventStore(this.#repository, this.#runtime).appendAll(producedEvents);
-      await this.#appendAgentEvents(loaded, producedEvents);
+      await RepositoryReception.required(() =>
+        this.#appendUnchangedDiagnostics(loaded, producedEvents),
+      );
+      await RepositoryReception.required(() => this.#appendAgentEvents(loaded, producedEvents));
       return true;
     }
     const entityId = (loaded.entity as { readonly id: unknown }).id;
-    const state = RepositoryEntities.repositoryState(loaded.entity) as Message;
-    const lifecycle = RepositoryEntities.repositoryLifecycle(loaded.entity);
-    const deferred = await standAccess.deferUpdate(
-      this.#runtime.stand,
-      this.#repository.stateSchema,
-      state,
-      RepositoryStand.standUpdateOptions(options.tenantId, version, lifecycle),
-      this.#repository.metadata,
+    const record = await RepositoryReception.required(() =>
+      RepositoryEntities.packRecord(this.#repository, entityId, loaded.entity, version),
     );
-    await this.#storeProcessManagerRecord(loaded, entityId, diagnostics, producedEvents, deferred);
-    this.#notifyProcessManager(deferred, diagnostics);
-    await this.#appendAgentEvents(loaded, producedEvents);
-    return true;
+    await RepositoryReception.required(async () => {
+      try {
+        await this.#commitProcessManagerRecord(loaded, entityId, producedEvents, record);
+      } catch (error) {
+        RepositoryHistoryInternals.uncertain(loaded.entity);
+        throw error;
+      }
+    });
+    await RepositoryReception.required(() => this.#appendAgentEvents(loaded, producedEvents));
+    return record;
   }
 
   /**
@@ -4701,38 +4734,7 @@ class ProcessManagerExecutionSupport {
   ): Promise<void> {
     if (!RepositoryStorage.historyConfiguration(this.#repository).processManagerEventHistory)
       return;
-    for (const event of events) await loaded.events.append(clone(EventSchema, event));
-  }
-
-  /**
-   * Stores accepted Process Manager state and cancels Stand notification on failure.
-   *
-   * @param loaded Process Manager and commit storage.
-   * @param entityId Process Manager identifier.
-   * @param diagnostics Diagnostic Events to retain when configured.
-   * @param producedEvents Delivery Events to save before current state.
-   * @param deferred Stand update to notify or cancel.
-   * @returns Completion after durable persistence.
-   */
-  async #storeProcessManagerRecord(
-    loaded: LoadedRepositoryEntity,
-    entityId: unknown,
-    diagnostics: readonly Event[],
-    producedEvents: readonly Event[],
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
-  ): Promise<void> {
-    try {
-      await this.#commitProcessManagerRecord(
-        loaded,
-        entityId,
-        diagnostics,
-        producedEvents,
-        deferred,
-      );
-    } catch (error) {
-      deferred.cancel();
-      throw error;
-    }
+    for (const event of events) await loaded.events.append(event);
   }
 
   /**
@@ -4741,56 +4743,29 @@ class ProcessManagerExecutionSupport {
    * @param loaded Loaded Process Manager and commit storage.
    * @param entityId Process Manager identifier.
    * @param diagnostics Diagnostic Events to retain when configured.
-   * @param producedEvents Delivery Events to save before current state.
-   * @param deferred Stand update containing the prepared record.
+   * @param record Prepared current Entity record.
    * @returns Completion after the storage commit.
    */
   async #commitProcessManagerRecord(
     loaded: LoadedRepositoryEntity,
     entityId: unknown,
     diagnostics: readonly Event[],
-    producedEvents: readonly Event[],
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
+    record: EntityRecord,
   ): Promise<void> {
     const history = RepositoryStorage.historyConfiguration(this.#repository);
-    const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
     await loaded.commits.commit({
       context: loaded.storageInput.context,
       entity: loaded.storageInput,
       entityId,
       next: record,
       ...(loaded.storageInput.stateHistory ? { states: [record] } : {}),
-      ...(history.processManagerEventHistory
-        ? { diagnostics: diagnostics.map((event) => clone(EventSchema, event)) }
-        : {}),
-      events: producedEvents.map((event) => clone(EventSchema, event)),
+      ...(history.processManagerEventHistory ? { diagnostics } : {}),
     });
     RepositoryHistoryInternals.committed(
       loaded,
       record,
       history.processManagerEventHistory ? diagnostics : [],
     );
-  }
-
-  /**
-   * Notifies Stand after a Process Manager commit and reports delivery failure.
-   *
-   * @param deferred Deferred Stand update to notify.
-   * @param events Produced or diagnostic Events available for failure reporting.
-   */
-  #notifyProcessManager(
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
-    events: readonly Event[],
-  ): void {
-    try {
-      deferred.notify();
-    } catch (error) {
-      this.#runtime.publisher.reportFailure(
-        "event",
-        events[events.length - 1] ?? create(EventSchema),
-        error,
-      );
-    }
   }
 }
 
@@ -5056,14 +5031,17 @@ class AgentLiveRunner {
    * @returns Completion after the tracked Agent turn finishes.
    */
   private async runTracked(): Promise<void> {
-    const { loaded, attributes: expected } = await this.load();
+    const { loaded, attributes: expected } = await RepositoryReception.required(() => this.load());
     if (this.signal.aborted) return;
-    const ai = this.runtime.ai;
-    if (ai === undefined) throw new Error("Live Agent execution requires an AI registry.");
-    const preferences =
-      expected?.modelPreferences.map((entry) => clone(ModelPreferenceSchema, entry)) ?? [];
-    const audit = this.audit(loaded);
-    const selected = await this.select(preferences);
+    const { ai, preferences, audit, selected } = await RepositoryReception.required(async () => {
+      const ai = this.runtime.ai;
+      if (ai === undefined) throw new Error("Live Agent execution requires an AI registry.");
+      const preferences =
+        expected?.modelPreferences.map((entry) => clone(ModelPreferenceSchema, entry)) ?? [];
+      const audit = this.audit(loaded);
+      const selected = await this.select(preferences);
+      return { ai, preferences, audit, selected };
+    });
     await this.runSelected(loaded, expected, preferences, audit, selected, ai);
   }
 
@@ -5090,14 +5068,14 @@ class AgentLiveRunner {
     if (policy === undefined) throw new Error("Agent AI policy is missing.");
     const budget = new AgentLiveBudget(agentInvocationLimits(ai, policy));
     const commands = this.createCommands(loaded, expected, selected);
-    await this.dispatchStart(loaded);
+    await RepositoryReception.required(() => this.dispatchStart(loaded));
     try {
       let produced: AgentLiveResult;
       try {
         produced = await this.produce(loaded, selected, preferences, audit, budget, commands);
       } catch (error) {
         if (error instanceof AgentLiveFault && error.reason === "MODEL_USE_DENIED")
-          await this.recordModelDenial(audit, error);
+          await RepositoryReception.required(() => this.recordModelDenial(audit, error));
         throw error;
       }
       this.signal.throwIfAborted();
@@ -5177,8 +5155,6 @@ class AgentLiveRunner {
    * @returns Bound storage handles and their combined current image.
    */
   private async openCurrent() {
-    const options = this.tenantId === undefined ? {} : { tenantId: this.tenantId };
-    await standAccess.admitCurrent(this.runtime.stand, this.repository.stateSchema, options);
     const storageInput = RepositoryStorage.entityStorageInput(
       this.repository,
       RepositoryTenants.storageContextForTenant(this.runtime.context, this.tenantId),
@@ -5188,7 +5164,9 @@ class AgentLiveRunner {
       this.runtime.storageFactory,
       storageInput,
     );
-    const { current, attributes } = await storage.commits.readAgentCurrent(this.entityId);
+    const { current, attributes } = await RepositoryReception.required(() =>
+      storage.commits.readAgentCurrent(this.entityId),
+    );
     return { storageInput, storage, current, attributes };
   }
 
@@ -5327,6 +5305,9 @@ class AgentLiveRunner {
       this.runtime.signalMetadata,
       this.runtime.registerSystemEventSchema,
       this.runtime.publishAgentSystemEvent,
+      (event, error) => {
+        this.runtime.publisher.reportFailure("system-event", event, error);
+      },
     );
   }
 
@@ -5400,7 +5381,7 @@ class AgentLiveRunner {
           )),
         );
       const commit = await commitFenced(loaded.entity, (current) =>
-        transactionalEntityAccess.commit(current),
+        transactionalEntityAccess.commit(current, this.emittedEvent(produced)),
       );
       if (commit.status === "rejected")
         throw EntityInvocation.rejectedTransition(commit.validation.error);
@@ -5409,6 +5390,19 @@ class AgentLiveRunner {
       transactionalEntityAccess.rollback(loaded.entity);
       throw error;
     }
+  }
+
+  /**
+   * Checks whether a generated handler emitted a domain Event.
+   *
+   * @param signals Validated handler outputs.
+   * @returns Whether one output has a registered Event schema.
+   */
+  private emittedEvent(signals: readonly unknown[]): boolean {
+    const schemas = repositoryRoutings.get(this.repository)?.producedEventSchemas ?? [];
+    return signals.some((signal) =>
+      schemas.some((schema) => schema.typeName === EntityInvocation.messageTypeName(signal)),
+    );
   }
 
   /**
@@ -5601,14 +5595,14 @@ class AgentLiveRunner {
   }
 
   /**
-   * Commits the observed state/preferences image and its final audit atomically.
+   * Stores the Agent turn before publishing its outgoing signals.
    *
    * @param expected Expected persisted value or version.
    * @param loaded Current Entity and retained storage for this turn.
    * @param preferences Current or staged model preferences.
    * @param produced Declared outgoing signals.
    * @param commands Handler-bound model Command construction.
-   * @returns Completion after the conditional state, preferences, and final audit commit.
+   * @returns Completion after saving the turn and handing off its signals.
    */
   private async complete(
     loaded: LoadedRepositoryEntity,
@@ -5617,15 +5611,76 @@ class AgentLiveRunner {
     produced: AgentLiveResult,
     commands: ModelCommandSession,
   ): Promise<void> {
+    const { outputs, preferenceEvents } = await RepositoryReception.required(() =>
+      this.completeRequired(loaded, expected, preferences, produced, commands),
+    );
+    for (const event of preferenceEvents) {
+      try {
+        await this.runtime.publishAgentSystemEvent(event);
+      } catch (error) {
+        this.runtime.publisher.reportFailure("system-event", event, error);
+      }
+    }
+    this.publish(outputs);
+  }
+
+  /**
+   * Prepares and saves mandatory Agent state, attributes, and audit history.
+   *
+   * @param loaded Current Agent image.
+   * @param expected Previously saved attributes.
+   * @param preferences Selected model preferences.
+   * @param produced Handler output.
+   * @param commands Model Commands constructed during the turn.
+   * @returns Committed outputs and optional preference System Events.
+   */
+  private async completeRequired(
+    loaded: LoadedRepositoryEntity,
+    expected: ActiveAgentRecord | undefined,
+    preferences: readonly ModelPreference[],
+    produced: AgentLiveResult,
+    commands: ModelCommandSession,
+  ) {
     const outputs = this.bindOutputs(loaded, produced);
     const requested = this.preparedRequests(outputs, commands);
     const priorPreferences = expected?.modelPreferences ?? [];
-    const rejected = produced.case === "rejected";
-    const nextPreferences = rejected ? priorPreferences : preferences;
-    const abandoned = rejected ? { ids: [], history: [] } : this.abandonedCalls(expected, commands);
-    const handled = rejected ? undefined : this.handledOutcome();
+    const nextPreferences = produced.case === "rejected" ? priorPreferences : preferences;
     await this.authorizePreferences(priorPreferences, nextPreferences);
     const preferenceEvents = this.preferenceEvents(priorPreferences, nextPreferences);
+    const { history, pending } = this.finalAudit(
+      expected,
+      produced,
+      commands,
+      outputs,
+      requested,
+      preferenceEvents,
+    );
+    await this.commit(loaded, expected, nextPreferences, pending, history);
+    return { outputs, preferenceEvents };
+  }
+
+  /**
+   * Builds final audit rows and pending calls from the accepted Agent outputs.
+   *
+   * @param expected Current Agent attributes.
+   * @param produced Handler result.
+   * @param commands Commands prepared during the turn.
+   * @param outputs Bound output signals.
+   * @param requested Prepared model calls.
+   * @param preferenceEvents Model preference System Events.
+   * @returns History rows and pending calls.
+   */
+  private finalAudit(
+    expected: ActiveAgentRecord | undefined,
+    produced: AgentLiveResult,
+    commands: ModelCommandSession,
+    outputs: ReturnType<AgentLiveRunner["bindOutputs"]>,
+    requested: ReturnType<AgentLiveRunner["preparedRequests"]>,
+    preferenceEvents: readonly Event[],
+  ) {
+    const rejected = produced.case === "rejected";
+    const abandoned = rejected ? { ids: [], history: [] } : this.abandonedCalls(expected, commands);
+    const handled = rejected ? undefined : this.handledOutcome();
     const history = [
       ...AgentLiveOutputs.emittedHistory(outputs),
       ...preferenceEvents.map((event) => this.systemEntry(event)),
@@ -5638,9 +5693,7 @@ class AgentLiveRunner {
       ...(expected?.pendingModelCalls ?? []).filter((call) => !removed.has(call.id?.value ?? "")),
       ...requested.calls,
     ];
-    await this.commit(loaded, expected, nextPreferences, pending, history);
-    for (const event of preferenceEvents) await this.runtime.publishAgentSystemEvent(event);
-    this.publish(outputs);
+    return { history, pending };
   }
 
   /**
@@ -5766,14 +5819,14 @@ class AgentLiveRunner {
   }
 
   /**
-   * Applies final conditional state and preference mutation under the observed Version.
+   * Stores each advanced Version, then Agent attributes and the final audit group.
    *
-   * @param expected Expected persisted value or version.
+   * @param expected Previously loaded Agent attributes.
    * @param history Retained history entries or history port.
    * @param loaded Current Entity and retained storage for this turn.
    * @param preferences Current or staged model preferences.
    * @param pending Calls remaining pending after this transition.
-   * @returns The atomic conditional commit result for the observed version.
+   * @returns Completion after all required writes succeed.
    */
   private async commit(
     loaded: LoadedRepositoryEntity,
@@ -5782,43 +5835,42 @@ class AgentLiveRunner {
     pending: readonly ModelCall[],
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
-    const deferred = await this.deferredUpdate(loaded);
+    let prepared: EntityRecord | undefined;
     try {
-      const prepared =
-        deferred === undefined
-          ? undefined
-          : RepositoryStand.preparedRecord(this.repository, deferred, this.entityId);
-      await loaded.commits.commitAgent({
-        entityId: this.entityId,
-        expectedVersion: loaded.current?.version?.number ?? 0,
-        expectedAttributes: expected,
-        attributes: AgentAttributes.record(
-          expected?.agent ?? AgentAttributes.id(loaded.storageInput, this.entityId),
-          preferences,
-          pending,
-        ),
-        historyEntries: history,
-        ...(prepared === undefined ? {} : { entityCommit: this.entityCommit(loaded, prepared) }),
-      });
+      prepared =
+        RepositoryEntities.repositoryVersion(loaded.entity).number !==
+        (loaded.current?.version?.number ?? 0)
+          ? RepositoryEntities.packRecord(this.repository, this.entityId, loaded.entity)
+          : undefined;
+      if (prepared !== undefined) await loaded.commits.commit(this.entityCommit(loaded, prepared));
       if (prepared !== undefined) RepositoryHistoryInternals.committed(loaded, prepared, []);
-      deferred?.notify();
+      const attributes = create(ActiveAgentRecordSchema, {
+        agent: expected?.agent ?? AgentAttributes.id(loaded.storageInput, this.entityId),
+        modelPreferences: [...preferences],
+        pendingModelCalls: [...pending],
+      });
+      if (expected === undefined || !equals(ActiveAgentRecordSchema, expected, attributes))
+        await loaded.commits.writeAgentAttributes(this.entityId, attributes);
+      if (history.length > 0) {
+        if (!loaded.agentHistory) throw new Error("Agent history storage is required.");
+        await loaded.agentHistory.appendAll(this.entityId, history);
+      }
     } catch (error) {
-      deferred?.cancel();
+      RepositoryHistoryInternals.uncertain(loaded.entity);
       throw error;
     }
+    if (prepared !== undefined && RepositoryEntities.repositoryChanged(loaded.entity))
+      this.publishAgentChange(loaded, prepared);
   }
 
   /**
-   * Creates current state and its enabled history only for a changed Entity.
+   * Creates current state and enabled history for an advanced Agent Version.
    *
    * @param loaded Current Entity and retained storage for this turn.
-   * @param prepared Prepared Entity mutation and outputs.
-   * @returns The changed Entity image and enabled history for the commit.
+   * @param prepared Prepared Entity Version and outputs.
+   * @returns The saved Entity image and enabled history for the commit.
    */
-  private entityCommit(
-    loaded: LoadedRepositoryEntity,
-    prepared: ReturnType<typeof RepositoryStand.preparedRecord>,
-  ) {
+  private entityCommit(loaded: LoadedRepositoryEntity, prepared: EntityRecord) {
     return {
       context: loaded.storageInput.context,
       entity: loaded.storageInput,
@@ -5829,24 +5881,54 @@ class AgentLiveRunner {
   }
 
   /**
-   * Prepares the changed Entity state for publication only after atomic commit.
+   * Publishes the saved Agent state and lifecycle through the common System Event path.
    *
-   * @param loaded Current Entity and retained storage for this turn.
-   * @returns The Stand update deferred until the atomic commit succeeds.
+   * @param loaded Agent and prior stored record.
+   * @param prepared Prepared record saved by the commit.
    */
-  private deferredUpdate(loaded: LoadedRepositoryEntity) {
-    if (!RepositoryEntities.repositoryChanged(loaded.entity)) return Promise.resolve(undefined);
-    return standAccess.deferUpdate(
-      this.runtime.stand,
-      this.repository.stateSchema,
-      RepositoryEntities.repositoryState(loaded.entity) as Message,
-      RepositoryStand.standUpdateOptions(
-        this.tenantId,
-        RepositoryEntities.repositoryVersion(loaded.entity),
-        RepositoryEntities.repositoryLifecycle(loaded.entity),
-      ),
-      this.repository.metadata,
-    );
+  private publishAgentChange(loaded: LoadedRepositoryEntity, prepared: EntityRecord): void {
+    try {
+      this.publishSavedAgentChange(loaded, prepared);
+    } catch (error) {
+      this.runtime.publisher.reportFailure("system-event", undefined, error);
+    }
+  }
+
+  /**
+   * Builds state and lifecycle System Events from the Agent's completed state write.
+   *
+   * @param loaded Agent and prior stored record.
+   * @param prepared Prepared record saved by the commit.
+   */
+  private publishSavedAgentChange(loaded: LoadedRepositoryEntity, prepared: EntityRecord): void {
+    const oldState =
+      loaded.current === undefined
+        ? undefined
+        : EntityRecords.unpack(this.repository.stateSchema, loaded.current).state;
+    const oldLifecycle =
+      loaded.current === undefined
+        ? undefined
+        : {
+            archived: loaded.current.lifecycleFlags?.archived ?? false,
+            deleted: loaded.current.lifecycleFlags?.deleted ?? false,
+          };
+    const nextState = RepositoryEntities.repositoryState(loaded.entity) as Message;
+    const nextLifecycle = RepositoryEntities.repositoryLifecycle(loaded.entity);
+    const version = RepositoryEntities.repositoryVersion(loaded.entity);
+    const source = this.invocation.source;
+    const change = [
+      this.entityId,
+      oldState,
+      oldLifecycle,
+      nextState,
+      nextLifecycle,
+      version,
+      loaded.current,
+      prepared,
+    ] as const;
+    if (source.case === "command")
+      EntityStateChangePublisher.command(this.runtime, this.repository, source.value, ...change);
+    else EntityStateChangePublisher.event(this.runtime, this.repository, source.value, ...change);
   }
 
   /**
@@ -5991,7 +6073,7 @@ class AgentLiveRunner {
       if (output.case === "command") void this.runtime.publisher.publishCommand(output.value);
       else if (output.value.context?.rejection !== undefined)
         void this.runtime.publisher.publishRejectionEvent(output.value);
-      else void this.runtime.publisher.publishReactorEvent(output.value);
+      else void this.runtime.publisher.publishEvent(output.value);
     }
   }
 }
@@ -6157,24 +6239,24 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     const limits = agentInvocationLimits(this.ai, admitted.policy);
     const deadlineEpochMs =
       limits.deadlineMs === undefined ? undefined : Time.currentTimeMillis() + limits.deadlineMs;
-    let execution: AgentLiveAiRuntime | undefined;
+    const execution = await this.createExecution(admitted, model, call, limits, deadlineEpochMs);
     try {
-      execution = await this.createExecution(admitted, model, call, limits, deadlineEpochMs);
       return await this.runExecution(execution, admitted, call, whenStarted);
     } catch (error) {
+      if (AgentHistoryWriteErrors.is(error)) throw error;
       if (error instanceof ModelRequestCorrelationError || RejectionThrowable.is(error))
         throw error;
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
         reason:
-          execution?.failureCode() ??
+          execution.failureCode() ??
           (error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE"),
-        outcomeUnknown: execution?.outcomeUnknown() ?? false,
+        outcomeUnknown: execution.outcomeUnknown(),
         whenStarted,
         whenFailed: Time.currentTime(),
       });
     } finally {
-      execution?.close();
+      execution.close();
     }
   }
 
@@ -6260,7 +6342,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     if (packedId === undefined) throw new TypeError("Model Command Agent ID is absent.");
     const source: AgentLiveInvocation = {
       source: await this.originalSource(admitted, call),
-      recipientId: clone(AnySchema, packedId),
+      recipientId: packedId,
       stateType: admitted.repository.stateSchema.typeName,
     };
     const metadata = new SignalMetadata();
@@ -6368,6 +6450,9 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
       metadata,
       runtime.registerSystemEventSchema,
       runtime.publishAgentSystemEvent,
+      (event, error) => {
+        runtime.publisher.reportFailure("system-event", event, error);
+      },
     );
   }
 
@@ -6479,11 +6564,13 @@ class ProcessManagerCommandExecution {
     const intake = await this.#readIntake(deliveredRoute);
     if (intake === undefined) return undefined;
 
-    const tenantOptions = RepositoryTenants.commandStandOptions(
+    const tenantOptions = RepositoryTenants.commandTenantOptions(
       this.#runtime.context,
       this.#command,
     );
-    const loaded = await this.#support.load(intake.route.entityId, tenantOptions);
+    const loaded = await RepositoryReception.required(() =>
+      this.#support.load(intake.route.entityId, tenantOptions),
+    );
     await this.#publishDispatch(loaded, intake.route.entityId);
     let produced: readonly unknown[];
     try {
@@ -6505,7 +6592,7 @@ class ProcessManagerCommandExecution {
       );
       return undefined;
     }
-    await this.#commitAndPublish(loaded, tenantOptions, intake, produced);
+    await this.#commitAndPublish(loaded, intake, produced);
   }
 
   /**
@@ -6529,14 +6616,17 @@ class ProcessManagerCommandExecution {
       this.#command,
       entityId,
     );
-    if (event.context?.timestamp === undefined)
+    const whenOccurred = event.context?.timestamp;
+    if (whenOccurred === undefined)
       throw new Error("Agent System Event requires its original timestamp.");
-    await history.append(
-      entityId,
-      create(AgentHistoryEntrySchema, {
-        whenOccurred: event.context.timestamp,
-        item: { case: "systemEvent", value: event },
-      }),
+    await RepositoryReception.required(() =>
+      history.append(
+        entityId,
+        create(AgentHistoryEntrySchema, {
+          whenOccurred,
+          item: { case: "systemEvent", value: event },
+        }),
+      ),
     );
     HandlerDispatchPublisher.publishCommand(this.#runtime, event);
   }
@@ -6571,14 +6661,12 @@ class ProcessManagerCommandExecution {
    * Commits Process Manager changes and publishes produced Events and Commands.
    *
    * @param loaded Process Manager and commit storage.
-   * @param tenantOptions Stand tenant selection.
    * @param intake Assignee and target route.
    * @param producedSignals Validated handler results.
    * @returns Completion after produced-signal handoff attempts.
    */
   async #commitAndPublish(
     loaded: Awaited<ReturnType<ProcessManagerExecutionSupport["load"]>>,
-    tenantOptions: ReturnType<typeof RepositoryTenants.commandStandOptions>,
     intake: {
       readonly assignee: RepositoryCommandAssignee;
       readonly route: RepositoryCommandRoute;
@@ -6592,9 +6680,12 @@ class ProcessManagerCommandExecution {
       intake.route.entityId,
       RepositoryEntities.priorVersion(loaded.current),
     );
-    const committed = await this.#support.commit(loaded, tenantOptions, events, events);
-    if (!committed) return undefined;
-    this.#publishChangedState(loaded, intake.route.entityId);
+    const committed = await this.#support.commit(loaded, events);
+    this.#publishChangedState(
+      loaded,
+      intake.route.entityId,
+      committed === true ? undefined : committed,
+    );
     await withoutDeliveryCommitFence(async () => {
       await this.#postEvents(events);
       await this.#postCommands(commands, this.#command);
@@ -6647,10 +6738,12 @@ class ProcessManagerCommandExecution {
    *
    * @param loaded Process Manager before and after handling.
    * @param entityId Target Process Manager identifier.
+   * @param record Prepared record when state changed.
    */
   #publishChangedState(
     loaded: Awaited<ReturnType<ProcessManagerExecutionSupport["load"]>>,
     entityId: unknown,
+    record?: EntityRecord,
   ): void {
     if (RepositoryEntities.repositoryChanged(loaded.entity)) {
       EntityStateChangePublisher.command(
@@ -6669,7 +6762,9 @@ class ProcessManagerCommandExecution {
             },
         RepositoryEntities.repositoryState(loaded.entity) as Message,
         RepositoryEntities.repositoryLifecycle(loaded.entity),
-        RepositoryEntities.repositoryVersion(loaded.entity).number,
+        RepositoryEntities.repositoryVersion(loaded.entity),
+        loaded.current,
+        record,
       );
     }
   }
@@ -6846,7 +6941,7 @@ class ProcessManagerCommandExecution {
   async #postEvents(events: readonly Event[]): Promise<void> {
     await Promise.all(
       events.map((event) => {
-        return this.#runtime.publisher.publishReactorEvent(event);
+        return this.#runtime.publisher.publishEvent(event);
       }),
     );
   }
@@ -6990,8 +7085,10 @@ class ProcessManagerEventExecution {
       readonly commanders: readonly RegisteredHandlerMetadata<CommandReactionHandlerMetadata>[];
     },
   ): Promise<void> {
-    const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
-    const loaded = await this.#support.load(entityId, tenantOptions);
+    const tenantOptions = RepositoryTenants.eventTenantOptions(this.#runtime.context, this.#event);
+    const loaded = await RepositoryReception.required(() =>
+      this.#support.load(entityId, tenantOptions),
+    );
     if (!this.#acceptsLoadedEntity(loaded.entity)) return;
     const produced = await this.#invokeHandlers(
       entityId,
@@ -7006,9 +7103,8 @@ class ProcessManagerEventExecution {
       RepositoryEntities.priorVersion(loaded.current),
     );
     const commands = this.#bindProducedCommands(produced.commands);
-    const committed = await this.#support.commit(loaded, tenantOptions, events, events);
-    if (!committed) return;
-    this.#publishChangedState(loaded, entityId);
+    const committed = await this.#support.commit(loaded, events);
+    this.#publishChangedState(loaded, entityId, committed === true ? undefined : committed);
     await withoutDeliveryCommitFence(async () => {
       await this.#postEvents(events);
       await this.#postCommands(commands);
@@ -7034,10 +7130,12 @@ class ProcessManagerEventExecution {
    *
    * @param loaded Entity before and after handling.
    * @param entityId Target Entity identifier.
+   * @param record Prepared record when state changed.
    */
   #publishChangedState(
     loaded: Awaited<ReturnType<ProcessManagerExecutionSupport["load"]>>,
     entityId: unknown,
+    record?: EntityRecord,
   ): void {
     if (!RepositoryEntities.repositoryChanged(loaded.entity)) return;
     EntityStateChangePublisher.event(
@@ -7056,7 +7154,9 @@ class ProcessManagerEventExecution {
           },
       RepositoryEntities.repositoryState(loaded.entity) as Message,
       RepositoryEntities.repositoryLifecycle(loaded.entity),
-      RepositoryEntities.repositoryVersion(loaded.entity).number,
+      RepositoryEntities.repositoryVersion(loaded.entity),
+      loaded.current,
+      record,
     );
   }
 
@@ -7155,7 +7255,9 @@ class ProcessManagerEventExecution {
           this.#event,
           entityId,
         );
-        await AgentHistoryReads.appendSystem(entity, diagnostic);
+        await RepositoryReception.required(() =>
+          AgentHistoryReads.appendSystem(entity, diagnostic),
+        );
         HandlerDispatchPublisher.publishReactor(this.#runtime, diagnostic);
       } else {
         HandlerDispatchPublisher.reactor(this.#runtime, this.#repository, this.#event, entityId);
@@ -7316,7 +7418,7 @@ class ProcessManagerEventExecution {
   async #postEvents(events: readonly Event[]): Promise<void> {
     await Promise.all(
       events.map((event) => {
-        return this.#runtime.publisher.publishReactorEvent(event);
+        return this.#runtime.publisher.publishEvent(event);
       }),
     );
   }
@@ -7389,7 +7491,7 @@ const RepositoryIdentity = {
       entityFamily,
       schema,
     );
-    if (metadata.kind !== (entityFamily === "agent" ? "entity" : entityFamily)) {
+    if (getOption(schema, entity).kind !== RepositoryIdentity.protoKind(entityFamily)) {
       throw new RepositoryIdentityError(
         "ENTITY_SCHEMA_KIND_MISMATCH",
         `Repository entity type "${displayName}" does not match the supplied state schema.`,
@@ -7402,6 +7504,25 @@ const RepositoryIdentity = {
       );
     }
     return { entityType, entityFamily, schema, metadata };
+  },
+
+  /**
+   * Maps a concrete server Entity family to its generated Proto option.
+   *
+   * @param family Family declared by the repository.
+   * @returns The expected kind in the Entity schema.
+   */
+  protoKind(family: EntityFamily): (typeof EntityOption_Kind)[keyof typeof EntityOption_Kind] {
+    switch (family) {
+      case "aggregate":
+        return EntityOption_Kind.AGGREGATE;
+      case "projection":
+        return EntityOption_Kind.PROJECTION;
+      case "process-manager":
+        return EntityOption_Kind.PROCESS_MANAGER;
+      case "agent":
+        return EntityOption_Kind.AGENT;
+    }
   },
 
   /**
@@ -7709,15 +7830,11 @@ const RepositoryIdentity = {
       fullTypeName: metadata.fullTypeName,
       fileDescriptor: metadata.fileDescriptor,
       fileName: metadata.fileName,
-      kind: metadata.kind,
       internal: metadata.internal,
       idField,
       firstFieldRoutingHint,
       columns: Object.freeze(
         metadata.columns.map((field) => RepositoryIdentity.cloneFieldMetadata(field)),
-      ),
-      setOnceFields: Object.freeze(
-        metadata.setOnceFields.map((field) => RepositoryIdentity.cloneFieldMetadata(field)),
       ),
     });
   },
@@ -7888,6 +8005,31 @@ Object.freeze(EntityInvocation);
  */
 const RepositoryEntities = {
   /**
+   * Prepares current Entity state for a mandatory repository commit.
+   *
+   * @param repository Entity repository registration.
+   * @param entityId Entity identifier.
+   * @param entity Entity whose state and lifecycle are committed.
+   * @param version Version recorded with the state.
+   * @returns The packed current record.
+   */
+  packRecord(
+    repository: RepositoryView,
+    entityId: unknown,
+    entity: object,
+    version: Version = RepositoryEntities.repositoryVersion(entity),
+  ): EntityRecord {
+    return EntityRecords.pack(
+      repository.stateSchema,
+      entityId,
+      RepositoryEntities.repositoryState(entity) as Message,
+      version,
+      RepositoryEntities.repositoryLifecycle(entity),
+      repository.idField,
+    );
+  },
+
+  /**
    * Opens Entity storage and binds diagnostic history to the restored instance.
    *
    * @param repository Entity repository registration.
@@ -8021,11 +8163,11 @@ const RepositoryEntities = {
   },
 
   /**
-   * Restores an Entity from Stand or creates a fresh instance at Version zero.
+   * Restores an Entity from repository storage or creates a fresh instance at Version zero.
    *
    * @param repository Entity schema and constructor registration.
    * @param entityId Entity identifier.
-   * @param stored Prior Stand snapshot, when present.
+   * @param stored Previous state and version, when present.
    * @param resetDeleted Whether rebuild replaces a deleted Projection.
    * @returns The Entity instance for one repository dispatch.
    */
@@ -8047,8 +8189,10 @@ const RepositoryEntities = {
       id: entityId,
       schema: repository.stateSchema,
       state: fresh
-        ? create(repository.stateSchema, { [repository.idField.localName]: entityId })
-        : stored.state,
+        ? create(repository.stateSchema, {
+            [repository.idField.localName]: structuredClone(entityId),
+          })
+        : this.stateForInstance(repository, entityId, stored.state as Message),
       version: fresh ? create(VersionSchema) : stored.versionMessage,
       lifecycle: resetDeleted
         ? { archived: false, deleted: false }
@@ -8057,16 +8201,31 @@ const RepositoryEntities = {
   },
 
   /**
-   * Builds the loaded repository Entity view from a Stand snapshot.
+   * Returns state with the routed ID for construction without editing the stored state.
+   *
+   * @param repository Repository with the state descriptor.
+   * @param entityId ID selected by routing.
+   * @param stored Last saved state.
+   * @returns State for the handler, including the routed ID.
+   */
+  stateForInstance(repository: RepositoryView, entityId: unknown, stored: Message): Message {
+    // The Entity constructor copies the state. Keep the stored message intact
+    // for raw state queries and for the previous value in System Events.
+    return { ...stored, [repository.idField.localName]: entityId };
+  },
+
+  /**
+   * Builds the loaded Entity view from repository storage.
    *
    * @param entity Restored Entity instance.
-   * @param stored Prior Stand snapshot, when present.
+   * @param stored Previous state and version, when present.
    * @param commits Durable commit storage.
    * @param events Durable diagnostic Event history.
    * @param agentHistory Mandatory Agent history when this is an Agent.
    * @param storageInput Entity storage specification.
    * @param schema Entity state schema.
    * @param entityId Entity identifier.
+   * @param storedRecord Previous record used to emit System Events.
    * @returns The loaded Entity and prior record.
    */
   loaded(
@@ -8085,33 +8244,26 @@ const RepositoryEntities = {
     storageInput: EntityStorageInput<unknown, Message>,
     schema: DescriptorMessageSchema,
     entityId: unknown,
+    storedRecord?: EntityRecord,
   ): LoadedRepositoryEntity {
     return Object.freeze({
       commits,
       events,
       ...(agentHistory === undefined ? {} : { agentHistory }),
-      current:
-        stored === undefined
-          ? undefined
-          : EntityRecords.pack(schema, entityId, stored.state as Message, stored.versionMessage, {
-              archived: stored.archived,
-              deleted: stored.deleted,
-            }),
+      current: storedRecord,
       entity,
       storageInput,
     });
   },
 
   /**
-   * Returns a defensive copy of the Version before this repository dispatch.
+   * Returns the stored Version before this repository dispatch.
    *
    * @param current Prior stored Entity record, when one exists.
    * @returns Prior Version, or the initial zero Version for a fresh Entity.
    */
   priorVersion(current: EntityRecord | undefined): Version {
-    return current?.version === undefined
-      ? create(VersionSchema)
-      : clone(VersionSchema, current.version);
+    return current?.version ?? create(VersionSchema);
   },
 
   /**
@@ -8222,22 +8374,6 @@ const RepositorySignals = {
     }
 
     return BigInt(number);
-  },
-
-  /**
-   * Converts an Aggregate version into the Event context int32 range.
-   *
-   * @param version Aggregate version number.
-   * @returns Version number suitable for a Protobuf Event context.
-   */
-  eventVersionNumber(version: bigint): number {
-    if (version > 2_147_483_647n || version < -2_147_483_648n) {
-      throw new Error(
-        "Repository aggregate execution requires versions in the protobuf int32 range.",
-      );
-    }
-
-    return Number(version);
   },
 
   /**
@@ -8370,7 +8506,9 @@ interface EntityCommitChange {
   readonly oldLifecycle: EntityLifecycleFlags | undefined;
   readonly newState: Message;
   readonly lifecycle: EntityLifecycleFlags;
-  readonly version: number;
+  readonly version: Version;
+  readonly oldRecord: EntityRecord | undefined;
+  readonly newRecord: EntityRecord | undefined;
 }
 
 /**
@@ -8414,7 +8552,9 @@ class EntityStateChangePublishing {
    * @param oldLifecycle Lifecycle before handling, when present.
    * @param newState Accepted Entity state.
    * @param lifecycle Accepted lifecycle flags.
-   * @param version Committed Entity version number.
+   * @param version Complete committed Entity version.
+   * @param oldRecord Stored record before handling, when present.
+   * @param newRecord Prepared record saved by the commit.
    */
   command(
     runtime: RepositoryRuntime,
@@ -8425,20 +8565,25 @@ class EntityStateChangePublishing {
     oldLifecycle: EntityLifecycleFlags | undefined,
     newState: Message,
     lifecycle: EntityLifecycleFlags,
-    version: number,
+    version: Version,
+    oldRecord?: EntityRecord,
+    newRecord?: EntityRecord,
   ): void {
-    this.#publish(
-      runtime,
-      () =>
-        runtime.signalMetadata.eventFromCommand(command, {
-          version,
-        }),
-      {
-        id: RepositorySignals.packValidated(CommandIdSchema, command.id as never),
-        typeName: AnyPacker.typeName(command.message),
-      },
-      { repository, entityId, oldState, oldLifecycle, newState, lifecycle, version },
-    );
+    const metadata = () =>
+      runtime.signalMetadata.eventFromCommand(command, { version: version.number });
+    const fields = [
+      repository,
+      entityId,
+      oldState,
+      oldLifecycle,
+      newState,
+      lifecycle,
+      version,
+      oldRecord,
+      newRecord,
+    ] as const;
+    const change = this.#change(...fields);
+    this.#publish(runtime, metadata, this.#commandOrigin(command), change);
   }
 
   /**
@@ -8452,7 +8597,9 @@ class EntityStateChangePublishing {
    * @param oldLifecycle Lifecycle before handling, when present.
    * @param newState Accepted Entity state.
    * @param lifecycle Accepted lifecycle flags.
-   * @param version Committed Entity version number.
+   * @param version Complete committed Entity version.
+   * @param oldRecord Stored record before handling, when present.
+   * @param newRecord Prepared record saved by the commit.
    */
   event(
     runtime: RepositoryRuntime,
@@ -8463,20 +8610,89 @@ class EntityStateChangePublishing {
     oldLifecycle: EntityLifecycleFlags | undefined,
     newState: Message,
     lifecycle: EntityLifecycleFlags,
-    version: number,
+    version: Version,
+    oldRecord?: EntityRecord,
+    newRecord?: EntityRecord,
   ): void {
-    this.#publish(
-      runtime,
-      () =>
-        runtime.signalMetadata.eventFromEvent(source, {
-          version,
-        }),
-      {
-        id: RepositorySignals.packValidated(EventIdSchema, source.id as never),
-        typeName: AnyPacker.typeName(source.message),
-      },
-      { repository, entityId, oldState, oldLifecycle, newState, lifecycle, version },
-    );
+    const metadata = () =>
+      runtime.signalMetadata.eventFromEvent(source, { version: version.number });
+    const fields = [
+      repository,
+      entityId,
+      oldState,
+      oldLifecycle,
+      newState,
+      lifecycle,
+      version,
+      oldRecord,
+      newRecord,
+    ] as const;
+    const change = this.#change(...fields);
+    this.#publish(runtime, metadata, this.#eventOrigin(source), change);
+  }
+
+  /**
+   * Returns the originating Command's packed ID and payload type.
+   *
+   * @param command Source Command.
+   * @returns Source ID and payload type.
+   */
+  #commandOrigin(command: Command): EventOrigin {
+    return {
+      id: RepositorySignals.packValidated(CommandIdSchema, command.id as never),
+      typeName: AnyPacker.typeName(command.message),
+    };
+  }
+
+  /**
+   * Returns the originating Event's packed ID and payload type.
+   *
+   * @param source Source Event.
+   * @returns Source ID and payload type.
+   */
+  #eventOrigin(source: Event): EventOrigin {
+    return {
+      id: RepositorySignals.packValidated(EventIdSchema, source.id as never),
+      typeName: AnyPacker.typeName(source.message),
+    };
+  }
+
+  /**
+   * Describes one saved transition for shared System Event publication.
+   *
+   * @param repository Repository of the changed Entity.
+   * @param entityId Target Entity ID.
+   * @param oldState State before handling.
+   * @param oldLifecycle Lifecycle before handling.
+   * @param newState Saved state.
+   * @param lifecycle Saved lifecycle.
+   * @param version Saved Version.
+   * @param oldRecord Stored record before handling.
+   * @param newRecord Prepared saved record.
+   * @returns Complete transition description.
+   */
+  #change(
+    repository: RepositoryView,
+    entityId: unknown,
+    oldState: Message | undefined,
+    oldLifecycle: EntityLifecycleFlags | undefined,
+    newState: Message,
+    lifecycle: EntityLifecycleFlags,
+    version: Version,
+    oldRecord: EntityRecord | undefined,
+    newRecord: EntityRecord | undefined,
+  ): EntityCommitChange {
+    return {
+      repository,
+      entityId,
+      oldState,
+      oldLifecycle,
+      newState,
+      lifecycle,
+      version,
+      oldRecord,
+      newRecord,
+    };
   }
 
   /**
@@ -8493,11 +8709,37 @@ class EntityStateChangePublishing {
     origin: EventOrigin,
     change: EntityCommitChange,
   ): void {
-    const drafts = this.#drafts(origin, change);
+    let drafts: readonly SystemEventDraft[];
+    try {
+      drafts = this.#drafts(origin, change);
+    } catch (error) {
+      runtime.publisher.reportFailure("system-event", undefined, error);
+      return;
+    }
     drafts.forEach((draft) => {
+      this.#publishDraft(runtime, metadataFor, change, draft);
+    });
+  }
+
+  /**
+   * Publishes one independent System Event draft and reports its failure.
+   *
+   * @param runtime Publication services.
+   * @param metadataFor Source metadata factory.
+   * @param change Saved Entity transition.
+   * @param draft System Event draft.
+   */
+  #publishDraft(
+    runtime: RepositoryRuntime,
+    metadataFor: () => ReturnType<SignalMetadata["eventFromCommand"]>,
+    change: EntityCommitChange,
+    draft: SystemEventDraft,
+  ): void {
+    let event = create(EventSchema);
+    try {
       const metadata = metadataFor();
       runtime.registerSystemEventSchema(draft.schema);
-      const event = create(EventSchema, {
+      event = create(EventSchema, {
         id: metadata.id,
         message: RepositorySignals.packValidated(
           draft.schema,
@@ -8510,7 +8752,9 @@ class EntityStateChangePublishing {
         ),
       });
       this.#post(runtime, event);
-    });
+    } catch (error) {
+      runtime.publisher.reportFailure("system-event", event, error);
+    }
   }
 
   /**
@@ -8544,8 +8788,10 @@ class EntityStateChangePublishing {
     return {
       entity,
       signalId: [create(MessageIdSchema, { id: origin.id, typeName: origin.typeName })],
-      state: RepositorySignals.packValidated(change.repository.stateSchema, change.newState),
-      version: create(VersionSchema, { number: change.version }),
+      state:
+        change.newRecord?.state ??
+        AnyPacker.pack(change.repository.stateSchema, change.newState as never),
+      version: change.version,
     };
   }
 
@@ -8564,14 +8810,11 @@ class EntityStateChangePublishing {
         messageAt: () =>
           create(EntityLog.EntityCreatedSchema, {
             entity: fields.entity,
-            kind: this.#kind(change.repository.metadata.kind),
+            kind: RepositoryIdentity.protoKind(change.repository.entityFamily),
           }),
       });
     }
-    if (
-      change.oldState === undefined ||
-      !this.#sameState(change.repository.stateSchema, change.oldState, change.newState)
-    ) {
+    if (change.oldState === undefined || !this.#sameState(change)) {
       drafts.push(this.#stateChangedDraft(fields, change));
     }
     return drafts;
@@ -8593,10 +8836,9 @@ class EntityStateChangePublishing {
           ...(change.oldState === undefined
             ? {}
             : {
-                oldState: RepositorySignals.packValidated(
-                  change.repository.stateSchema,
-                  change.oldState as never,
-                ),
+                oldState:
+                  change.oldRecord?.state ??
+                  AnyPacker.pack(change.repository.stateSchema, change.oldState as never),
               }),
           newState: fields.state,
           signalId: fields.signalId,
@@ -8699,34 +8941,22 @@ class EntityStateChangePublishing {
   }
 
   /**
-   * Compares serialized state messages for a meaningful state change.
+   * Compares packed record state bytes for a meaningful state change.
    *
-   * @param schema Generated state schema.
-   * @param left State before handling.
-   * @param right State after handling.
+   * @param change Committed state and its previous record.
    * @returns Whether their serialized bytes match.
    */
-  #sameState(schema: MessageSchema, left: Message, right: Message): boolean {
-    const leftBytes = toBinary(schema, left as never);
-    const rightBytes = toBinary(schema, right as never);
+  #sameState(change: EntityCommitChange): boolean {
+    const leftBytes =
+      change.oldRecord?.state?.value ??
+      toBinary(change.repository.stateSchema, change.oldState as never);
+    const rightBytes =
+      change.newRecord?.state?.value ??
+      toBinary(change.repository.stateSchema, change.newState as never);
     return (
       leftBytes.length === rightBytes.length &&
       leftBytes.every((value, index) => value === rightBytes[index])
     );
-  }
-
-  /**
-   * Maps a repository Entity family to the System Event kind enum.
-   *
-   * @param kind Repository Entity family.
-   * @returns Matching Protobuf Entity kind.
-   */
-  #kind(kind: EntityMetadata["kind"]): number {
-    return kind === "aggregate"
-      ? EntityOption_Kind.AGGREGATE
-      : kind === "projection"
-        ? EntityOption_Kind.PROJECTION
-        : EntityOption_Kind.PROCESS_MANAGER;
   }
 
   /**
@@ -9034,57 +9264,6 @@ const HandlerDispatchPublisher = Object.freeze(new HandlerDispatchPublishing());
 Object.freeze(RepositorySignals);
 
 /**
- * Internal repository stand operations.
- *
- * @internal
- */
-export const RepositoryStand = {
-  /**
-   * Returns the validated Stand snapshot with the authoritative routed ID.
-   *
-   * @param repository Supplies the state schema and validated ID descriptor.
-   * @param deferred Contains the prepared Stand record.
-   * @param entityId Authoritative routed Entity identifier.
-   * @returns An isolated prepared record with the authoritative packed ID.
-   */
-  preparedRecord(
-    repository: RepositoryView,
-    deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
-    entityId: unknown,
-  ): EntityRecord {
-    const expectedId = EntityIds.packField(repository.idField.descriptor, entityId);
-    const record = clone(EntityRecordSchema, deferred.record);
-    record.entityId = expectedId;
-    return record;
-  },
-
-  /**
-   * Builds tenant, Version, and lifecycle options for a Stand update.
-   *
-   * @param tenantId Tenant receiving the update, when present.
-   * @param version Committed Spine Version, when present.
-   * @param lifecycle Accepted archived and deleted flags.
-   * @returns Frozen Stand update options.
-   */
-  standUpdateOptions(
-    tenantId: TenantId | undefined,
-    version: Version | undefined,
-    lifecycle: { readonly archived: boolean; readonly deleted: boolean },
-  ): {
-    readonly tenantId?: TenantId;
-    readonly version?: Version;
-    readonly lifecycle: { readonly archived: boolean; readonly deleted: boolean };
-  } {
-    return Object.freeze({
-      ...(tenantId === undefined ? {} : { tenantId }),
-      ...(version === undefined ? {} : { version }),
-      lifecycle,
-    });
-  },
-};
-Object.freeze(RepositoryStand);
-
-/**
  * Internal repository tenants operations.
  */
 const RepositoryTenants = {
@@ -9223,13 +9402,13 @@ const RepositoryTenants = {
   },
 
   /**
-   * Reads a tenant for a Stand Event update when available.
+   * Reads a tenant for Event delivery when available.
    *
    * @param context Bounded context storage mode.
    * @param event Source Event.
-   * @returns Stand tenant options.
+   * @returns Repository tenant options.
    */
-  standTenantOptions(context: StorageMode, event: Event): { readonly tenantId?: TenantId } {
+  eventTenantOptions(context: StorageMode, event: Event): { readonly tenantId?: TenantId } {
     if (!context.multitenant) {
       return {};
     }
@@ -9239,13 +9418,13 @@ const RepositoryTenants = {
   },
 
   /**
-   * Reads a tenant for a Stand Command update when available.
+   * Reads a tenant for Command delivery when available.
    *
    * @param context Bounded context storage mode.
    * @param command Source Command.
-   * @returns Stand tenant options.
+   * @returns Repository tenant options.
    */
-  commandStandOptions(context: StorageMode, command: Command): { readonly tenantId?: TenantId } {
+  commandTenantOptions(context: StorageMode, command: Command): { readonly tenantId?: TenantId } {
     if (!context.multitenant) {
       return {};
     }
@@ -9486,8 +9665,8 @@ const RepositoryHandlers = {
       }
 
       if (
-        metadata.kind !== "process-manager" &&
-        metadata.kind !== "entity" &&
+        getOption(metadata.schema, entity).kind !== EntityOption_Kind.PROCESS_MANAGER &&
+        getOption(metadata.schema, entity).kind !== EntityOption_Kind.AGENT &&
         (handlersMetadata.commandSubstitutions.length > 0 ||
           handlersMetadata.commandReactions.length > 0)
       ) {
@@ -10086,27 +10265,76 @@ const RepositoryRoutes = {
       throw new Error("Repository command routing requires a valid command.message.typeUrl.");
     }
 
-    const schema = RepositoryRoutes.schemaForTypeName(
-      schemas,
-      AnyPacker.typeName(message),
-      "command",
-    );
-    const assignee = readiness?.findCommandAssignee(schema.typeName);
-    if (assignee === undefined) {
-      throw new Error(`Repository command routing has no assignee for "${schema.typeName}".`);
-    }
+    const schema = RepositoryRoutes.commandSchema(message, schemas, readiness);
 
-    const route = commandRoutes.get(schema);
-    const candidateId =
-      route === undefined
-        ? RepositoryRoutes.readFirstFieldId(message, schema, "command")
-        : await RepositoryRoutes.callCommandRoute(route, message, schema, command.context, reads);
+    const candidateId = await RepositoryRoutes.commandCandidateId(
+      message,
+      schema,
+      command.context,
+      commandRoutes.get(schema),
+      targetIdField,
+      reads,
+    );
 
     return Object.freeze({
       entityId: RepositoryRoutes.readRouteId(candidateId, targetIdField, "command") as Id,
       messageFullTypeName: schema.typeName,
       invocation: "deferred",
     });
+  },
+
+  /**
+   * Resolves a registered Command schema with an assignee.
+   *
+   * @param message Packed Command payload.
+   * @param schemas Registered Command schemas.
+   * @param readiness Assignee registry.
+   * @returns Schema with a registered assignee.
+   */
+  commandSchema(
+    message: NonNullable<Command["message"]>,
+    schemas: readonly MessageSchema[],
+    readiness: CommandRegistrationReadinessLookup | undefined,
+  ): MessageSchema {
+    const schema = RepositoryRoutes.schemaForTypeName(
+      schemas,
+      AnyPacker.typeName(message),
+      "command",
+    );
+    if (readiness?.findCommandAssignee(schema.typeName) === undefined)
+      throw new Error(`Repository command routing has no assignee for "${schema.typeName}".`);
+    return schema;
+  },
+
+  /**
+   * Applies a custom Command route or checks its default first-field ID.
+   *
+   * @typeParam Id Repository ID type.
+   * @param message Command payload.
+   * @param schema Command schema.
+   * @param context Command context.
+   * @param route Custom route, if registered.
+   * @param targetIdField Entity ID field.
+   * @param reads Repository query access.
+   * @returns Selected Entity ID.
+   */
+  async commandCandidateId<Id>(
+    message: NonNullable<Command["message"]>,
+    schema: MessageSchema,
+    context: Command["context"],
+    route: CommandRoute<Id> | undefined,
+    targetIdField: DescriptorFieldMetadata,
+    reads: RepositoryReadQueries<RepositoryEntityType>,
+  ): Promise<unknown> {
+    if (route !== undefined)
+      return RepositoryRoutes.callCommandRoute(route, message, schema, context, reads);
+    const firstValue = RepositoryRoutes.readFirstFieldId(message, schema, "command");
+    const first = schema.fields[0];
+    if (first === undefined || !RepositoryRoutes.compatibleStateIdField(first, targetIdField))
+      throw new Error(
+        "Repository command routing requires a compatible first-field ID or explicit route.",
+      );
+    return RepositoryRoutes.routedFieldValue(firstValue, first, targetIdField);
   },
 
   /**
@@ -10624,7 +10852,7 @@ const RepositoryRoutes = {
    * @param message Packed Command or Event payload.
    * @param schema Generated payload schema.
    * @param signalKind Signal name for validation.
-   * @returns Nonempty first-field value.
+   * @returns First-field value for type-based ID validation.
    */
   readFirstFieldId(
     message: NonNullable<Command["message"]>,
@@ -10642,15 +10870,7 @@ const RepositoryRoutes = {
       throw new Error(`Repository ${signalKind} routing requires a singular non-map first field.`);
     }
 
-    const value = (unpacked as Record<string, unknown>)[firstField.localName];
-    if (value === undefined || value === null || RepositoryRoutes.isBlankRouteId(value)) {
-      throw new Error(`Repository ${signalKind} routing requires a non-empty first field.`);
-    }
-    if (signalKind === "command" && (value === 0 || value === false)) {
-      throw new Error("Repository command routing requires a non-default first field.");
-    }
-
-    return value;
+    return (unpacked as Record<string, unknown>)[firstField.localName];
   },
 
   /**
@@ -10674,7 +10894,8 @@ const RepositoryRoutes = {
     if (field === undefined)
       throw new Error("Repository state-update routing requires a compatible state field.");
     const value = (state as Record<string, unknown>)[field.localName];
-    return RepositoryRoutes.readRouteId(value, targetIdField, signalKind);
+    const candidate = RepositoryRoutes.routedFieldValue(value, field, targetIdField);
+    return RepositoryRoutes.readRouteId(candidate, targetIdField, signalKind);
   },
 
   /**
@@ -10690,29 +10911,43 @@ const RepositoryRoutes = {
   ): boolean {
     if (field.fieldKind === "list" || field.fieldKind === "map") return false;
     const target = targetIdField.descriptor;
-    if (field.fieldKind === "message" && target.fieldKind === "message")
+    if (
+      field.fieldKind === "message" &&
+      target.fieldKind === "message" &&
+      scalarWrapperKind(field.message.typeName) === undefined
+    )
       return field.message.typeName === target.message.typeName;
-    if (field.fieldKind !== "scalar" || target.fieldKind !== "scalar") return false;
-    try {
+    if (field.fieldKind === "enum" || target.fieldKind === "enum")
       return (
-        RepositoryRoutes.primitiveIdentifierType(field.scalar) ===
-        RepositoryRoutes.primitiveIdentifierType(target.scalar)
+        field.fieldKind === "enum" &&
+        target.fieldKind === "enum" &&
+        field.enum.typeName === target.enum.typeName
       );
+    try {
+      return entityIdKind(field) === entityIdKind(target);
     } catch {
       return false;
     }
   },
 
   /**
-   * Checks whether a candidate route ID is blank text.
+   * Converts a decimal 64-bit field to the bigint used by a compatible target.
+   * Protobuf-ES can represent the same wire type differently in two schemas.
    *
-   * @param value Candidate identifier value.
-   * @returns Whether the value is an empty or whitespace string.
+   * @param value Decoded field value.
+   * @param source Source ID field.
+   * @param target Target Entity ID field.
+   * @returns The ID in the target representation.
    */
-  isBlankRouteId(value: unknown): boolean {
-    const id = PrimitiveIds.readFinite(value);
-
-    return typeof id === "string" && id.trim().length === 0;
+  routedFieldValue(
+    value: unknown,
+    source: MessageSchema["fields"][number],
+    target: DescriptorFieldMetadata,
+  ): unknown {
+    if (source.fieldKind !== "scalar" || !source.longAsString || typeof value !== "string")
+      return value;
+    const field = target.descriptor;
+    return field.fieldKind === "scalar" && field.longAsString ? value : BigInt(value);
   },
 
   /**
@@ -10731,18 +10966,20 @@ const RepositoryRoutes = {
     targetIdField: DescriptorFieldMetadata,
   ): unknown {
     const producerId = event.context?.producerId;
-    if (producerId === undefined || AnyPacker.typeName(producerId).trim().length === 0) {
-      throw new Error("Repository event routing requires a producer ID.");
+    if (producerId !== undefined && producerId.typeUrl.trim().length > 0) {
+      const producer = RepositoryRoutes.compatibleProducerId(producerId, targetIdField);
+      if (producer.compatible) {
+        return RepositoryRoutes.readRouteId(producer.id, targetIdField, "event");
+      }
     }
-    const compatibleProducer = RepositoryRoutes.compatibleProducerId(producerId, targetIdField);
-    if (compatibleProducer.compatible) {
-      return RepositoryRoutes.readRouteId(compatibleProducer.id, targetIdField, "event");
-    }
-    return RepositoryRoutes.readRouteId(
-      RepositoryRoutes.readFirstFieldId(message, schema, "event"),
-      targetIdField,
-      "event",
-    );
+    const firstValue = RepositoryRoutes.readFirstFieldId(message, schema, "event");
+    const first = schema.fields[0];
+    if (first === undefined || !RepositoryRoutes.compatibleStateIdField(first, targetIdField))
+      throw new Error(
+        "Repository event routing requires a compatible first-field ID or explicit route.",
+      );
+    const id = RepositoryRoutes.routedFieldValue(firstValue, first, targetIdField);
+    return RepositoryRoutes.readRouteId(id, targetIdField, "event");
   },
 
   /**
@@ -10757,7 +10994,10 @@ const RepositoryRoutes = {
     targetIdField: DescriptorFieldMetadata,
   ): { readonly compatible: false } | { readonly compatible: true; readonly id: unknown } {
     const descriptor = targetIdField.descriptor;
-    if (descriptor.fieldKind === "message") {
+    if (
+      descriptor.fieldKind === "message" &&
+      scalarWrapperKind(descriptor.message.typeName) === undefined
+    ) {
       const schema = descriptor.message as MessageSchema;
       if (AnyPacker.typeName(producerId) !== schema.typeName) return { compatible: false };
       const id = Identifiers.unpack(schema, producerId);
@@ -10765,49 +11005,57 @@ const RepositoryRoutes = {
         throw new Error("Repository event routing requires a readable compatible producer ID.");
       return { compatible: true, id };
     }
-    if (descriptor.fieldKind !== "scalar") {
-      throw new Error("Repository event routing requires a scalar or message-valued ID.");
+    const kind = entityIdKind(descriptor);
+    if (kind === "enum") return { compatible: false };
+    const typeName = AnyPacker.typeName(producerId);
+    if (kind === "string") {
+      if (typeName !== StringValueSchema.typeName) return { compatible: false };
+      const id = Identifiers.unpack("string", producerId);
+      if (id === undefined)
+        throw new Error("Repository event routing requires a readable compatible producer ID.");
+      return { compatible: true, id };
     }
-    const type = RepositoryRoutes.primitiveIdentifierType(descriptor.scalar);
-    const schema =
-      type === "string"
-        ? StringValueSchema
-        : type === "int32"
-          ? Int32ValueSchema
-          : Int64ValueSchema;
-    if (AnyPacker.typeName(producerId) !== schema.typeName) return { compatible: false };
-    const id =
-      type === "string"
-        ? Identifiers.unpack("string", producerId)
-        : type === "int32"
-          ? Identifiers.unpack("int32", producerId)
-          : Identifiers.unpack("int64", producerId);
-    if (id === undefined)
-      throw new Error("Repository event routing requires a readable compatible producer ID.");
-    return { compatible: true, id };
+    return RepositoryRoutes.numericProducerId(producerId, kind, typeName);
   },
 
   /**
-   * Maps a supported Protobuf scalar to its primitive identifier family.
+   * Reads a signed or unsigned producer without guessing ambiguous sign bits.
    *
-   * @param type Protobuf scalar field type.
-   * @returns String, 32-bit integer, or 64-bit integer ID family.
+   * @param producerId Packed producer ID.
+   * @param kind Target ID kind.
+   * @param typeName Producer wrapper type name.
+   * @returns Compatible ID or fallback marker.
    */
-  primitiveIdentifierType(type: ScalarType): "string" | "int32" | "int64" {
-    switch (type) {
-      case ScalarType.STRING:
-        return "string";
-      case ScalarType.INT32:
-      case ScalarType.SINT32:
-      case ScalarType.SFIXED32:
-        return "int32";
-      case ScalarType.INT64:
-      case ScalarType.SINT64:
-      case ScalarType.SFIXED64:
-        return "int64";
-      default:
-        throw new Error("Repository event routing requires a supported Entity ID type.");
-    }
+  numericProducerId(
+    producerId: Any,
+    kind: ReturnType<typeof entityIdKind>,
+    typeName: string,
+  ): { readonly compatible: false } | { readonly compatible: true; readonly id: unknown } {
+    const wide = kind === "int64" || kind === "uint64";
+    const acceptedTypes: readonly string[] = wide
+      ? [Int64ValueSchema.typeName, UInt64ValueSchema.typeName]
+      : [Int32ValueSchema.typeName, UInt32ValueSchema.typeName];
+    if (!acceptedTypes.includes(typeName)) return { compatible: false };
+    const id =
+      typeName === Int64ValueSchema.typeName
+        ? Identifiers.unpack("int64", producerId)
+        : typeName === UInt64ValueSchema.typeName
+          ? Identifiers.unpack("uint64", producerId)
+          : typeName === Int32ValueSchema.typeName
+            ? Identifiers.unpack("int32", producerId)
+            : Identifiers.unpack("uint32", producerId);
+    if (id === undefined)
+      throw new Error("Repository event routing requires a readable compatible producer ID.");
+    const sameSign =
+      (kind === "int32" && typeName === Int32ValueSchema.typeName) ||
+      (kind === "uint32" && typeName === UInt32ValueSchema.typeName) ||
+      (kind === "int64" && typeName === Int64ValueSchema.typeName) ||
+      (kind === "uint64" && typeName === UInt64ValueSchema.typeName);
+    if (sameSign) return { compatible: true, id };
+    const unambiguous =
+      typeof id === "bigint" ? id >= 0n && id <= (1n << 63n) - 1n : id >= 0 && id <= 2 ** 31 - 1;
+    if (!unambiguous) return { compatible: false };
+    return { compatible: true, id };
   },
 
   /**
@@ -10824,17 +11072,29 @@ const RepositoryRoutes = {
     signalKind: "command" | "event" | "state update",
   ): unknown {
     const descriptor = targetIdField.descriptor;
-    if (descriptor.fieldKind === "message") {
+    if (
+      descriptor.fieldKind === "message" &&
+      scalarWrapperKind(descriptor.message.typeName) === undefined
+    ) {
       return RepositoryRoutes.readMessageRouteId(
         value,
         descriptor.message as MessageSchema,
         signalKind,
       );
     }
-    if (descriptor.fieldKind === "scalar") {
-      return RepositoryRoutes.readPrimitiveRouteId(value, descriptor.scalar, signalKind);
+    const kind = entityIdKind(descriptor);
+    if (descriptor.fieldKind === "scalar" && descriptor.longAsString) {
+      const decimal = typeof value === "bigint" ? String(value) : value;
+      EntityIds.packField(descriptor, decimal);
+      return decimal;
     }
-    throw new Error(`Repository ${signalKind} routing requires a scalar or message-valued ID.`);
+    const id = RepositoryRoutes.readCompatiblePrimitiveId(value, kind);
+    if (id === undefined)
+      throw new Error(
+        `Repository ${signalKind} routing requires an ID compatible with the Entity state.`,
+      );
+    if (descriptor.fieldKind === "enum") EntityIds.packField(descriptor, id);
+    return id;
   },
 
   /**
@@ -10878,60 +11138,58 @@ const RepositoryRoutes = {
   },
 
   /**
-   * Validates a primitive target ID against a Protobuf scalar type.
-   *
-   * @param value Candidate identifier.
-   * @param targetType Canonical ID field scalar type.
-   * @param signalKind Signal name for diagnostics.
-   * @returns Compatible string, number, or bigint ID.
-   */
-  readPrimitiveRouteId(
-    value: unknown,
-    targetType: ScalarType,
-    signalKind: "command" | "event" | "state update",
-  ): string | number | bigint {
-    const id = RepositoryRoutes.readCompatiblePrimitiveId(value, targetType);
-    if (id === undefined) {
-      throw new Error(
-        `Repository ${signalKind} routing requires an ID compatible with the Entity state.`,
-      );
-    }
-
-    return id;
-  },
-
-  /**
    * Reads a nonblank primitive ID within the target scalar's range.
    *
    * @param value Candidate identifier.
-   * @param targetType Canonical ID field scalar type.
+   * @param targetType Canonical ID field kind.
    * @returns Compatible primitive ID, or `undefined`.
    */
   readCompatiblePrimitiveId(
     value: unknown,
-    targetType: ScalarType,
+    targetType: ReturnType<typeof entityIdKind>,
   ): string | number | bigint | undefined {
     switch (targetType) {
-      case ScalarType.STRING:
+      case "string":
         return typeof value === "string" && value.trim().length > 0 ? value : undefined;
-      case ScalarType.INT32:
-      case ScalarType.SINT32:
-      case ScalarType.SFIXED32:
-        return typeof value === "number" &&
-          Number.isInteger(value) &&
-          value >= -(2 ** 31) &&
-          value < 2 ** 31
-          ? value
-          : undefined;
-      case ScalarType.INT64:
-      case ScalarType.SINT64:
-      case ScalarType.SFIXED64:
-        return typeof value === "bigint" && value >= -(1n << 63n) && value < 1n << 63n
-          ? value
-          : undefined;
+      case "int32":
+        return RepositoryRoutes.boundedNumber(value, -(2 ** 31), 2 ** 31);
+      case "enum":
+        return value === 0 ? undefined : RepositoryRoutes.boundedNumber(value, -(2 ** 31), 2 ** 31);
+      case "uint32":
+        return RepositoryRoutes.boundedNumber(value, 0, 2 ** 32);
+      case "int64":
+        return RepositoryRoutes.boundedBigint(value, -(1n << 63n), 1n << 63n);
+      case "uint64":
+        return RepositoryRoutes.boundedBigint(value, 0n, 1n << 64n);
       default:
         return undefined;
     }
+  },
+
+  /**
+   * Reads an integral numeric ID within an exclusive upper bound.
+   *
+   * @param value Candidate ID.
+   * @param min Inclusive lower bound.
+   * @param max Exclusive upper bound.
+   * @returns Validated number or undefined.
+   */
+  boundedNumber(value: unknown, min: number, max: number): number | undefined {
+    return typeof value === "number" && Number.isInteger(value) && value >= min && value < max
+      ? value
+      : undefined;
+  },
+
+  /**
+   * Reads a bigint ID within an exclusive upper bound.
+   *
+   * @param value Candidate ID.
+   * @param min Inclusive lower bound.
+   * @param max Exclusive upper bound.
+   * @returns Validated bigint or undefined.
+   */
+  boundedBigint(value: unknown, min: bigint, max: bigint): bigint | undefined {
+    return typeof value === "bigint" && value >= min && value < max ? value : undefined;
   },
 };
 Object.freeze(RepositoryRoutes);
@@ -10941,16 +11199,23 @@ Object.freeze(RepositoryRoutes);
  */
 const RepositoryStorage = {
   /**
-   * Returns one retained EventStore for unchanged Process Manager output.
+   * Returns access to the repository's current records for a tenant.
    *
-   * @param repository Registered Process Manager repository.
-   * @param runtime Its captured runtime services.
-   * @returns Tenant-aware EventStore for produced Events.
+   * @param repository Registered repository.
+   * @param runtime Resources retained by the repository.
+   * @param context Bounded Context and tenant selecting the records.
+   * @returns Current record storage used for reads and writes.
    */
-  eventStore(repository: RepositoryView, runtime: RepositoryRuntime): EventStore {
-    const lifetime = this.lifetime(repository);
-    lifetime.eventStore ??= new EventStore(runtime.context, runtime.storageFactory);
-    return lifetime.eventStore;
+  current(
+    repository: RepositoryView,
+    runtime: RepositoryRuntime,
+    context: StorageContext,
+  ): EntityRecordStorage<unknown> {
+    return RepositoryStorage.repositoryReadEntityStorage(
+      repository,
+      runtime.storageFactory,
+      RepositoryStorage.entityStorageInput(repository, context),
+    ).current;
   },
 
   /**
@@ -11049,13 +11314,6 @@ const RepositoryStorage = {
     }
     lifetime.open = false;
     const errors: unknown[] = [];
-    if (lifetime.eventStore !== undefined) {
-      try {
-        eventStoreAccess.closeIdle(lifetime.eventStore);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
     errors.push(...this.closeLifetimePortsIdle(lifetime));
     const failure = this.closeFailure(errors);
     lifetime.idleOutcome = failure === undefined ? {} : { error: failure };
@@ -11063,7 +11321,7 @@ const RepositoryStorage = {
   },
 
   /**
-   * Waits for admitted storage operations, closes the retained EventStore, and releases all ports.
+   * Waits for admitted storage operations and releases all ports.
    *
    * @param lifetime Repository storage registry being closed.
    * @returns Completion after every close attempt.
@@ -11071,13 +11329,6 @@ const RepositoryStorage = {
   async drainLifetime(lifetime: RepositoryStorageLifetime): Promise<void> {
     await Promise.allSettled([...lifetime.active]);
     const errors: unknown[] = [];
-    if (lifetime.eventStore !== undefined) {
-      try {
-        await lifetime.eventStore.close();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
     errors.push(...(await this.closeLifetimePorts(lifetime)));
     const failure = this.closeFailure(errors);
     if (failure !== undefined) throw failure;
@@ -11114,7 +11365,6 @@ const RepositoryStorage = {
     }
     lifetime.entities.clear();
     lifetime.histories.clear();
-    delete lifetime.eventStore;
     return errors;
   },
 
@@ -11131,7 +11381,6 @@ const RepositoryStorage = {
     lifetime.ports.clear();
     lifetime.entities.clear();
     lifetime.histories.clear();
-    delete lifetime.eventStore;
     const errors: unknown[] = [];
     for (const commit of commits) {
       try {
@@ -11540,6 +11789,17 @@ const RepositoryHistoryInternals = {
     if (loaded.storageInput.eventHistory) {
       caches.eventCache.append(diagnostics.map((event) => clone(EventSchema, event)));
     }
+  },
+
+  /**
+   * Clears cached pages after a provider reports a partial mandatory write.
+   *
+   * @param entity Instance that can no longer rely on its cached history.
+   */
+  uncertain(entity: object): void {
+    const caches = entityHistoryCaches.get(entity);
+    caches?.stateCache.clear();
+    caches?.eventCache.clear();
   },
 
   /**
@@ -12627,13 +12887,7 @@ const InboxMessages = {
    * @returns The packed target identifier.
    */
   inboxTargetId(entityId: unknown, idField: DescriptorFieldMetadata): Any {
-    if (idField.descriptor.fieldKind === "message") {
-      return Identifiers.pack(idField.descriptor.message as MessageSchema, entityId as never);
-    }
-    if (typeof entityId === "string") return Identifiers.pack("string", entityId);
-    if (typeof entityId === "number") return Identifiers.pack("int32", entityId);
-    if (typeof entityId === "bigint") return Identifiers.pack("int64", entityId);
-    throw new Error("Repository Entity Inbox handoff requires a supported target ID.");
+    return EntityIds.packField(idField.descriptor, entityId);
   },
 
   /**
@@ -12644,27 +12898,7 @@ const InboxMessages = {
    * @returns The identifier used to restore the target Entity.
    */
   targetEntityId(targetId: Any, idField: DescriptorFieldMetadata): unknown {
-    const descriptor = idField.descriptor;
-    let entityId: unknown;
-    if (descriptor.fieldKind === "message") {
-      entityId = Identifiers.unpack(descriptor.message as MessageSchema, targetId);
-    } else if (descriptor.fieldKind === "scalar") {
-      switch (descriptor.scalar) {
-        case ScalarType.STRING:
-          entityId = Identifiers.unpack("string", targetId);
-          break;
-        case ScalarType.INT32:
-        case ScalarType.SINT32:
-        case ScalarType.SFIXED32:
-          entityId = Identifiers.unpack("int32", targetId);
-          break;
-        case ScalarType.INT64:
-        case ScalarType.SINT64:
-        case ScalarType.SFIXED64:
-          entityId = Identifiers.unpack("int64", targetId);
-          break;
-      }
-    }
+    const entityId = PackedIdentity.unpackField(idField.descriptor, targetId);
     if (entityId === undefined) {
       throw new Error(
         "Entity Inbox delivery stored target ID is incompatible with the repository.",
@@ -13044,7 +13278,7 @@ const InboxDelivery = {
   },
 
   /**
-   * Delivers one Agent receptor and its conditional save before Inbox acknowledgement.
+   * Invokes one Agent receptor and saves the result before reporting delivery.
    *
    * @param repository Registered Agent repository.
    * @param runtime Bounded Context services.
@@ -13066,7 +13300,7 @@ const InboxDelivery = {
   ): Promise<void> {
     const invocation: AgentLiveInvocation = {
       stateType: repository.stateSchema.typeName,
-      recipientId: clone(AnySchema, message.inboxId.targetId),
+      recipientId: message.inboxId.targetId,
       source,
     };
     const run = () =>
@@ -13288,10 +13522,6 @@ const InboxDelivery = {
         throw new CommandValidationError(error.asMessage());
       }
       throw error;
-    }
-    const implicitId = ImplicitRequiredIds.validateCommand(commandSchema, payload);
-    if (!implicitId.valid) {
-      throw new CommandValidationError(implicitId.error);
     }
   },
 

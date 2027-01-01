@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 
 import { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-record-spec.js";
-import { eventStoreRecordSpec, EventStoreGroups } from "../event/event-store.js";
+import { EventStoreGroups } from "../event/event-store.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { RecordStorage } from "../record/record-storage.js";
 import type { StorageGroup } from "../record/storage-group.js";
@@ -227,11 +227,6 @@ export class InMemoryStorageFactory extends StorageFactory implements TenantCata
       const history = eventHistorySpec(input.stateSchema);
       this.declareRecord(input.context, history.spec, history.group);
     }
-    this.declareRecord(
-      input.context,
-      eventStoreRecordSpec,
-      EventStoreGroups.forContext(input.context.name),
-    );
   }
 
   /**

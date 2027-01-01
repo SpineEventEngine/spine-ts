@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -30,7 +30,9 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, KnownTypes } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
@@ -2469,21 +2471,19 @@ class TopicSubscription implements Subscription {
     if (packed === undefined) throw new ClientProtocolError("Entity update ID is missing.");
     const field = receptor.schema.fields[0];
     if (field === undefined) throw new ClientProtocolError("Entity state ID field is missing.");
-    if (field.fieldKind === "message" && field.message.typeName === AnySchema.typeName) {
-      if (AnyPacker.typeName(packed).length === 0 || !(packed.value instanceof Uint8Array))
-        throw new ClientProtocolError("Entity update Any ID is malformed.");
-      return packed as never;
+    if (
+      field.fieldKind === "message" &&
+      field.message.typeName === AnySchema.typeName &&
+      (AnyPacker.typeName(packed).length === 0 || !(packed.value instanceof Uint8Array))
+    )
+      throw new ClientProtocolError("Entity update Any ID is malformed.");
+    try {
+      const id = PackedIdentity.unpackField(field, packed);
+      if (id !== undefined) return id as never;
+    } catch {
+      throw new ClientProtocolError("Entity update ID has invalid Protobuf bytes.");
     }
-    const schema =
-      field.fieldKind === "message"
-        ? (field.message as GenMessage<Message>)
-        : field.fieldKind === "scalar"
-          ? ReceptorWire.scalarSchema(field.scalar)
-          : undefined;
-    if (AnyPacker.typeName(packed) !== schema?.typeName)
-      throw new ClientProtocolError("Entity update ID type does not match its state schema.");
-    const decoded = this.#decodeReceptor(schema, packed.value);
-    return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
+    throw new ClientProtocolError("Entity update ID type does not match its state schema.");
   }
 
   /**

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -29,7 +29,8 @@ import {
   type ToolRequest,
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
-import { Time, Validate } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
+import { Validate } from "@spine-event-engine/validation";
 import type { AgentLiveAiAudit } from "./agent-live-ai-audit.js";
 import type { AgentPhysicalTicket } from "./agent-live-budget.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";

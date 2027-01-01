@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,11 +12,10 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
-import { clone, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/base";
+import { ScalarType, toBinary } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,
-  AgentIdSchema,
   type AgentHistoryEntry,
   type AgentId,
   type ConversationId,
@@ -95,10 +94,10 @@ interface AgentHistoryLayout {
   groupFor(stateTypeName: string): StorageGroup;
 
   /**
-   * Captures and validates one entry for a typed Agent.
+   * Prepares an entry for immediate serialization by a storage adapter.
    * @param agent Expected Agent identity.
    * @param entry Prepared entry.
-   * @returns Complete detached entry.
+   * @returns Complete entry sharing the input fields until serialization.
    */
   capture(agent: AgentId, entry: AgentHistoryEntry): AgentHistoryEntry;
 
@@ -204,19 +203,16 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
   },
 
   /**
-   * Detaches an entry, stamps an absent Agent identity, and rejects a different identity.
+   * Supplies a missing Agent identity and rejects a different identity.
    * @param agent Expected complete typed Agent identity.
    * @param entry Prepared history entry.
-   * @returns Independent complete entry for storage.
+   * @returns Complete entry for synchronous serialization.
    */
   capture(agent: AgentId, entry: AgentHistoryEntry): AgentHistoryEntry {
-    const expected = AgentIdentity.text(agent);
-    const captured = clone(AgentHistoryEntrySchema, entry);
-    if (captured.agent !== undefined && AgentIdentity.text(captured.agent) !== expected)
+    if (entry.agent !== undefined && AgentIdentity.text(entry.agent) !== AgentIdentity.text(agent))
       throw new TypeError("Agent history identity conflict.");
-    captured.agent ??= clone(AgentIdSchema, agent);
-    AgentHistoryKeys.fromEntry(captured);
-    return captured;
+    AgentHistoryKeys.fromEntry(entry);
+    return entry.agent === undefined ? { ...entry, agent } : entry;
   },
 
   /**

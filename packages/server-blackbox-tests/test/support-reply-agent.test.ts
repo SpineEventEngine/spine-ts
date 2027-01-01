@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { AiRegistry } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 // prettier-ignore
 import {
   CommandDispatchedToHandlerSchema,
@@ -43,7 +43,7 @@ import {
 } from "../dist/generated/spine/server/testing/support_agent_events_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../dist/generated/spine/server/testing/support_agent_states_pb.js";
 import { SupportReplyReviewStartedSchema } from "../dist/generated/spine/server/testing/support_review_events_pb.js";
 import { SupportReplyAgent } from "../dist/src/agent/support-reply-agent.js";
@@ -62,7 +62,7 @@ if (discoveredAgent === undefined)
   throw new Error("Generated registry did not discover SupportReplyAgent.");
 const agentHandlers = discoveredAgent as EntityHandlersMetadata<
   SupportReplyAgent,
-  typeof SupportReplyAgentStateSchema
+  typeof SupportReplyDraftSchema
 >;
 
 function requiredMessage(signal: { readonly message?: Any | undefined } | undefined): Any {
@@ -121,7 +121,7 @@ describe("support reply Agent", () => {
         () =>
           context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
             .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Delivery status?",
       );
@@ -138,7 +138,7 @@ describe("support reply Agent", () => {
       new Repository({
         entityType: SupportReplyAgent,
         ai: { models: [] },
-        schema: SupportReplyAgentStateSchema,
+        schema: SupportReplyDraftSchema,
         handlers: agentHandlers,
         events: [SupportReplyDraftedSchema],
         eventRouting: EventRouting.create().route(SupportTicketUpdatedSchema, () => [agent]),
@@ -158,7 +158,7 @@ describe("support reply Agent", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       expect(blackBox.assertEvents()).toEqual([]);
@@ -176,7 +176,7 @@ describe("support reply Agent", () => {
       new Repository({
         entityType: SupportReplyAgent,
         ai: { models: [] },
-        schema: SupportReplyAgentStateSchema,
+        schema: SupportReplyDraftSchema,
         handlers: agentHandlers,
         events: [SupportReplyDraftedSchema],
       }),
@@ -202,7 +202,7 @@ describe("support reply Agent", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       expect(blackBox.assertEvents()).toEqual([]);
@@ -218,7 +218,7 @@ describe("support reply Agent", () => {
       new Repository({
         entityType: SupportReplyAgent,
         ai: { models: [] },
-        schema: SupportReplyAgentStateSchema,
+        schema: SupportReplyDraftSchema,
         handlers: agentHandlers,
         events: [SupportReplyDraftedSchema],
         eventRouting: EventRouting.create().route(SupportTicketUpdatedSchema, () => [agent]),
@@ -242,7 +242,7 @@ describe("support reply Agent", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       const review = await blackBox.eventually(
@@ -267,7 +267,7 @@ describe("support reply Agent", () => {
     const repository = new Repository({
       entityType: SupportReplyAgent,
       ai: { models: [] },
-      schema: SupportReplyAgentStateSchema,
+      schema: SupportReplyDraftSchema,
       handlers: agentHandlers,
       events: [SupportReplyDraftedSchema],
       eventRouting: EventRouting.create().route(SupportTicketUpdatedSchema, () => [agent]),
@@ -284,7 +284,7 @@ describe("support reply Agent", () => {
         () =>
           context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
             .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Can I change my address? [review]",
       );
@@ -293,7 +293,7 @@ describe("support reply Agent", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
             .then((rows) => rows[0])
         )?.version?.number,
       ).toBe(1);
@@ -350,7 +350,7 @@ describe("support reply Agent", () => {
       new Repository({
         entityType: SupportReplyAgent,
         ai: { models: [] },
-        schema: SupportReplyAgentStateSchema,
+        schema: SupportReplyDraftSchema,
         handlers: agentHandlers,
         events: [SupportReplyDraftedSchema],
       }),
@@ -369,7 +369,7 @@ describe("support reply Agent", () => {
         () =>
           context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [agent] })
             .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Where is my order?",
       );
@@ -391,7 +391,7 @@ describe("support reply Agent", () => {
     const repository = new Repository({
       entityType: SupportReplyAgent,
       ai: { models: [] },
-      schema: SupportReplyAgentStateSchema,
+      schema: SupportReplyDraftSchema,
       handlers: agentHandlers,
       events: [SupportReplyDraftedSchema],
     });

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -51,6 +51,15 @@ message NumberedProjectCreated {
   string name = 2;
 }
 
+// Event recording the creation of a project with an unsigned numeric ID.
+message UnsignedNumberedProjectCreated {
+  // Identifies the numbered project.
+  uint32 id = 1;
+
+  // Names the numbered project.
+  string name = 2;
+}
+
 // Event changing a Projection selected by a polymorphic identifier.
 message PolymorphicProjectChanged {
   // Identifies the project by its packed domain identifier.
@@ -64,6 +73,15 @@ message PolymorphicProjectChanged {
 message ProjectWorkflowScheduled {
   // Identifies the workflow.
   int64 id = 1;
+
+  // Names the workflow queue.
+  string queue = 2;
+}
+
+// Event recording a scheduled project workflow with an unsigned ID.
+message UnsignedProjectWorkflowScheduled {
+  // Identifies the workflow.
+  uint64 id = 1;
 
   // Names the workflow queue.
   string queue = 2;
@@ -85,4 +103,10 @@ message ProjectMilestoneAdded {
 
   // Names the milestone.
   string name = 2;
+}
+
+// Records a project number assigned by a system that exposes integers as text.
+message ProjectNumberAssigned {
+  // Identifies the project without rounding the number in JavaScript.
+  uint64 id = 1 [jstype = JS_STRING];
 }

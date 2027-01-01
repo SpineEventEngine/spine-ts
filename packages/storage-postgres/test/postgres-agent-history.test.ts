@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -85,9 +85,8 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
         await expect(reopened.readModelRequest(agent, "missing")).resolves.toBeUndefined();
         const page = await reopened.read({ entityId: agent, view: { kind: "full" }, count: 10 });
         expect(page.entries).toHaveLength(1);
-        await expect(reopened.append(agent, modelRequest(callId, occurredAt(22n)))).rejects.toThrow(
-          /immutable|conflict/i,
-        );
+        await reopened.append(agent, modelRequest(callId, occurredAt(22n)));
+        expect((await reopened.readModelRequest(agent, callId))?.whenOccurred?.seconds).toBe(22n);
       } finally {
         reopened.close();
       }
@@ -97,28 +96,24 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     }
   });
 
-  it("rolls back an immutable audit group when its second row conflicts", async () => {
+  it("replaces a repeated audit ID and its ordering fields within one group", async () => {
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
       .build();
     const history = AgentHistoryStorageFactories.create(factory, scope);
     const agent = `batch-${randomUUID()}`;
-    const existing = conversation("conflict", "reply", occurredAt(2n));
-    const request = conversation("request", "reply", occurredAt(1n));
+    const first = conversation("same", "reply", occurredAt(2n));
+    const last = conversation("same", "reply", occurredAt(3n));
     try {
-      await history.append(agent, existing);
-      await expect(
-        history.appendAll(agent, [request, conversation("conflict", "reply", occurredAt(3n))]),
-      ).rejects.toThrow(/immutable|conflict/i);
+      await history.appendAll(agent, [first, last]);
       const page = await history.read({ entityId: agent, view: { kind: "full" }, count: 5 });
-      expect(page.entries).toEqual([
-        create(AgentHistoryEntrySchema, { ...existing, agent: scope.agent(agent) }),
-      ]);
-      await history.appendAll(agent, [request, event("system", occurredAt(4n), true)]);
-      await history.appendAll(agent, [request, event("system", occurredAt(4n), true)]);
-      expect(
-        (await history.read({ entityId: agent, view: { kind: "full" }, count: 5 })).entries,
-      ).toHaveLength(3);
+      expect(page.entries).toHaveLength(1);
+      expect(page.entries[0] && toBinary(AgentHistoryEntrySchema, page.entries[0])).toEqual(
+        toBinary(
+          AgentHistoryEntrySchema,
+          create(AgentHistoryEntrySchema, { ...last, agent: scope.agent(agent) }),
+        ),
+      );
     } finally {
       history.close();
       await factory.close();
@@ -191,7 +186,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
     const input: AgentHistoryStorageInput<string> = {
@@ -207,7 +202,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await factory.close();
     const reopened = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       const history = AgentHistoryStorageFactories.create(reopened, input);
@@ -251,7 +246,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
       await pool.query(`UPDATE "${schema}"."${table}" SET when_nanos = 0 WHERE "ID" = $1`, [
         expectedId,
       ]);
-      await expect(history.append("ticket-pg", entry)).rejects.toThrow();
+      await expect(history.append("ticket-pg", entry)).resolves.toBeUndefined();
       history.close();
     } finally {
       await reopened.close();
@@ -267,7 +262,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");

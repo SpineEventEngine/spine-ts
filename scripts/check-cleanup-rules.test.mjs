@@ -1474,7 +1474,7 @@ describe("check-cleanup-rules", () => {
     writeExampleSource(
       repoRoot,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema } from "@spine-event-engine/proto";',
         "const observed = AnyPacker.tryUnpack(source, EventIdSchema);",
         "void observed;",
@@ -1489,7 +1489,7 @@ describe("check-cleanup-rules", () => {
     writeFileSync(
       path,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema } from "@spine-event-engine/proto";',
         'import { create } from "@bufbuild/protobuf";',
         "const observed = AnyPacker.tryUnpack(source, EventIdSchema);",
@@ -1502,7 +1502,7 @@ describe("check-cleanup-rules", () => {
     writeFileSync(
       path,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema, EventIdSchema as EID } from "@spine-event-engine/proto";',
         "const observed = AnyPacker.tryUnpack(source, EID);",
         "void observed;",
@@ -1513,7 +1513,7 @@ describe("check-cleanup-rules", () => {
     writeFileSync(
       path,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema } from "@spine-event-engine/proto";',
         "for (const AnyPacker of helpers) { AnyPacker.tryUnpack(source, EventIdSchema); }",
         "",
@@ -1523,7 +1523,7 @@ describe("check-cleanup-rules", () => {
     writeFileSync(
       path,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema } from "@spine-event-engine/proto";',
         "for (let AnyPacker = helper; ready; AnyPacker = next) { AnyPacker.tryUnpack(source, EventIdSchema); }",
         "",
@@ -1544,7 +1544,7 @@ describe("check-cleanup-rules", () => {
     writeFileSync(
       path,
       [
-        'import { AnyPacker } from "@spine-event-engine/core";',
+        'import { AnyPacker } from "@spine-event-engine/base";',
         'import { EventIdSchema } from "@spine-event-engine/proto";',
         "const observed = (AnyPacker) => AnyPacker.tryUnpack(source, EventIdSchema);",
         "void observed;",

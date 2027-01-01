@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -17,42 +17,62 @@ package repository_routing;
 
 import "repository-routing/project_identifiers.proto";
 
+// Registers a project with an initial priority.
 message RegisterProject {
+  // Identifies the target of this Command.
   ProjectId id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
+
+  // Specifies the initial priority.
   int32 priority = 3;
 }
 
+// Creates a project with a string identifier.
 message CreateProject {
+  // Identifies the target of this Command.
   string id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
 }
 
+// Prepares the initial project description.
 message DraftProject {
+  // Identifies the target of this Command.
   string id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
+
+  // Specifies the initial priority.
   int32 priority = 3;
 }
 
+// Creates a project with a numeric identifier.
 message CreateNumberedProject {
+  // Identifies the target of this Command.
   int32 id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
 }
 
+// Schedules a workflow for a project.
 message ScheduleProjectWorkflow {
+  // Identifies the target of this Command.
   int64 id = 1;
+
+  // Names the workflow queue.
   string queue = 2;
 }
 
-message InviteProjectMembers {
-  repeated string id = 1;
-}
-
-message AssignProjectAttributes {
-  map<string, string> id = 1;
-}
-
+// Adds a named milestone to a project.
 message AddProjectMilestone {
+  // Identifies the target of this Command.
   ProjectMilestoneId id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
 }

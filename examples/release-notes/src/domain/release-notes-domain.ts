@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { create, equals, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import type { AiFailure, AiRegistry } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { VersionSchema } from "@spine-event-engine/proto";
 import type { AiOperationId } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
@@ -82,9 +82,9 @@ import {
   InvalidReleaseMarkdown,
 } from "../../generated/spine/examples/releasenotes/rejections.js";
 import {
-  ReleaseDraftStateSchema,
+  ReleaseDraftSchema,
   ReleaseDraftViewSchema,
-  ReleaseNotesAgentStateSchema as AgentStateSchema,
+  ReleaseNotesProgressSchema as AgentStateSchema,
 } from "../../generated/spine/examples/releasenotes/states_pb.js";
 import {
   ReleaseExportSnapshotSchema,
@@ -114,7 +114,7 @@ const safeGenerationFailureCodes = new Set<AiFailure["code"]>([
 /**
  * Retains an editor's current release draft and accepted generation identities.
  */
-export class ReleaseDraft extends Aggregate<ReleaseDraftId, typeof ReleaseDraftStateSchema> {
+export class ReleaseDraft extends Aggregate<ReleaseDraftId, typeof ReleaseDraftSchema> {
   // prettier-ignore
 
   /**
@@ -128,7 +128,7 @@ export class ReleaseDraft extends Aggregate<ReleaseDraftId, typeof ReleaseDraftS
   open(command: OpenReleaseDraft): ReleaseDraftOpened {
     if (this.version.number !== 0)
       throw ReleaseDraftAlreadyOpen.create({ id: this.id });
-    this.update((state) => Object.assign(state, create(ReleaseDraftStateSchema, {
+    this.update((state) => Object.assign(state, create(ReleaseDraftSchema, {
       id: this.id,
       title: command.title,
       comparison: command.comparison,

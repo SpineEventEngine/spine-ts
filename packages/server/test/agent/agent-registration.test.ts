@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,12 +12,13 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
+import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
-import { Time } from "@spine-event-engine/core/time";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 // prettier-ignore
 import {
   CommandDispatchedToHandlerSchema,
@@ -50,11 +51,8 @@ import {
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provider";
 import type {
-  AgentCommitInput,
   AgentHistoryStorage,
   AgentHistoryStorageInput,
-  EntityCommitStorage,
-  EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
 import { afterEach, describe, expect, it } from "vitest";
 import { Agent } from "../../src/entity/entity.js";
@@ -74,7 +72,7 @@ import { HandlerMetadataValues } from "../../src/handler/handler-metadata.js";
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
   DraftSupportReplySchema,
@@ -92,7 +90,7 @@ import {
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { modelRequest } from "../../../storage/test/entity/agent-history-fixtures.js";
 
-class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static latest: WaitingSupportAgent | undefined;
   static entered: (() => void) | undefined;
   static gate: Promise<void> | undefined;
@@ -123,10 +121,10 @@ class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReply
 function waitingRepository(withModel = false) {
   return new Repository({
     entityType: WaitingSupportAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     handlers: HandlerMetadataValues.defineArity(
       WaitingSupportAgent,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       (builder) => [builder.assign(DraftSupportReplySchema, "draft")],
       [
         {
@@ -205,28 +203,15 @@ class GatedProtectedAgentHistoryFactory extends CountingAgentHistoryFactory {
     this.#release = resolve;
   });
 
-  /**
-   * Signals the test only after the atomic Agent commit includes its domain Event.
-   */
-  protected override createEntityCommitStorage<I, S extends Message>(
-    input: EntityStorageInput<I, S>,
-  ): EntityCommitStorage {
-    const storage = super.createEntityCommitStorage(input);
-    const commitAgent = storage.commitAgent.bind(storage);
-    storage.commitAgent = async <Id, State extends Message>(
-      transition: AgentCommitInput<Id, State>,
-    ) => {
-      await commitAgent(transition);
-      if (transition.historyEntries?.some((entry) => entry.item.case === "domainEvent"))
-        this.#domainEventAppended();
-    };
-    return storage;
-  }
-
   protected override createAgentHistoryStorage<Id>(
     input: AgentHistoryStorageInput<Id>,
   ): AgentHistoryStorage<Id> {
     const storage = super.createAgentHistoryStorage(input);
+    const appendAll = storage.appendAll.bind(storage);
+    storage.appendAll = async (id, entries) => {
+      await appendAll(id, entries);
+      if (entries.some((entry) => entry.item.case === "domainEvent")) this.#domainEventAppended();
+    };
     const read = storage.read.bind(storage);
     storage.read = async (request) => {
       if (this.armed) {
@@ -717,14 +702,14 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -892,14 +877,14 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1005,14 +990,14 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1062,7 +1047,7 @@ describe("Agent registration readiness", () => {
             create(CommandDispatchedToHandlerSchema, {
               receiver: create(MessageIdSchema, {
                 id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-                typeName: SupportReplyAgentStateSchema.typeName,
+                typeName: SupportReplyDraftSchema.typeName,
               }),
               payload: command,
               whenDispatched: systemAt,

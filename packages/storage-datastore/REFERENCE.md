@@ -125,8 +125,8 @@ converter installed in both TS and JVM. Catalog admission rejects empty,
 non-round-tripping, or colliding converter results before provider work. The
 key contains only the resolved kind and mapped record ID. Message IDs use
 compact Proto JSON or their
-registered custom stringifier; `string`, `int32`, and `int64` IDs use their
-direct text form as the key name. `bytes` and `__key__` are reserved. Blank
+registered custom stringifier; `string`, `int32`, `int64`, `uint32`, `uint64`, and
+enum IDs use their direct text form as the key name. `bytes` and `__key__` are reserved. Blank
 kinds, kinds or key names over 1,500 UTF-8 bytes, unsupported values, non-finite
 numbers, and integers outside their declared/provider range fail before an
 RPC. Stored `bytes` remain authoritative; declared properties are rematerialized
@@ -266,15 +266,14 @@ the Inbox requests `when_received > 42000000007` in the same shard. Datastore
 orders the matching messages by `when_received` and then by `version`, both
 ascending. The adapter uses native cursors internally to finish a read.
 
-The provider Entity commit writes state history, diagnostic Events, delivery
-Events, and current state as independent records in that order. A later failure
+The provider Entity commit writes current state, state history, and diagnostic
+Entity Events as independent records in that order. A later failure
 can leave the completed prefix. It does not compare current state with an
-expected previous record. Success resolves without a value. Identical
-immutable retries remain accepted; divergent immutable content fails. A
-captured prepared input is retried once after an `ABORTED` provider failure,
-with the same record bytes, versions, and Event IDs; the application handler
-does not run again. Event presence alone does not prove the current record was
-written. Separate saves can interleave, including current-state writes.
+expected previous record. Success resolves without a value. State and diagnostic
+history records replace prior records with the same ID. A failed write is
+reported to the caller without replaying the complete commit. A diagnostic Event does not prove that state history was
+written. Separate saves can interleave. EventBus writes delivery Events
+through the separate Event Store path.
 
 History reads use the native Datastore cursor to continue in the requested
 order. State history provides backward,
@@ -350,13 +349,13 @@ metadata after an application entity is written in that namespace.
 
 ## Agent live persistence
 
-`AgentHistoryStorage.appendAll()` saves one complete immutable audit group
-atomically. The live `EntityCommitStorage.commitAgent()` compares exact Entity
-state and Agent attributes before it writes accepted state, attributes, and
-history in one Datastore transaction. An attributes-only turn can leave
-the Entity Version unchanged. Saved pending calls do not replay execution
-after restart. Datastore entity, index, and transaction limits still apply.
-No transaction remains open during a model call.
+`AgentHistoryStorage.appendAll()` saves one complete audit group
+atomically. An Agent turn writes changed Entity state, replaces complete active
+attributes, then appends its audit group. Each operation settles before the
+next, so a failure can leave completed writes in place. An attributes-only turn
+can leave the Entity Version unchanged. Saved pending calls do not replay
+execution after restart. Datastore entity, index, and transaction limits still
+apply. No transaction remains open during a model call.
 
 ## Operations and errors
 

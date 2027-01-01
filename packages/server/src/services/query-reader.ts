@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { clone } from "@bufbuild/protobuf";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import type { TenantId } from "@spine-event-engine/proto";
 import { QuerySchema, type Query } from "@spine-event-engine/proto/client";
 import type { NormalizedQueryPlan } from "@spine-event-engine/storage";
@@ -37,7 +37,7 @@ interface QueryReaderAccess {
    * @typeParam Schema Registered state schema.
    * @param stand Context read facade.
    * @param schema Requested state schema.
-   * @param plan Normalized storage plan.
+   * @param plan Normalized storage plan, or undefined for an empty selection.
    * @param tenantId Effective tenant.
    * @param query Original submitted Query, if present.
    * @param readSide Trusted invocation context, if present.
@@ -46,7 +46,7 @@ interface QueryReaderAccess {
   read<Schema extends MessageSchema>(
     stand: Stand,
     schema: Schema,
-    plan: NormalizedQueryPlan<unknown>,
+    plan: NormalizedQueryPlan<unknown> | undefined,
     tenantId: TenantId | undefined,
     query?: Query,
     readSide?: ReadSideContext,
@@ -71,7 +71,7 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
    * @typeParam Schema Registered state schema.
    * @param stand Context read facade.
    * @param schema Requested state schema.
-   * @param plan Normalized storage plan.
+   * @param plan Normalized storage plan, or undefined for an empty selection.
    * @param tenantId Effective tenant.
    * @param query Original submitted Query, if present.
    * @param readSide Trusted invocation context, if present.
@@ -80,7 +80,7 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
   read<Schema extends MessageSchema>(
     stand: Stand,
     schema: Schema,
-    plan: NormalizedQueryPlan<unknown>,
+    plan: NormalizedQueryPlan<unknown> | undefined,
     tenantId: TenantId | undefined,
     query?: Query,
     readSide?: ReadSideContext,
@@ -95,6 +95,8 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
       }
     }
     const options = tenantId === undefined ? {} : { tenantId };
+    // Stand checks tenant admission even when the selection requires no storage query.
+    if (plan === undefined) return stand.queryVersioned(schema, { ids: [] }, options);
     return readSide === undefined
       ? stand.queryPlanVersioned(schema, plan, options)
       : standAccess.queryPlanVersioned(stand, schema, plan, options, readSide);

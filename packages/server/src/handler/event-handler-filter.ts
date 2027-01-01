@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import type { DescField, DescMessage } from "@bufbuild/protobuf";
-import { StringifierRegistry, type Stringifier } from "@spine-event-engine/core";
+import { StringifierRegistry, type Stringifier } from "@spine-event-engine/base";
 import type { DescriptorMessageSchema } from "../entity/entity-metadata.js";
 import type { WhereOptions } from "./handler-metadata.js";
 

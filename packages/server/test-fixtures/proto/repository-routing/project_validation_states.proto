@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,14 +18,14 @@ package repository_routing_project_validation;
 import "repository-routing/project_validation_identifiers.proto";
 import "spine/options.proto";
 
-message ProjectSubmissionState {
+message ProjectSubmission {
   option (entity).kind = AGGREGATE;
-  string id = 1 [(set_once) = true];
+  string id = 1;
   string name = 2 [(column) = true];
 }
 
-message AcceptedProjectSubmissionState {
+message AcceptedProjectSubmission {
   option (entity).kind = AGGREGATE;
-  repository_routing_project_validation_identifiers.ProjectSubmissionId id = 1 [(set_once) = true];
+  repository_routing_project_validation_identifiers.ProjectSubmissionId id = 1;
   string name = 2 [(column) = true];
 }

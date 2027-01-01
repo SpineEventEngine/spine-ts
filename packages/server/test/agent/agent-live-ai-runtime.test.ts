@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -21,7 +21,9 @@ import {
   type AiBackendExecution,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, SignalEnvelopes, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -60,7 +62,7 @@ import { SignalMetadata } from "../../src/runtime/signal-metadata.js";
 import { AgentModelSelection } from "../../src/agent/agent-model-selection.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import {
@@ -93,7 +95,7 @@ function liveFixture(
     tenant: { kind: "single-tenant" as const },
     agent: create(MessageIdSchema, {
       id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      typeName: SupportReplyAgentStateSchema.typeName,
+      typeName: SupportReplyDraftSchema.typeName,
     }),
     source: create(MessageIdSchema, {
       id: AnyPacker.pack(
@@ -122,9 +124,9 @@ function liveFixture(
     {
       source: { case: "command", value: source },
       recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      stateType: SupportReplyAgentStateSchema.typeName,
+      stateType: SupportReplyDraftSchema.typeName,
     },
-    SupportReplyAgentStateSchema,
+    SupportReplyDraftSchema,
     agentId,
     history,
     metadata,
@@ -226,27 +228,158 @@ function generationCall(execution: AiBackendExecution) {
 }
 
 describe("live Agent AI execution", () => {
-  it.each(["start", "finish", "failed write"] as const)(
-    "waits for an in-progress call %s audit before operation outcome",
-    async (phase) => {
-      const gate = deferred();
-      const writing = deferred();
+  it("preserves a failed reply history write when validation also throws", async () => {
+    const validationError = new Error("Application validation failed.");
+    const storageError = new Error("Cannot save the provider reply.");
+    let failed = false;
+    const fixture = await liveGeneration(
+      "T-validation-audit",
+      async (execution) => {
+        const call = await generationCall(execution);
+        await execution.control.reserveTransport(call.id, 5, 5);
+        try {
+          await execution.control.admitGeneration(
+            '{"replyText":"Ready"}',
+            {
+              ...execution.definition,
+              validation: {
+                version: "v1",
+                check: () => {
+                  throw validationError;
+                },
+              },
+            },
+            execution.input,
+          );
+        } catch (error) {
+          try {
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.FAILED }),
+            });
+          } catch (auditError) {
+            throw new AggregateError([error, auditError], "Validation and audit failed.");
+          }
+          throw error;
+        }
+        throw new Error("Validation unexpectedly succeeded.");
+      },
+      {
+        onAppend: (entries) => {
+          if (
+            !failed &&
+            entries.some(
+              (entry) =>
+                entry.item.case === "systemEvent" &&
+                AnyPacker.tryUnpack(entry.item.value.message, CallToModelProviderFinishedSchema),
+            )
+          ) {
+            failed = true;
+            throw storageError;
+          }
+        },
+      },
+    );
+
+    await expect(fixture.invoke()).rejects.toBe(storageError);
+    expect(failed).toBe(true);
+    expect(
+      fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
+    ).toBe(false);
+  });
+
+  it.each(["success", "failure"] as const)(
+    "rejects a %s outcome after the backend catches a failed reply history write",
+    async (outcome) => {
       const storageError = new Error("Cannot save the provider reply.");
+      let failed = false;
       const fixture = await liveGeneration(
-        "T-race",
+        `T-caught-audit-${outcome}`,
         async (execution) => {
           const call = await generationCall(execution);
           await execution.control.reserveTransport(call.id, 5, 5);
-          await execution.control.finishModelCall({
+          try {
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
+            });
+          } catch (error) {
+            expect(error).toBe(storageError);
+          }
+          if (outcome === "success")
+            return {
+              ok: true as const,
+              value: create(ProposedSupportReplySchema, { replyText: "Ready" }),
+            };
+          return {
+            ok: false as const,
+            failure: await execution.control.recordFailure("UNAVAILABLE", false),
+          };
+        },
+        {
+          onAppend: (entries) => {
+            if (
+              !failed &&
+              entries.some(
+                (entry) =>
+                  entry.item.case === "systemEvent" &&
+                  AnyPacker.tryUnpack(entry.item.value.message, CallToModelProviderFinishedSchema),
+              )
+            ) {
+              failed = true;
+              throw storageError;
+            }
+          },
+        },
+      );
+
+      await expect(fixture.invoke()).rejects.toBe(storageError);
+      expect(failed).toBe(true);
+      expect(
+        fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    "start",
+    "finish",
+    "failed write",
+    "early failure",
+    "early success",
+    "early start",
+    "early start failure",
+    "early invalid receipt",
+  ] as const)(
+    "waits for pending call history before saving the operation outcome (%s)",
+    async (phase) => {
+      const early = phase.startsWith("early");
+      const earlyStart = phase === "early start" || phase === "early start failure";
+      const failWrite =
+        phase === "failed write" || phase === "early failure" || phase === "early start failure";
+      const gate = deferred();
+      const writing = deferred();
+      const storageError = new Error("Cannot save provider call history.");
+      const fixture = await liveGeneration(
+        "T-race",
+        async (execution) => {
+          const pending = generationCall(execution);
+          const value = create(ProposedSupportReplySchema, { replyText: "Ready" });
+          if (earlyStart) return { ok: true, value };
+          const call = await pending;
+          await execution.control.reserveTransport(call.id, 5, 5);
+          const finish = execution.control.finishModelCall({
             ticketId: call.id,
+            ...(phase === "early invalid receipt" ? { receivedBytes: 6 } : {}),
             response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
           });
-          return { ok: true, value: create(ProposedSupportReplySchema) };
+          if (!early) await finish;
+          return { ok: true, value };
         },
         {
           onAppend: async (entries) => {
             const target =
-              phase === "start"
+              phase === "start" || earlyStart
                 ? CallToModelProviderStartedSchema
                 : CallToModelProviderFinishedSchema;
             if (
@@ -258,26 +391,26 @@ describe("live Agent AI execution", () => {
             ) {
               writing.release();
               await gate.promise;
-              if (phase === "failed write") throw storageError;
+              if (failWrite) throw storageError;
             }
           },
         },
       );
       const invocation = fixture.invoke();
       await writing.promise;
-      fixture.controller.abort();
+      if (!early) fixture.controller.abort();
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(
         fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
       ).toBe(false);
       gate.release();
-      if (phase === "failed write") {
-        await expect(invocation).rejects.toMatchObject({
-          errors: [expect.any(Error), storageError],
-        });
+      if (failWrite) {
+        await expect(invocation).rejects.toBe(storageError);
         return;
       }
-      await expect(invocation).rejects.toThrow();
+      if (phase === "early invalid receipt") await expect(invocation).rejects.toThrow("credit");
+      else if (early) await invocation;
+      else await expect(invocation).rejects.toThrow();
       const events = fixture.events();
       const start = events.findIndex((event) =>
         AnyPacker.tryUnpack(event, CallToModelProviderStartedSchema),
@@ -1012,7 +1145,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -1082,9 +1215,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,
@@ -1127,9 +1260,7 @@ describe("live Agent AI execution", () => {
     expect(physicalRequests).toHaveBeenCalledTimes(3);
 
     rejectFinish = true;
-    await expect(make().invoke(model, request)).rejects.toMatchObject({
-      errors: [auditFailure, finishFailure],
-    });
+    await expect(make().invoke(model, request)).rejects.toBe(auditFailure);
     expect(physicalRequests).toHaveBeenCalledTimes(3);
   });
 
@@ -1272,7 +1403,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -1305,9 +1436,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,
@@ -1867,7 +1998,7 @@ describe("live Agent AI execution", () => {
       tenant: { kind: "single-tenant" as const },
       agent: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-tools" })),
@@ -1902,9 +2033,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,

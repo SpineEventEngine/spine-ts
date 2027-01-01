@@ -169,8 +169,8 @@ is small:
 
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
-message ReleaseNotesAgentState {
-    option (entity).kind = ENTITY;
+message ReleaseNotesProgress {
+    option (entity).kind = AGENT;
 
     // Identifies the draft for which this Agent prepares notes.
     ReleaseDraftId id = 1;
@@ -183,8 +183,8 @@ message ReleaseNotesAgentState {
 }
 ```
 
-The first field is the Entity ID; its required and validation behavior is
-implicit. `conversation` identifies related model interactions. `generation`
+The first field holds the Agent's ID and must be nonempty. When the repository
+routes a signal, it also checks the ID against the rules in `ReleaseDraftId`. `conversation` identifies related model interactions. `generation`
 is the application's identifier for a particular attempt to draft the release.
 
 The conversation itself is not an array in Entity state. The repository stores
@@ -267,7 +267,7 @@ import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/
 import { Agent, Command } from "@spine-event-engine/server";
 import type { ReleaseGenerationRequested } from
     "../../generated/spine/examples/releasenotes/events_pb.js";
-import { ReleaseNotesAgentStateSchema } from
+import { ReleaseNotesProgressSchema } from
     "../../generated/spine/examples/releasenotes/states_pb.js";
 import type { ReleaseDraftId } from
     "../../generated/spine/examples/releasenotes/types_pb.js";
@@ -276,7 +276,7 @@ import { draftReleaseNotes } from "./model.js";
 /**
  * Prepares evidence-backed release proposals for one draft.
  */
-class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesAgentStateSchema> {
+export class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesProgressSchema> {
     /**
      * Prepares a model Command for an accepted generation.
      *

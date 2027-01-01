@@ -8,5 +8,18 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../proto" }]
+  "references": [
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
+    },
+    {
+      "path": "../validation"
+    }
+  ]
 }

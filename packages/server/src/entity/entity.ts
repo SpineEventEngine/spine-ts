@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,11 +15,17 @@
 import {
   clone,
   create,
-  fromBinary,
-  toBinary,
+  equals,
+  isMessage,
   type Message,
   type MessageShape,
 } from "@bufbuild/protobuf";
+import type {
+  AggregateState,
+  ProcessManagerState,
+  AgentState,
+  ProjectionState,
+} from "@spine-event-engine/core/codegen/entity-state.js";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
 import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-plan";
@@ -68,7 +74,6 @@ import {
   type EntityTransactionRollbackResult,
   type EntityTransactionMutator,
 } from "./entity-transaction.js";
-import type { StateTransitionResult } from "./entity-transition-validation.js";
 
 /**
  * Captures the rejected Entity transaction state for deferred commit handling.
@@ -359,6 +364,18 @@ export interface EntityOptions<Id, Schema extends DescriptorMessageSchema> {
 export type EntityFamily = "aggregate" | "projection" | "process-manager" | "agent";
 
 /**
+ * Opens an isolated draft from private Entity fields without an intermediate snapshot.
+ *
+ * @typeParam Id Domain identifier.
+ * @typeParam Schema Entity state descriptor.
+ * @param entity Entity about to handle a signal.
+ * @returns A new transaction for the Entity.
+ */
+let beginDraft: <Id, Schema extends DescriptorMessageSchema>(
+  entity: Entity<Id, Schema>,
+) => EntityTransaction<Schema>;
+
+/**
  * Identity, state, version, and lifecycle of one server-side Entity.
  *
  * Keeps the Entity ID, state schema, state, Spine Version, and lifecycle flags.
@@ -402,7 +419,7 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
     this.#id = options.id;
     this.#schema = options.schema;
     this.#metadata = describeEntityMetadata(options.schema);
-    this.#state = EntitySnapshots.clone(options.schema, options.state);
+    this.#state = clone(options.schema, options.state);
     this.#version = clone(VersionSchema, options.version ?? create(VersionSchema));
     this.#lifecycle = {
       archived: options.lifecycle?.archived ?? false,
@@ -413,10 +430,16 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
   /**
    * Gets the stable entity identifier.
    *
-   * @returns The domain identifier supplied during construction.
+   * A handler may assign this ID to a mutable state field. Editing that
+   * field must leave the route used for storage and publication intact.
+   *
+   * @returns The identifier, copied when it is a Protobuf message.
    */
   get id(): Id {
-    return this.#id;
+    const id = this.#id;
+    if (!isMessage(id)) return id;
+    const field = this.#metadata.idField.descriptor;
+    return field.fieldKind === "message" ? (clone(field.message, id) as typeof id) : id;
   }
 
   /**
@@ -443,7 +466,7 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
    * @returns A cloned state snapshot.
    */
   get state(): MessageShape<Schema> {
-    return EntitySnapshots.clone(this.#schema, this.#state);
+    return clone(this.#schema, this.#state);
   }
 
   /**
@@ -503,13 +526,26 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
     return this.#lifecycleFlagsChanged;
   }
 
+  static {
+    // EntityTransaction already copies its inputs. Reading the public getters
+    // here would copy both the state and the Version a second time.
+    beginDraft = (entity) =>
+      new EntityTransaction({
+        schema: entity.#schema,
+        entityId: entity.#id,
+        previous: entity.#state,
+        version: { previous: entity.#version, draft: entity.#version },
+        lifecycle: entity.#lifecycle,
+      });
+  }
+
   /**
    * Replaces stored state when framework transaction code accepts a draft.
    *
    * @param state Next entity state snapshot.
    */
   protected replaceState(state: MessageShape<Schema>): void {
-    this.#state = EntitySnapshots.clone(this.#schema, state);
+    this.#state = clone(this.#schema, state);
   }
 
   /**
@@ -843,16 +879,7 @@ export abstract class TransactionalEntity<
       throw new TransactionalEntityScopeError("duplicate", "startTransaction");
     }
 
-    const previousVersion = this.version;
-    this.#transaction = new EntityTransaction({
-      schema: this.schema,
-      previous: this.state,
-      version: {
-        previous: previousVersion,
-        draft: clone(VersionSchema, previousVersion),
-      },
-      lifecycle: this.lifecycle,
-    });
+    this.#transaction = beginDraft(this);
   }
 
   /**
@@ -956,22 +983,23 @@ export abstract class TransactionalEntity<
     const result = transaction.commit(producedEvents);
 
     if (result.status === "accepted") {
-      if (
+      // An emitted Event advances the Version even if the state did not change.
+      // Only that case bypasses the state comparison in EntityTransaction.
+      this.#stateChanged ||=
         result.previous === undefined ||
-        !EntitySnapshots.equal(this.schema, result.previous, result.next)
-      ) {
-        this.#stateChanged = true;
-      }
+        (producedEvents
+          ? !equals(this.schema, result.previous, result.next)
+          : result.version.previous.number !== result.version.committed.number);
       this.replaceState(result.next);
       this.replaceVersion(result.version.committed);
       this.replaceLifecycleFlags(result.lifecycle);
       this.#transaction = undefined;
       rejectedCommits.delete(this);
     } else {
-      rejectedCommits.set(this, EntityCommits.clone(result) as RejectedCommitSnapshot);
+      rejectedCommits.set(this, EntityCommits.clone(result));
     }
 
-    return EntityCommits.clone(result);
+    return result;
   }
 
   /**
@@ -1104,9 +1132,7 @@ export const transactionalEntityAccess: TransactionalEntityAccess = Object.freez
     entity: object,
   ): EntityTransactionRejectedCommit<DescriptorMessageSchema> | undefined {
     const rejected = rejectedCommits.get(entity);
-    return rejected === undefined
-      ? undefined
-      : (EntityCommits.clone(rejected) as EntityTransactionRejectedCommit<DescriptorMessageSchema>);
+    return rejected === undefined ? undefined : EntityCommits.clone(rejected);
   },
 });
 
@@ -1155,7 +1181,7 @@ const TransactionAccess = Object.freeze({
  */
 export abstract class Aggregate<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & AggregateState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1220,7 +1246,7 @@ export abstract class Aggregate<
  */
 export abstract class Projection<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & ProjectionState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1252,7 +1278,7 @@ export abstract class Projection<
  */
 export abstract class ProcessManager<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & ProcessManagerState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1339,10 +1365,10 @@ export abstract class ProcessManager<
  * @typeParam Id Domain identifier type.
  * @typeParam Schema Generated schema describing the Agent state.
  */
-export abstract class Agent<Id, Schema extends DescriptorMessageSchema> extends TransactionalEntity<
+export abstract class Agent<
   Id,
-  Schema
-> {
+  Schema extends DescriptorMessageSchema & AgentState<Id>,
+> extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
   /**
@@ -1489,99 +1515,32 @@ const EntityFamilies = Object.freeze({
 });
 
 /**
- * Creates entity-state snapshots and compares state bytes.
- */
-const EntitySnapshots = Object.freeze({
-  /**
-   * Copies state through its schema, discarding unknown wire fields.
-   *
-   * @typeParam Schema Generated schema describing the state.
-   * @param schema Schema used for encoding and decoding.
-   * @param state State snapshot to copy.
-   * @returns An independent state message containing known fields.
-   */
-  clone<Schema extends DescriptorMessageSchema>(
-    schema: Schema,
-    state: MessageShape<Schema>,
-  ): MessageShape<Schema> {
-    return fromBinary(schema, toBinary(schema, state, { writeUnknownFields: false }));
-  },
-
-  /**
-   * Compares the encoded known fields of two state snapshots.
-   *
-   * @typeParam Schema Generated schema shared by both snapshots.
-   * @param schema Schema used to encode the states.
-   * @param previous State before handling.
-   * @param next State after handling.
-   * @returns True when their encoded known fields are identical.
-   */
-  equal<Schema extends DescriptorMessageSchema>(
-    schema: Schema,
-    previous: MessageShape<Schema>,
-    next: MessageShape<Schema>,
-  ): boolean {
-    const previousBinary = toBinary(schema, previous, { writeUnknownFields: false });
-    const nextBinary = toBinary(schema, next, { writeUnknownFields: false });
-    return (
-      previousBinary.byteLength === nextBinary.byteLength &&
-      previousBinary.every((byte, index) => byte === nextBinary[index])
-    );
-  },
-});
-
-/**
- * Copies transaction version, lifecycle, and validation snapshots.
+ * Retains a validation error independently of the result returned to the handler.
  */
 const EntityCommits = Object.freeze({
   /**
-   * Copies version, lifecycle, and validation messages in a transaction result.
+   * Copies the rejected version, lifecycle flags and validation error.
    *
    * @typeParam Schema Generated schema describing the transaction's state.
-   * @param result Accepted or rejected transaction result.
-   * @returns A result with independent version and validation metadata.
+   * @param result Rejected transaction result.
+   * @returns An independent copy of the result metadata.
    */
   clone<Schema extends DescriptorMessageSchema>(
-    result: EntityTransactionCommitResult<Schema>,
-  ): EntityTransactionCommitResult<Schema> {
-    if (result.status === "accepted") {
-      return {
-        ...result,
-        version: {
-          previous: clone(VersionSchema, result.version.previous),
-          committed: clone(VersionSchema, result.version.committed),
-        },
-        lifecycle: { archived: result.lifecycle.archived, deleted: result.lifecycle.deleted },
-        validation: this.validation(result.validation) as typeof result.validation,
-      };
-    }
-
+    result: EntityTransactionRejectedCommit<Schema>,
+  ): EntityTransactionRejectedCommit<Schema> {
+    const error = clone(ValidationErrorSchema, result.validation.error);
     return {
       ...result,
       version: {
         previous: clone(VersionSchema, result.version.previous),
         draft: clone(VersionSchema, result.version.draft),
       },
-      lifecycle: { archived: result.lifecycle.archived, deleted: result.lifecycle.deleted },
-      validation: this.validation(result.validation) as typeof result.validation,
-    };
-  },
-
-  /**
-   * Copies validation errors without exposing the stored violation messages.
-   *
-   * @param validation State-transition validation result.
-   * @returns An independent valid result or cloned validation error.
-   */
-  validation(validation: StateTransitionResult): StateTransitionResult {
-    if (validation.valid) {
-      return { valid: true, violations: [], error: undefined };
-    }
-    const error = clone(ValidationErrorSchema, validation.error);
-    return {
-      valid: false,
-      violations: error.constraintViolation as [ConstraintViolation, ...ConstraintViolation[]],
-      error,
+      lifecycle: { ...result.lifecycle },
+      validation: {
+        valid: false,
+        violations: error.constraintViolation as [ConstraintViolation, ...ConstraintViolation[]],
+        error,
+      },
     };
   },
 });

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,16 +12,9 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { Validate } from "@spine-event-engine/core";
-import {
-  AgentIdSchema,
-  AiModelKind,
-  ModelPreferenceSchema,
-  type AgentId,
-  type ModelCall,
-  type ModelPreference,
-} from "@spine-event-engine/proto/agent";
+import { clone, type Message } from "@bufbuild/protobuf";
+import { Validate } from "@spine-event-engine/validation";
+import { AiModelKind, type AgentId } from "@spine-event-engine/proto/agent";
 import {
   ActiveAgentRecordSchema,
   type ActiveAgentRecord as ProtoActiveAgentRecord,
@@ -68,32 +61,19 @@ interface AgentAttributesAccess {
   text(agent: AgentId): string;
 
   /**
+   * Checks a decoded or prepared record without copying it.
+   *
+   * @param record A decoded or prepared record.
+   * @returns The same record after successful validation.
+   */
+  checked(record: ActiveAgentRecord): ActiveAgentRecord;
+
+  /**
    * Validates and detaches a complete attributes image.
    * @param record Complete stored or prepared image.
    * @returns Independent validated attributes.
    */
   copy(record: ActiveAgentRecord): ActiveAgentRecord;
-
-  /**
-   * Compares complete attributes images, including absence and unknown fields.
-   * @param left First image.
-   * @param right Second image.
-   * @returns Whether the images encode identically.
-   */
-  same(left: ActiveAgentRecord | undefined, right: ActiveAgentRecord | undefined): boolean;
-
-  /**
-   * Creates a complete attributes image.
-   * @param agent Complete typed Agent identity.
-   * @param preferences Complete model selections.
-   * @param pending Complete pending model calls.
-   * @returns Detached attributes record.
-   */
-  record(
-    agent: AgentId,
-    preferences: readonly ModelPreference[],
-    pending: readonly ModelCall[],
-  ): ActiveAgentRecord;
 
   /**
    * Verifies the body identity against its bounded physical slot.
@@ -104,7 +84,7 @@ interface AgentAttributesAccess {
 }
 
 /**
- * Captures and compares complete framework-maintained Agent attributes.
+ * Validates and captures complete framework-maintained Agent attributes.
  */
 export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   group: new StorageGroup("spine_agent_attributes"),
@@ -149,15 +129,14 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   /**
    * Checks complete attributes, duplicate selections, and duplicate pending calls.
    * @param record Current or proposed attributes.
-   * @returns Independent validated image.
+   * @returns The validated record.
    */
-  copy(record: ActiveAgentRecord): ActiveAgentRecord {
+  checked(record: ActiveAgentRecord): ActiveAgentRecord {
     Validate.check(ActiveAgentRecordSchema, record);
     const agent = record.agent;
     if (agent === undefined) throw new TypeError("Agent attributes require identity.");
     const seenKinds = new Set<AiModelKind>();
     for (const preference of record.modelPreferences) {
-      Validate.check(ModelPreferenceSchema, preference);
       if (
         (preference.kind !== AiModelKind.GENERATION && preference.kind !== AiModelKind.DECISION) ||
         seenKinds.has(preference.kind)
@@ -174,41 +153,17 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
         throw new TypeError("Agent pending model call has a different Agent identity.");
       seenCalls.add(id);
     }
-    return clone(ActiveAgentRecordSchema, record);
+    return record;
   },
 
   /**
-   * Compares complete binary images so unknown fields participate in conflicts.
-   * @param left First image.
-   * @param right Second image.
-   * @returns Whether both images are equal, including absence.
+   * Checks and copies a record before asynchronous writes or shared memory reads.
+   *
+   * @param record Stored or prepared record.
+   * @returns An independent validated copy.
    */
-  same(left: ActiveAgentRecord | undefined, right: ActiveAgentRecord | undefined): boolean {
-    if (left === undefined || right === undefined) return left === right;
-    const a = toBinary(ActiveAgentRecordSchema, left);
-    const b = toBinary(ActiveAgentRecordSchema, right);
-    return a.length === b.length && a.every((byte, index) => byte === b[index]);
-  },
-
-  /**
-   * Creates a validated complete attributes image.
-   * @param agent Typed Agent identity.
-   * @param preferences Complete next model selections.
-   * @param pending Complete next pending calls.
-   * @returns Detached record.
-   */
-  record(
-    agent: AgentId,
-    preferences: readonly ModelPreference[],
-    pending: readonly ModelCall[],
-  ): ActiveAgentRecord {
-    return this.copy(
-      create(ActiveAgentRecordSchema, {
-        agent: clone(AgentIdSchema, agent),
-        modelPreferences: [...preferences],
-        pendingModelCalls: [...pending],
-      }),
-    );
+  copy(record: ActiveAgentRecord): ActiveAgentRecord {
+    return clone(ActiveAgentRecordSchema, this.checked(record));
   },
 
   /**

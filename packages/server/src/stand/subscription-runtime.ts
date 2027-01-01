@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -30,10 +30,10 @@ import {
   type SubscriptionUpdate,
 } from "@spine-event-engine/proto/client";
 
-import { eventBusAccess, type EventBus } from "../bus/event-bus.js";
+import { type EventSubscription } from "../bus/event-bus.js";
 import { emitServerWarning } from "../server/server-log.js";
-import { SubscriptionObservers } from "./subscription-observer.js";
-import { standAccess, type Stand, type StandSubscription } from "./stand.js";
+
+import { standAccess, type Stand } from "./stand.js";
 import type { StandSubscriptionEntry, StandSubscriptionRegistry } from "./subscription-registry.js";
 
 /**
@@ -41,7 +41,7 @@ import type { StandSubscriptionEntry, StandSubscriptionRegistry } from "./subscr
  */
 interface LocalSubscriptionAttachment {
   readonly entry: StandSubscriptionEntry;
-  readonly subscription: StandSubscription;
+  readonly subscription: EventSubscription;
 }
 
 const subscriptionRuntimeLoggers = new WeakMap<SubscriptionRuntime, ILogLayer>();
@@ -93,12 +93,6 @@ interface SubscriptionRuntimeAccess {
 export class SubscriptionRuntime {
   readonly #domainStand: Stand;
 
-  readonly #systemStand: Stand;
-
-  readonly #domainEventBus: EventBus;
-
-  readonly #systemEventBus: EventBus;
-
   readonly #registry: StandSubscriptionRegistry;
 
   readonly #consumers = new Map<string, Set<RuntimeConsumer>>();
@@ -129,25 +123,16 @@ export class SubscriptionRuntime {
    * Creates an unstarted runtime for a paired domain and System Stand.
    *
    * @param domainStand Supplies authoritative domain state metadata.
-   * @param systemStand Retained as the paired state-observer owner boundary.
-   * @param domainEventBus Delivers domain-event subscription targets.
-   * @param systemEventBus Delivers Entity state and lifecycle subscription targets.
    * @param registry Stores canonical subscription definitions in the domain namespace.
    * @param tenantIndex Shared registration index for withdrawal checks.
    */
   constructor(
     domainStand: Stand,
-    systemStand: Stand,
-    domainEventBus: EventBus,
-    systemEventBus: EventBus,
     registry: StandSubscriptionRegistry,
     tenantIndex: TenantIndexSetting = SINGLE_TENANT,
   ) {
     subscriptionRuntimes.add(this);
     this.#domainStand = domainStand;
-    this.#systemStand = systemStand;
-    this.#domainEventBus = domainEventBus;
-    this.#systemEventBus = systemEventBus;
     this.#registry = registry;
     this.#tenantIndex = tenantIndex;
     if (tenantIndex !== SINGLE_TENANT)
@@ -210,7 +195,7 @@ export class SubscriptionRuntime {
     onUpdate: (update: SubscriptionUpdate) => void,
     onInvalidated?: () => void,
     expected?: StandSubscriptionEntry,
-  ): Promise<StandSubscription> {
+  ): Promise<EventSubscription> {
     if (this.#closing) return Promise.reject(new Error("Subscription runtime is closing."));
     const consumer: RuntimeConsumer = {
       onUpdate,
@@ -297,7 +282,6 @@ export class SubscriptionRuntime {
    */
   async #withdrawTenant(id: TenantId): Promise<void> {
     const removed = new Set([String(TenantBoundary.from(id).key)]);
-    this.#cancelTenantObservers(standAccess.captureTenantObservers(this.#domainStand), removed);
     const entries = await this.#registry.snapshot();
     await this.#removeTenantEntries(entries, removed);
     await this.reconcile();
@@ -333,14 +317,11 @@ export class SubscriptionRuntime {
    */
   async #reconcileTenants(entries: readonly StandSubscriptionEntry[]): Promise<void> {
     if (this.#tenantIndex === SINGLE_TENANT || this.#closing) return;
-    const observers = standAccess.captureTenantObservers(this.#domainStand);
     const ids = new Map<string, TenantId>();
     for (const entry of entries) {
       const id = entry.subscription.topic?.context?.tenantId;
       if (id !== undefined) ids.set(String(TenantBoundary.from(id).key), id);
     }
-    for (const observer of observers)
-      ids.set(String(TenantBoundary.from(observer.tenantId).key), observer.tenantId);
     if (ids.size === 0) return;
     const present = new Set(
       (await this.#tenantIndex.registeredAmong([...ids.values()])).map((id) =>
@@ -349,19 +330,7 @@ export class SubscriptionRuntime {
     );
     const removed = new Set([...ids.keys()].filter((key) => !present.has(key)));
     if (removed.size === 0) return;
-    this.#cancelTenantObservers(observers, removed);
     await this.#removeTenantEntries(entries, removed);
-  }
-
-  /**
-   * Cancels only direct observers captured before membership was checked.
-   */
-  #cancelTenantObservers(
-    observers: ReturnType<typeof standAccess.captureTenantObservers>,
-    removed: ReadonlySet<string>,
-  ): void {
-    for (const observer of observers)
-      if (removed.has(String(TenantBoundary.from(observer.tenantId).key))) observer.cancel();
   }
 
   /**
@@ -543,7 +512,7 @@ export class SubscriptionRuntime {
   /**
    * Creates a cancellable handle for one attached subscription consumer.
    */
-  #consumerHandle(id: string, consumer: RuntimeConsumer): StandSubscription {
+  #consumerHandle(id: string, consumer: RuntimeConsumer): EventSubscription {
     let closed = false;
 
     /**
@@ -571,7 +540,7 @@ export class SubscriptionRuntime {
    * @param consumer Newly attached native reader.
    * @returns Handle for the reader, closed if its entry changed.
    */
-  async #verifyConsumer(id: string, consumer: RuntimeConsumer): Promise<StandSubscription> {
+  async #verifyConsumer(id: string, consumer: RuntimeConsumer): Promise<EventSubscription> {
     const current = await this.#registry.get(create(SubscriptionIdSchema, { value: id }));
     if (
       this.#consumers.get(id)?.has(consumer) === true &&
@@ -619,10 +588,10 @@ export class SubscriptionRuntime {
     const attached = this.#attachments.get(id);
     if (attached !== undefined && sameEntry(attached.entry, current)) return;
     if (attached !== undefined) this.#retireAttached(id, current);
-    const subscriptions: StandSubscription[] = [];
+    const subscriptions: EventSubscription[] = [];
     try {
-      for (const [index, target] of (current.subscription.topic?.target ?? []).entries()) {
-        const subscription = this.#observeTarget(id, current.subscription, target.type, index);
+      for (const index of (current.subscription.topic?.target ?? []).keys()) {
+        const subscription = this.#observeTarget(id, current.subscription, index);
         if (subscription !== undefined) subscriptions.push(subscription);
       }
     } catch (error) {
@@ -640,32 +609,17 @@ export class SubscriptionRuntime {
    * Attaches one target to its local Event or state bus.
    * @param id Canonical subscription ID.
    * @param subscription Canonical definition.
-   * @param typeName Target type name.
    * @param index Target index in the Topic.
    * @returns Local observer when this target can be attached.
    */
   #observeTarget(
     id: string,
     subscription: Subscription,
-    typeName: string,
     index: number,
-  ): StandSubscription | undefined {
-    const state = standAccess.observedState(this.#domainStand, typeName);
-    const onUpdate = (update: SubscriptionUpdate) => {
+  ): EventSubscription | undefined {
+    return standAccess.observe(this.#domainStand, subscription, index, (update) => {
       this.#notify(id, update);
-    };
-    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeName) === undefined)
-      return undefined;
-    return state === undefined
-      ? SubscriptionObservers.observeEvent(subscription, this.#domainEventBus, onUpdate, index)
-      : standAccess.observeState(
-          this.#systemStand,
-          subscription,
-          state,
-          this.#systemEventBus,
-          onUpdate,
-          index,
-        );
+    });
   }
 
   /**
@@ -673,7 +627,7 @@ export class SubscriptionRuntime {
    * @param subscriptions Target observers attached in Topic order.
    * @returns A handle that detaches every observer.
    */
-  static #group(subscriptions: readonly StandSubscription[]): StandSubscription {
+  static #group(subscriptions: readonly EventSubscription[]): EventSubscription {
     return {
       get closed() {
         return subscriptions.every((subscription) => subscription.closed);
@@ -692,7 +646,7 @@ export class SubscriptionRuntime {
    * @param subscriptions Observers to detach.
    * @returns Detach failures in observer order.
    */
-  static #detachAll(subscriptions: readonly StandSubscription[]): unknown[] {
+  static #detachAll(subscriptions: readonly EventSubscription[]): unknown[] {
     const failures: unknown[] = [];
     for (const subscription of subscriptions) {
       try {

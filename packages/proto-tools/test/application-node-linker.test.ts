@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -488,4 +488,43 @@ it("keeps live named exports from a nested native ESM package", async () => {
 
   await link(root);
   expect(output(root)).toBe("7:1:5");
+});
+
+it("keeps renamed and namespace re-exports from a nested native package", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-linked-named-exports-"));
+  roots.push(root);
+  packageAt(root, "example-app", { outer: "1.0.0" }, "module");
+  const outer = join(root, "node_modules/outer");
+  packageAt(outer, "outer", { nested: "1.0.0", "@spine-event-engine/core": "1.0.0" }, "module");
+  writeFileSync(
+    join(outer, "index.js"),
+    'import core from "@spine-event-engine/core"; ' +
+      'export { answer as renamed } from "nested"; ' +
+      'export * as native from "nested"; export const marker = core;\n',
+  );
+  const core = join(outer, "node_modules/@spine-event-engine/core");
+  packageAt(core, "@spine-event-engine/core");
+  writeFileSync(
+    join(core, "package.json"),
+    JSON.stringify({
+      name: "@spine-event-engine/core",
+      version: "1.0.0",
+      main: "index.cjs",
+      imports: { "#spine-application-proto": "./absent.js" },
+    }),
+  );
+  writeFileSync(
+    join(core, "index.cjs"),
+    'module.exports = require("#spine-application-proto").files[0];\n',
+  );
+  const nested = join(outer, "node_modules/nested");
+  packageAt(nested, "nested", {}, "module");
+  writeFileSync(join(nested, "index.js"), "export const answer = 11;\n");
+  writeFileSync(
+    join(root, "main.ts"),
+    'import { marker, renamed, native } from "outer"; console.log(`${marker}:${renamed}:${native.answer}`);\n',
+  );
+
+  await link(root);
+  expect(output(root)).toBe("7:11:11");
 });

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -20,8 +20,8 @@ import { BlackBox } from "@spine-event-engine/testing";
 import { CreateProjectSchema } from "../generated/spine/server/testing/project_commands_pb.js";
 import { ProjectCreatedSchema } from "../generated/spine/server/testing/project_events_pb.js";
 import {
-  PlanningStateSchema,
-  StaffingStateSchema,
+  PlanningSchema,
+  StaffingSchema,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflow, projectWorkflowIds } from "../test-fixtures/project-workflow.js";
 
@@ -90,19 +90,19 @@ describe("Project process fixture", () => {
         const states = await Promise.all([
           context
             .stand()
-            .queryVersioned(PlanningStateSchema, { ids: [first.planning] })
+            .queryVersioned(PlanningSchema, { ids: [first.planning] })
             .then((rows) => rows[0]?.state),
           context
             .stand()
-            .queryVersioned(PlanningStateSchema, { ids: [second.planning] })
+            .queryVersioned(PlanningSchema, { ids: [second.planning] })
             .then((rows) => rows[0]?.state),
           context
             .stand()
-            .queryVersioned(StaffingStateSchema, { ids: [first.staffing] })
+            .queryVersioned(StaffingSchema, { ids: [first.staffing] })
             .then((rows) => rows[0]?.state),
           context
             .stand()
-            .queryVersioned(StaffingStateSchema, { ids: [second.staffing] })
+            .queryVersioned(StaffingSchema, { ids: [second.staffing] })
             .then((rows) => rows[0]?.state),
         ]);
         expect(states.every((state) => state !== undefined)).toBe(true);

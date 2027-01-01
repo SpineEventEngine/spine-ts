@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,8 @@
  */
 
 import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import { EventContextSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
@@ -109,7 +110,7 @@ describe("Agent history provider layout", () => {
     ).toThrow();
   });
 
-  it("retains unknown entry and supplied identity fields while detaching input", () => {
+  it("preserves unknown fields and reuses an entry with its supplied identity", () => {
     const agent = scope.agent("ticket");
     const unknown = Uint8Array.of(0xa0, 0x06, 0x01);
     const supplied = fromBinary(
@@ -123,7 +124,7 @@ describe("Agent history provider layout", () => {
       Uint8Array.of(...toBinary(AgentHistoryEntrySchema, original), ...unknown),
     );
     const stored = AgentHistoryRecords.capture(agent, entry);
-    expect(stored).not.toBe(entry);
+    expect(stored).toBe(entry);
     expect(toBinary(AgentHistoryEntrySchema, stored)).toEqual(
       toBinary(AgentHistoryEntrySchema, entry),
     );

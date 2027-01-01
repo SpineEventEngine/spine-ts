@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -158,6 +158,35 @@ it("reports a real Buf diagnostic for invalid authored application Proto", () =>
     ApplicationCatalog.generate(root);
   }).toThrow(/application Proto generation failed:.*broken\.proto/su);
   expect(existsSync(join(root, "generated/example/broken_pb.ts"))).toBe(false);
+});
+
+it("checks a Command's first field during real single-plugin schema compilation", () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-local-command-id-"));
+  roots.push(root);
+  packageAt(root, "@example/app");
+  const command = (type: string) =>
+    [
+      'syntax = "proto3";',
+      "package example;",
+      "// Starts a task.",
+      "message StartTask {",
+      "  // The task identifier.",
+      `  ${type} task_id = 1;`,
+      "}",
+      "",
+    ].join("\n");
+  protoAt(root, "tasks/commands.proto", command("bool"));
+
+  expect(() => {
+    ApplicationCatalog.generate(root);
+  }).toThrow("example.StartTask.task_id: invalid ID type");
+  expect(existsSync(join(root, "generated/tasks/commands_pb.ts"))).toBe(false);
+
+  protoAt(root, "tasks/commands.proto", command("string"));
+  ApplicationCatalog.generate(root);
+  const output = readFileSync(join(root, "generated/tasks/commands_pb.ts"), "utf8");
+  expect(output).toContain("export const StartTaskSchema: GenMessage<StartTask>");
+  expect(output).toContain("Source Proto: tasks/commands.proto");
 });
 
 it("reports a published model whose declared generated schema is missing", () => {

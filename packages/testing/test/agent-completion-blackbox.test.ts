@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,7 +16,7 @@ import { clone, create } from "@bufbuild/protobuf";
 import { Client } from "@spine-event-engine/client-node";
 import { AiModel, AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { backendDefinition, createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import { AiModelKind, ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
@@ -36,7 +36,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AiTestBackend } from "../src/index.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
 } from "../test-fixtures/generated/support_agent_states_pb.js";
 import {
@@ -70,7 +70,7 @@ const model = AiModel.define({
   },
 });
 
-class CompletionAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class CompletionAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   async draft(command: DraftSupportReply) {
     if (!command.agent) throw new Error("Support Command requires an Agent ID.");
     const result = await this.ai.invoke(model, {
@@ -117,14 +117,14 @@ class SelfReactingCompletionAgent extends CompletionAgent {
 function repository(entityType: typeof CompletionAgent = CompletionAgent, selfReact = false) {
   return new Repository({
     entityType,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     ai: { models: [model] },
     handlers: new HandlerRegistryIngestor().ingest({
       receivers: [
         {
           receiverKind: "entity",
           receiverType: entityType,
-          stateSchema: SupportReplyAgentStateSchema,
+          stateSchema: SupportReplyDraftSchema,
           handlers: [
             {
               kind: "command-assignment",
@@ -147,7 +147,7 @@ function repository(entityType: typeof CompletionAgent = CompletionAgent, selfRe
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<CompletionAgent, typeof SupportReplyAgentStateSchema>,
+    })[0] as EntityHandlersMetadata<CompletionAgent, typeof SupportReplyDraftSchema>,
     events: [SupportReplyProposedSchema],
   });
 }

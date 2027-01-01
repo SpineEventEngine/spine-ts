@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,7 @@
 
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import {
   ActorContextSchema,
   type CommandContext,
@@ -60,7 +60,7 @@ import {
 } from "../../test-fixtures/native-subscription-fixtures.js";
 // prettier-ignore
 import {
-  NativeSubscribedProjectStateSchema as NativeProjectStateSchema,
+  NativeSubscribedProjectSchema as NativeProjectStateSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   type AssignReviewTask,

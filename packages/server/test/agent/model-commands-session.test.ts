@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiModel, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import { InternetDomainSchema, TenantIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   AgentIdSchema,
@@ -28,7 +29,7 @@ import { describe, expect, it } from "vitest";
 import { ModelCommandBindings, ModelCommandSession } from "../../src/agent/model-commands.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
   ProposedSupportReplySchema,
@@ -95,7 +96,7 @@ function session(selected = true, pending: readonly ModelCall[] = []) {
       ? new Map([[AiModelKind.GENERATION, { kind: AiModelKind.GENERATION, model }]])
       : new Map(),
     agent: create(AgentIdSchema, {
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     }),
     replyContext: "SupportSession",
@@ -151,7 +152,7 @@ describe("Agent model Command construction", () => {
         ],
       ]),
       agent: create(AgentIdSchema, {
-        stateTypeName: SupportReplyAgentStateSchema.typeName,
+        stateTypeName: SupportReplyDraftSchema.typeName,
         entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
       }),
       replyContext: "SupportDecision",
@@ -187,7 +188,7 @@ describe("Agent model Command construction", () => {
     if (request.model.name === undefined) throw new Error("Decision deployment name is absent.");
     request.model.name.value = "foreign-model";
     const next = commands.create(decision, { conversation, input });
-    expect(next.call?.agent?.stateTypeName).toBe(SupportReplyAgentStateSchema.typeName);
+    expect(next.call?.agent?.stateTypeName).toBe(SupportReplyDraftSchema.typeName);
     expect(next.call?.tenant).toEqual(tenant);
     expect(next.call?.agentVersion).toEqual(version);
     expect(next.model).toEqual(ModelRef.of("support-router", "v2"));

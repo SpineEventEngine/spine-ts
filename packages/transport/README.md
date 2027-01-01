@@ -12,7 +12,7 @@ Spine Protobuf contracts before integrating it. Start with the package
 ## Install
 
 ```sh
-pnpm add @spine-event-engine/transport@snapshot
+pnpm add @spine-event-engine/transport@snapshot @spine-event-engine/base@snapshot @spine-event-engine/proto@snapshot @bufbuild/protobuf
 ```
 
 The `snapshot` tag is intentionally experimental and can change before a
@@ -30,7 +30,7 @@ for this publication. The local transport delivers the frame in memory.
 ```ts
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,

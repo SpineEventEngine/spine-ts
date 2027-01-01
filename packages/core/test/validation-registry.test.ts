@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -35,7 +35,8 @@ import {
   ProjectAnyEnvelopeSchema,
   ProjectTier,
 } from "../test-fixtures/generated/project_types_pb.js";
-import { AnyPacker, Validate } from "../src/index.js";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 
 describe("shared validation with application types", () => {
   it("validates frozen nested messages and annotated Any without changing the source", () => {
@@ -129,12 +130,12 @@ describe("shared validation with application types", () => {
 
     expect(result.valid).toBe(false);
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
-      ["project_id", "1"],
-      ["tags", "team"],
+      ["project_id"],
+      ["tags"],
     ]);
   });
 
-  it("keeps repeated, map, nested, and oneof locations for application payloads", () => {
+  it("keeps list, map, nested, and oneof field paths for application payloads", () => {
     const invalid = AnyPacker.pack(ProjectCriteriaSchema, create(ProjectCriteriaSchema, {}));
     const query = create(FindProjectsSchema, {
       projectId: ["p1"],
@@ -148,8 +149,8 @@ describe("shared validation with application types", () => {
     const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
-      ["alternatives", "0", "keyword"],
-      ["named_criteria", "primary", "keyword"],
+      ["alternatives", "keyword"],
+      ["named_criteria", "keyword"],
       ["group", "criteria", "keyword"],
       ["advanced_criteria", "keyword"],
     ]);
@@ -279,12 +280,12 @@ describe("shared validation with application types", () => {
     const result = Validate.message(ProjectBatchSchema, batch);
 
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
-      ["fingerprints", "0"],
-      ["tiers", "0"],
-      ["labels", "0"],
-      ["assets", "missing"],
-      ["ranks", "missing"],
-      ["metadata", "missing"],
+      ["fingerprints"],
+      ["tiers"],
+      ["labels"],
+      ["assets"],
+      ["ranks"],
+      ["metadata"],
     ]);
     expect(
       Validate.message(
@@ -316,7 +317,7 @@ describe("shared validation with application types", () => {
     });
 
     expect(Validate.message(ProjectBatchSchema, batch).violations[0]?.fieldPath?.fieldName).toEqual(
-      ["labels", "0"],
+      ["labels"],
     );
   });
 
@@ -336,10 +337,7 @@ describe("shared validation with application types", () => {
       Validate.message(ProjectBatchSchema, batch).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
-    ).toEqual([
-      ["counts", "1"],
-      ["flags", "1"],
-    ]);
+    ).toEqual([["counts"], ["flags"]]);
   });
 
   it("keeps missing annotated Any list and map members as constraint violations", () => {
@@ -352,13 +350,10 @@ describe("shared validation with application types", () => {
       Validate.message(ProjectCriteriaSetSchema, criteria).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
-    ).toEqual([
-      ["alternatives", "0"],
-      ["named_criteria", "primary"],
-    ]);
+    ).toEqual([["alternatives"], ["named_criteria"]]);
   });
 
-  it("reports a sparse required numeric list index as an input violation", () => {
+  it("reports a sparse required numeric list as an input violation", () => {
     const batch = create(ProjectBatchSchema, {
       fingerprints: [new Uint8Array([1])],
       tiers: [ProjectTier.BASIC],
@@ -374,10 +369,10 @@ describe("shared validation with application types", () => {
       Validate.message(ProjectBatchSchema, batch).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
-    ).toEqual([["counts", "0"]]);
+    ).toEqual([["counts"]]);
   });
 
-  it("reports a sparse required annotated Any list index as an input violation", () => {
+  it("reports a sparse required annotated Any list as an input violation", () => {
     const criteria = create(ProjectCriteriaSetSchema, {
       alternatives: Array(1) as never[],
       namedCriteria: {
@@ -394,7 +389,7 @@ describe("shared validation with application types", () => {
       Validate.message(ProjectCriteriaSetSchema, criteria).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
-    ).toEqual([["alternatives", "0"]]);
+    ).toEqual([["alternatives"]]);
   });
 
   it("reports one root-relative required member under nested application Any", () => {
@@ -412,7 +407,7 @@ describe("shared validation with application types", () => {
     const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
-      ["criteria", "detail", "term", "0"],
+      ["criteria", "detail", "term"],
     ]);
     expect(result.violations[0]?.typeName).toBe(FindProjectsSchema.typeName);
   });

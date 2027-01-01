@@ -1,0 +1,244 @@
+/*
+ * Copyright 2027, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+/*
+ * Copyright 2026, TeamDev. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Redistribution and use in source and/or binary forms, with or without
+ * modification, must retain the above copyright notice and the following
+ * disclaimer.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+syntax = "proto3";
+
+package spine.validation.testing.goes_suite;
+
+// Fixtures for `(goes)` dependencies between companion fields.
+
+import "spine/options.proto";
+
+// Requires an event time to be accompanied by an event date.
+message ScheduledEvent {
+  // Requires a name for the scheduled event.
+  string event_name = 1 [(required) = true];
+
+  // Supplies the event date required by a provided time.
+  string date = 2;
+
+  // Supplies an event time only when a date is present.
+  string time = 3 [(goes).with = "date"];
+}
+
+// Verifies a custom error message for an unmet shipping dependency.
+message ShippingDetails {
+  // Supplies the shipping destination.
+  string address = 1;
+
+  // Allows tracking details only when an address is present.
+  string tracking_number = 2 [
+    (goes).with = "address",
+    (goes).error_msg = "Tracking number requires a shipping address: {value}."
+  ];
+}
+
+// Requires text and highlight colors to be supplied together.
+message ColorSettings {
+  // Allows text color only with a highlight color.
+  string text_color = 1 [(goes).with = "highlight_color"];
+
+  // Allows highlight color only with a text color.
+  string highlight_color = 2 [(goes).with = "text_color"];
+}
+
+// Exercises a chain of dependencies in card payment data.
+message PaymentInfo {
+  // Names the cardholder.
+  string cardholder_name = 1;
+
+  // Allows a card number only when the cardholder is present.
+  string card_number = 2 [(goes).with = "cardholder_name"];
+
+  // Allows a CVV only when a card number is present.
+  string cvv = 3 [(goes).with = "card_number"];
+
+  // Stores the card expiration month without a dependency.
+  int32 expiry_month = 4;
+}
+
+// Provides independent field types for companion-target configuration tests.
+message ProfileSettings {
+  // Supplies the profile username target.
+  string username = 1;
+
+  // Supplies the numeric display identifier target.
+  int32 display_id = 2;
+
+  // Supplies the boolean verification target.
+  bool is_verified = 3;
+
+  // Supplies the floating-point rating target.
+  double rating = 4;
+}
+
+// Deliberately points `(goes)` from an int32 field to a string companion.
+message InvalidGoesTarget {
+  // Is the string companion used by the invalid target-type fixture.
+  string username = 1;
+
+  // Is the incompatible int32 field carrying the `(goes)` option.
+  int32 display_id = 2 [(goes).with = "username"];
+}
+
+// Deliberately references a missing `(goes)` companion field.
+message InvalidGoesUnknownCompanion {
+  // Is the field whose `(goes)` option names the absent companion.
+  string value = 1 [(goes).with = "missing"];
+}
+
+// Deliberately uses a numeric companion for a string `(goes)` field.
+message InvalidGoesNumericCompanion {
+  // Is the string field with the incompatible numeric companion.
+  string value = 1 [(goes).with = "number"];
+
+  // Is the numeric companion that makes the configuration invalid.
+  int32 number = 2;
+}
+
+// Verifies a message-valued field's dependency on a title.
+message DocumentMetadata {
+  // Supplies the document title required by metadata.
+  string title = 1;
+
+  // Supplies creation metadata only when a title is present.
+  Timestamp created_at = 2 [(goes).with = "title"];
+}
+
+// Represents the timestamp payload used by document metadata.
+message Timestamp {
+  // Stores whole seconds since the epoch.
+  int64 seconds = 1;
+
+  // Stores nanoseconds within the current second.
+  int32 nanos = 2;
+}
+
+// Combines account-format validation with a recovery-contact dependency.
+message SecureAccount {
+  // Requires a 3-to-20 character username using letters, numbers, or underscores.
+  string username = 1 [
+    (required) = true,
+    (pattern).regex = "^[a-zA-Z0-9_]{3,20}$"
+  ];
+
+  // Requires a password of at least eight characters.
+  string password = 2 [
+    (required) = true,
+    (pattern).regex = "^.{8,}$"
+  ];
+
+  // Validates the optional recovery email's basic format.
+  string recovery_email = 3 [(pattern).regex = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"];
+
+  // Allows a recovery phone only when a recovery email is present.
+  string recovery_phone = 4 [(goes).with = "recovery_email"];
+}
+
+// Verifies fields without `(goes)` impose no companion requirement.
+message SimpleConfig {
+  // Holds the primary configuration setting.
+  string primary_option = 1;
+
+  // Holds the independent secondary configuration setting.
+  string secondary_option = 2;
+}
+
+// Verifies a string configuration's dependency on an enum selection.
+message FeatureFlags {
+  // Selects the feature level required by custom configuration.
+  FeatureLevel level = 1;
+
+  // Allows custom configuration only when a feature level is selected.
+  string custom_config = 2 [(goes).with = "level"];
+}
+
+// Defines feature levels used by the enum-companion fixture.
+enum FeatureLevel {
+  // Represents an unselected feature level.
+  FEATURE_LEVEL_UNSPECIFIED = 0;
+
+  // Selects the basic feature tier.
+  FEATURE_LEVEL_BASIC = 1;
+
+  // Selects the advanced feature tier.
+  FEATURE_LEVEL_ADVANCED = 2;
+
+  // Selects the premium feature tier.
+  FEATURE_LEVEL_PREMIUM = 3;
+}
+
+// Exercises report fields with chained `(goes)` requirements.
+message ReportGeneration {
+  // Selects the report type required by dependent fields.
+  string report_type = 1;
+
+  // Allows an output format only when a report type is selected.
+  string output_format = 2 [(goes).with = "report_type"];
+
+  // Allows an email recipient only when a report type is selected.
+  string email_recipient = 3 [(goes).with = "report_type"];
+
+  // Allows a schedule only when an output format is selected.
+  string schedule = 4 [(goes).with = "output_format"];
+}
+
+// Verifies optional URL settings with a path-to-base dependency.
+message OptionalSettings {
+  // Supplies the base URL required by a provided path.
+  string base_url = 1;
+
+  // Supplies an independent optional port.
+  int32 port = 2;
+
+  // Allows a path only when a base URL is present.
+  string path = 3 [(goes).with = "base_url"];
+}
+
+// Combines basic numeric constraints with independent configuration fields.
+message AdvancedConfig {
+  // Names the advanced configuration.
+  string config_name = 1;
+
+  // Limits maximum connections to one through 1,000.
+  int32 max_connections = 2 [(range).value = "[1..1000]"];
+
+  // Requires a timeout of at least one tenth of a second.
+  double timeout_seconds = 3 [(min).value = "0.1"];
+}

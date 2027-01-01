@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,15 +14,13 @@
 
 import { serverEnvironmentAccess } from "../server/server-environment.js";
 import { applicationAccess, type Application } from "../server/application.js";
-import type { Agent } from "../entity/entity.js";
 import { boundedContextAccess, type BoundedContext } from "../context/bounded-context.js";
 import type { HistoryPage, HistoryRead } from "@spine-event-engine/ai";
-import { Validate } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/validation";
 import { EventIdSchema, type Command, type Event, type EventId } from "@spine-event-engine/proto";
 import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { TenantId } from "@spine-event-engine/proto";
-import { EventStore } from "@spine-event-engine/storage";
-import { EventStoreGroups } from "@spine-event-engine/storage/provider";
+import { eventStoreRecordSpec, EventStoreGroups } from "@spine-event-engine/storage/provider";
 import type {
   AgentHistoryOrderKey,
   AgentHistoryPage,
@@ -34,7 +32,6 @@ import {
   type Repository,
   type RepositoryEntityId,
   type RepositoryEntityType,
-  type RepositoryStateSchema,
   type RepositoryView,
 } from "../repository/repository.js";
 
@@ -136,12 +133,7 @@ export function readAgentHistoryPage<
 >(
   context: BoundedContext,
   target: (Repository<EntityType> | EntityType) &
-    (EntityType["prototype"] extends Agent<
-      RepositoryEntityId<EntityType>,
-      RepositoryStateSchema<EntityType>
-    >
-      ? unknown
-      : never),
+    (EntityType["prototype"] extends { readonly entityFamily: "agent" } ? unknown : never),
   entityId: NoInfer<RepositoryEntityId<EntityType>>,
   request: HistoryRead,
   tenantId?: TenantId,
@@ -201,22 +193,24 @@ export async function readSystemEvents(
   }
   const system = boundedContextAccess.systemPairing(context).system;
   if (!system.storesEvents) throw new Error("This Bounded Context does not persist System Events.");
-  const store = new EventStore(
-    {
-      name: system.name.value,
-      multitenant: system.multitenant,
-      ...(tenantId === undefined ? {} : { tenantId }),
-    },
-    boundedContextAccess.storageFactory(context),
-    EventStoreGroups.forContext(system.name.value, "system"),
-  );
+  if (system.multitenant && !tenantId) throw new Error("System Event reads require a tenant ID.");
+  const name = system.name.value;
+  const store = boundedContextAccess
+    .storageFactory(context)
+    .createRecordStorage(
+      system.multitenant && tenantId
+        ? { name, multitenant: true, tenantId }
+        : { name, multitenant: false },
+      eventStoreRecordSpec,
+      EventStoreGroups.forContext(system.name.value, "system"),
+    );
   try {
-    const found = new Map((await store.read({ ids })).map((event) => [event.id?.value, event]));
+    const found = new Map((await store.query({ ids })).map((event) => [event.id?.value, event]));
     return ids.flatMap((id) => {
       const event = found.get(id.value);
       return event === undefined ? [] : [event];
     });
   } finally {
-    await store.close();
+    store.close();
   }
 }

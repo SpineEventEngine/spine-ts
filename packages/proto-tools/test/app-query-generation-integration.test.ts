@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -276,7 +276,7 @@ describe("real App Query generation", () => {
       expect(names).toContain(name);
     expect(names.filter((name: string) => name.endsWith("Summary.Query"))).toHaveLength(2);
     const { TypeRegistry } = (await import(
-      pathToFileURL(join(root, "packages/core/dist/index.js")).href
+      pathToFileURL(join(root, "packages/base/dist/index.js")).href
     )) as unknown as {
       readonly TypeRegistry: {
         from(module: unknown): {

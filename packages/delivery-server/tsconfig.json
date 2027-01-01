@@ -9,5 +9,18 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "include": ["src"],
-  "references": [{ "path": "../core" }, { "path": "../proto" }]
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
+    }
+  ]
 }

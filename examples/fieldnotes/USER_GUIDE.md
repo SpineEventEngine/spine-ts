@@ -755,7 +755,7 @@ the example does not start a timer or install a cleanup schedule.
 <!-- docs-snippet-path: examples/fieldnotes/server/src/main.ts -->
 
 ```ts
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import type { FieldnotesHost } from "./fieldnotes-host.js";
 
 /**

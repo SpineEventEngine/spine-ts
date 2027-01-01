@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -113,7 +113,7 @@ export interface AgentHistoryConformanceChecks {
  */
 export const AgentHistoryConformance: AgentHistoryConformanceChecks = Object.freeze({
   /**
-   * Checks all four views, bounded continuations, scopes, and immutable appends.
+   * Checks all four views, bounded continuations, scopes, and replacement by ID.
    *
    * @param adapter Real provider handle and domain-correct fixtures.
    */
@@ -423,7 +423,7 @@ const Checks = Object.freeze({
   },
 
   /**
-   * Checks immutable repeat and conflict handling.
+   * Checks replacement within a group and across separate writes.
    *
    * @param adapter Provider handles and domain fixtures.
    * @returns Completes after duplicate behavior is checked.
@@ -436,14 +436,12 @@ const Checks = Object.freeze({
       await Promise.all(
         Array.from({ length: 4 }, () => storage.append("ticket-duplicate", original)),
       );
-      await this.rejects(
-        storage.append("ticket-duplicate", adapter.domain("same-event", adapter.occurredAt(6n, 2))),
-        "same category and record ID with different content must fail",
-      );
+      const updated = adapter.domain("same-event", adapter.occurredAt(6n, 2));
+      await storage.appendAll("ticket-duplicate", [original, updated]);
       const page = await this.read(storage, "ticket-duplicate", { kind: "full" }, 10);
       this.assert(
-        page.entries.length === 1 && page.entries[0]?.whenOccurred?.nanos === 1,
-        "repeating an identical append must preserve the original history entry",
+        page.entries.length === 1 && page.entries[0]?.whenOccurred?.nanos === 2,
+        "the last entry with the same category and ID must replace its predecessor",
       );
     } finally {
       storage.close();

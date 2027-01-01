@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { Client, eq, state } from "@spine-event-engine/client-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { EventContextSchema, EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   Application,
@@ -28,7 +28,7 @@ import {
 } from "@spine-event-engine/server";
 import {
   NativeNumberedProjectViewSchema,
-  ProjectEnvelopeStateSchema,
+  ProjectEnvelopeSchema,
 } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import {
   NumberedProjectCreatedSchema,
@@ -48,7 +48,7 @@ class NumberedProjectView extends Projection<number, typeof NativeNumberedProjec
   }
 }
 
-class EnvelopeProjectView extends Projection<Any, typeof ProjectEnvelopeStateSchema> {
+class EnvelopeProjectView extends Projection<Any, typeof ProjectEnvelopeSchema> {
   project(event: PolymorphicProjectChanged): void {
     this.update((draft) => {
       draft.id = event.id;
@@ -65,7 +65,7 @@ it("decodes scalar and Any removals through the public Node client after Stand c
   );
   const envelopeHandlers = EntityHandlers.define(
     EnvelopeProjectView,
-    ProjectEnvelopeStateSchema,
+    ProjectEnvelopeSchema,
     (builder) => [builder.subscribe(PolymorphicProjectChangedSchema, "project")],
   );
   const context = BoundedContext.singleTenant("TypedNativeRemoval")
@@ -79,7 +79,7 @@ it("decodes scalar and Any removals through the public Node client after Stand c
     .add(
       new Repository({
         entityType: EnvelopeProjectView,
-        schema: ProjectEnvelopeStateSchema,
+        schema: ProjectEnvelopeSchema,
         handlers: envelopeHandlers,
       }),
     );
@@ -106,8 +106,8 @@ it("decodes scalar and Any removals through the public Node client after Stand c
         .whenNoLongerMatching((id) => {
           numberedRemovals.push(id);
         }),
-      state(ProjectEnvelopeStateSchema)
-        .where(eq(ProjectEnvelopeStateSchema.field.name, "Matched"))
+      state(ProjectEnvelopeSchema)
+        .where(eq(ProjectEnvelopeSchema.field.name, "Matched"))
         .observe((view) => {
           envelopeStates.push(requireValue(view.id));
         })

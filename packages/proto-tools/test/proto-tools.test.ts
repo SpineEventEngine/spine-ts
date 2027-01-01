@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -33,7 +33,6 @@ import { describe, expect, it } from "vitest";
 
 import { ManifestFile } from "../src/io/atomic-manifest.js";
 import { ApplicationCatalog, ProtoConfig, ProtoManifest } from "../src/index.js";
-import { AuthoredInterfaceProvider } from "../src/generation/authored-interface-provider.js";
 import {
   ProtoGeneration,
   type GenerationLockOperations,
@@ -250,8 +249,8 @@ function expectSourceViewMutationRollback(
     configure(model);
     expect(() => {
       generateModel(model, {
-        runBuf: generatedOutput,
-        runInterfacePhase: () => {
+        runBuf: (_root, output) => {
+          generatedOutput("", output);
           mutate(model);
         },
       });
@@ -296,11 +295,10 @@ it.each([
     };
     generateModel(model, { runProcess });
 
-    expect(template).toMatch(/rejection-generator\.(?:ts|js)/u);
-    expect(template).toMatch(/entity-query-generator\.(?:ts|js)/u);
+    expect(template).toMatch(/spine-generator\.(?:ts|js)/u);
+    expect(template).toContain("strategy: all");
     expect(template).not.toContain("fixture_invalid_columns");
-    expect(template).toContain("@bufbuild/protoc-gen-es");
-    expect(commands).toHaveLength(3);
+    expect(commands).toHaveLength(2);
   } finally {
     rmSync(model, { force: true, recursive: true });
   }
@@ -332,6 +330,56 @@ it("rejects a rejection-owning model that does not declare the throwable runtime
       /^\.generated\.stage-|^\.generated\..+\.backup$/u.test(name),
     ),
   ).toBe(false);
+});
+
+it("requires base directly when interface companions import it at runtime", () => {
+  const model = packageDirectory("@example/missing-base");
+  try {
+    writeJson(model, "spine-proto.json", modelConfig("@example/missing-base"));
+    mkdirSync(join(model, "proto"));
+    writeFileSync(join(model, "proto/task.proto"), 'syntax = "proto3"; message Task {}\n');
+    const runBuf: NonNullable<GenerationOperations["runBuf"]> = (_root, output) => {
+      mkdirSync(join(output, "interfaces"), { recursive: true });
+      writeFileSync(join(output, "task_pb.ts"), "export {};\n");
+      writeFileSync(join(output, "interfaces/task.ts"), "export {};\n");
+    };
+    expect(() => {
+      generateModel(model, { runBuf });
+    }).toThrow("interface generation requires direct runtime dependency @spine-event-engine/base");
+    expect(existsSync(join(model, "src/generated/interfaces/task.ts"))).toBe(false);
+    writeJson(model, "package.json", {
+      name: "@example/missing-base",
+      version: "1.2.3",
+      dependencies: { "@spine-event-engine/base": "1.2.3" },
+    });
+    generateModel(model, { runBuf });
+    expect(existsSync(join(model, "src/generated/interfaces/task.ts"))).toBe(true);
+  } finally {
+    rmSync(model, { recursive: true, force: true });
+  }
+});
+
+it("does not require base for generated Proto files under an unrelated interfaces directory", () => {
+  const root = packageDirectory("@example/root");
+  const model = join(root, "interfaces/tasks-model");
+  try {
+    writeJson(model, "package.json", { name: "@example/tasks-model", version: "1.2.3" });
+    writeJson(model, "spine-proto.json", modelConfig("@example/tasks-model"));
+    mkdirSync(join(model, "proto"), { recursive: true });
+    writeFileSync(join(model, "proto/task.proto"), 'syntax = "proto3"; message Task {}\n');
+    generateModel(model, {
+      runBuf: (_root, output) => {
+        const generated = join(output, "acme/interfaces");
+        mkdirSync(generated, { recursive: true });
+        writeFileSync(join(generated, "task_pb.ts"), "export {};\n");
+        mkdirSync(join(output, "interfaces"), { recursive: true });
+        writeFileSync(join(output, "interfaces/task_pb.ts"), "export {};\n");
+      },
+    });
+    expect(existsSync(join(model, "src/generated/acme/interfaces/task_pb.ts"))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.each([
@@ -454,6 +502,9 @@ function packHandlerFrameworkPackages(destination: string): void {
     "packages/ai",
     "packages/deployment",
     "packages/proto",
+    "packages/base",
+    "packages/time",
+    "packages/validation",
     "packages/core",
     "packages/storage",
     "packages/transport",
@@ -540,7 +591,7 @@ function createHandlerModelTarball(destination: string): void {
       'import "spine/options.proto";',
       "message ChatState {",
       "  option (entity).kind = AGGREGATE;",
-      "  string id = 1 [(required) = true, (set_once) = true];",
+      "  string id = 1 [(required) = true];",
       "  string latest_text = 2;",
       "}",
       "message ChatView {",
@@ -568,6 +619,7 @@ function createHandlerModelTarball(destination: string): void {
     join(modules, "@bufbuild/protobuf"),
   );
   symlinkSync(join(process.cwd(), "packages/proto"), join(modules, "@spine-event-engine/proto"));
+  symlinkSync(join(process.cwd(), "packages/base"), join(modules, "@spine-event-engine/base"));
   symlinkSync(join(process.cwd(), "packages/core"), join(modules, "@spine-event-engine/core"));
   generateModel(model);
   execFileSync(
@@ -695,10 +747,6 @@ function linkThirdParty(app: string): void {
     ["semver", join(process.cwd(), "packages/proto-tools/node_modules/semver")],
     ["file-entry-cache", join(process.cwd(), "packages/proto-tools/node_modules/file-entry-cache")],
     ["loglayer", join(process.cwd(), "packages/server/node_modules/loglayer")],
-    [
-      "@spine-event-engine/validation",
-      join(process.cwd(), "packages/core/node_modules/@spine-event-engine/validation"),
-    ],
     [
       "temporal-polyfill",
       join(
@@ -2513,7 +2561,7 @@ describe("spine proto model tooling", () => {
     );
   });
 
-  it("preserves prior output and manifest when the post-Buf interface phase fails", () => {
+  it("preserves prior output and manifest when generation fails after writing staged output", () => {
     const model = packageDirectory("@example/interface-phase-failure-model");
     writeJson(model, "spine-proto.json", modelConfig("@example/interface-phase-failure-model"));
     mkdirSync(join(model, "proto"), { recursive: true });
@@ -2527,10 +2575,6 @@ describe("spine proto model tooling", () => {
         runBuf: (_, output) => {
           mkdirSync(output, { recursive: true });
           writeFileSync(join(output, "model_pb.ts"), "export {};\n");
-        },
-        runInterfacePhase: (_, output, _owned, _packageName, sourceView) => {
-          expect(sourceView.stagedGeneratedRoot).toBe(output);
-          expect(Object.isFrozen(sourceView)).toBe(true);
           throw new Error("authored provider failure");
         },
       });
@@ -2581,8 +2625,8 @@ describe("spine proto model tooling", () => {
       writeFileSync(join(model, "spine-proto-manifest.json"), "prior manifest\n");
       expect(() => {
         generateModel(model, {
-          runBuf: generatedOutput,
-          runInterfacePhase: () => {
+          runBuf: (_root, output) => {
+            generatedOutput("", output);
             writeFileSync(authored, "export interface Authored { readonly changed: string }\n");
           },
         });
@@ -2726,14 +2770,13 @@ describe("spine proto model tooling", () => {
 
       expect(() => {
         generateModel(model, {
-          runBuf: generatedOutput,
-          runInterfacePhase: (_, _output, _owned, _packageName, sourceView) => {
+          runBuf: (_root, output) => {
+            generatedOutput("", output);
             rmSync(authored);
             execFileSync("mkfifo", [authored]);
-            new AuthoredInterfaceProvider().resolve("Authored", [], sourceView);
           },
         });
-      }).toThrow("non-regular TypeScript input");
+      }).toThrow("authored interface source view changed during generation");
       expect(readFileSync(join(model, "src/generated/prior.ts"), "utf8")).toBe("prior output\n");
       expect(readFileSync(join(model, "spine-proto-manifest.json"), "utf8")).toBe(
         "prior manifest\n",
@@ -2743,16 +2786,20 @@ describe("spine proto model tooling", () => {
     }
   }, 15_000);
 
-  it("publishes byte-identical output across repeated staged interface phases", () => {
+  it("publishes byte-identical output across repeated staged generation", () => {
     const model = packageDirectory("@example/interface-repeat-model");
     try {
+      writeJson(model, "package.json", {
+        name: "@example/interface-repeat-model",
+        version: "1.2.3",
+        dependencies: { "@spine-event-engine/base": "1.2.3" },
+      });
       writeJson(model, "spine-proto.json", modelConfig("@example/interface-repeat-model"));
       mkdirSync(join(model, "proto"), { recursive: true });
       writeFileSync(join(model, "proto/model.proto"), 'syntax = "proto3"; message Model {}\n');
       const operations: GenerationOperations = {
-        runBuf: generatedOutput,
-        runInterfacePhase: (_, output, _owned, _packageName, sourceView) => {
-          expect(sourceView.stagedGeneratedRoot).toBe(output);
+        runBuf: (_root, output) => {
+          generatedOutput("", output);
           mkdirSync(join(output, "interfaces"), { recursive: true });
           writeFileSync(
             join(output, "interfaces/model-interface.ts"),
@@ -3322,7 +3369,7 @@ describe("spine proto model tooling", () => {
         " * Source Proto: example-chat-model.proto\n" +
         " * Source Proto: example-users-model.proto\n" +
         " */\n\n" +
-        'import { TypeRegistry } from "@spine-event-engine/core";\n' +
+        'import { TypeRegistry } from "@spine-event-engine/base";\n' +
         'import { modelProtoModule as model0 } from "@example/chat-model";\n' +
         'import { modelProtoModule as model1 } from "@example/users-model";\n\n' +
         "/**\n" +

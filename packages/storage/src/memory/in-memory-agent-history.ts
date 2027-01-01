@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -23,9 +23,7 @@ import type {
 import { TenantBoundary } from "../internal/tenancy.js";
 import { AgentHistoryRecords } from "../entity/agent-history-record-spec.js";
 import { AgentHistoryIndex } from "./agent-history-index.js";
-import { AgentHistoryMutationQueue } from "./agent-history-mutation-queue.js";
 import { InMemoryStorageBackend } from "./in-memory-storage-backend.js";
-import type { KeyedSerialQueue } from "./in-memory-entity-history.js";
 
 /**
  * Opens scoped in-memory Agent history handles.
@@ -68,18 +66,12 @@ export const MemoryAgentHistory: MemoryAgentHistoryAccess = Object.freeze({
       `agent-history:${AgentHistoryRecords.groupFor(input.stateTypeName).name}`,
       () => new Map<string, AgentHistoryIndex>(),
     );
-    return new MemoryAgentHistoryHandle(
-      input.agent,
-      input.stateTypeName,
-      input.idText,
-      records,
-      AgentHistoryMutationQueue.bind(backend, TenantBoundary.of(input.context)),
-    );
+    return new MemoryAgentHistoryHandle(input.agent, input.stateTypeName, records);
   },
 });
 
 /**
- * Provides indexed append-only history for one memory repository scope.
+ * Provides indexed history for one memory repository scope.
  *
  * @typeParam Id Typed Agent identifier.
  */
@@ -90,10 +82,6 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
 
   readonly #stateTypeName: string;
 
-  readonly #idText: AgentHistoryStorageInput<Id>["idText"];
-
-  readonly #queue: KeyedSerialQueue;
-
   #open = true;
 
   /**
@@ -101,26 +89,20 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    *
    * @param agent Constructs the complete typed Agent identity.
    * @param stateTypeName Registered state type for this handle.
-   * @param idText Converts typed IDs to configured instance keys.
    * @param records Retained indexes in the provider backend.
-   * @param queue Serializes standalone append with fenced execution writes.
    */
   constructor(
     agent: AgentHistoryStorageInput<Id>["agent"],
     stateTypeName: string,
-    idText: AgentHistoryStorageInput<Id>["idText"],
     records: Map<string, AgentHistoryIndex>,
-    queue: KeyedSerialQueue,
   ) {
     this.#agent = agent;
     this.#stateTypeName = stateTypeName;
-    this.#idText = idText;
     this.#records = records;
-    this.#queue = queue;
   }
 
   /**
-   * Adds an immutable entry to the typed Agent's indexes.
+   * Writes an entry to the typed Agent's indexes.
    *
    * @param entityId Typed Agent identifier.
    * @param entry Complete Proto history entry.
@@ -134,21 +116,24 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    * Validates all rows and indexes before appending the group atomically.
    *
    * @param entityId Typed Entity identifier.
-   * @param entries Complete immutable history group.
-   * @returns Completion after the immutable audit group commits atomically.
+   * @param entries Complete history group.
+   * @returns Completion after the audit group commits atomically.
    */
-  async appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    this.#requireOpen();
-    const agent = this.#verifiedAgent(entityId);
-    const key = AgentHistoryRecords.scope(agent);
-    const queueKey = this.#idText(entityId);
-    const captured = entries.map((entry) => AgentHistoryRecords.capture(agent, entry));
-    if (captured.length === 0) return;
-    await this.#queue.run(queueKey, () => {
+  appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.#requireOpen();
+      const agent = this.#verifiedAgent(entityId);
+      if (entries.length === 0) {
+        resolve();
+        return;
+      }
+      const key = AgentHistoryRecords.scope(agent);
+      const captured = entries.map((entry) => AgentHistoryRecords.capture(agent, entry));
       const existing = this.#records.get(key);
       const index = existing ?? new AgentHistoryIndex();
-      index.withEntries(captured).apply();
+      index.appendAll(captured);
       if (existing === undefined) this.#records.set(key, index);
+      resolve();
     });
   }
 

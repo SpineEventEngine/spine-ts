@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,8 @@
 import { create, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, RejectionThrowable, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { RejectionThrowable, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -61,17 +62,17 @@ import {
 } from "../generated/spine/server/testing/project_events_pb.js";
 import { ProjectSchedulingRejectedSchema } from "../generated/spine/server/testing/project_rejections_pb.js";
 import {
-  CoordinationStateSchema,
+  CoordinationSchema,
   OrganizationIdSchema,
   PlanningIdSchema,
-  PlanningStateSchema,
+  PlanningSchema,
   PortfolioIdSchema,
-  PortfolioStateSchema,
+  PortfolioSchema,
   ProjectIdSchema,
-  ProjectProjectionStateSchema,
-  ProjectStateSchema,
+  ProjectViewSchema,
+  ProjectSchema,
   StaffingIdSchema,
-  StaffingStateSchema,
+  StaffingSchema,
   type OrganizationId,
   type PlanningId,
   type PortfolioId,
@@ -79,7 +80,7 @@ import {
   type StaffingId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 
-class Project extends Aggregate<ProjectId, typeof ProjectStateSchema> {
+class Project extends Aggregate<ProjectId, typeof ProjectSchema> {
   static scheduledStatuses: string[] = [];
   static scheduleGate: (() => Promise<void>) | undefined;
 
@@ -119,17 +120,17 @@ class Project extends Aggregate<ProjectId, typeof ProjectStateSchema> {
   }
 }
 
-class ProjectPlanning extends ProcessManager<PlanningId, typeof PlanningStateSchema> {
+class ProjectPlanning extends ProcessManager<PlanningId, typeof PlanningSchema> {
   react(event: ProjectCreated): void {
     this.update((draft) => Object.assign(draft, { id: this.id, projectName: event.name }));
   }
 }
-class ProjectStaffing extends ProcessManager<StaffingId, typeof StaffingStateSchema> {
+class ProjectStaffing extends ProcessManager<StaffingId, typeof StaffingSchema> {
   react(event: ProjectCreated): void {
     this.update((draft) => Object.assign(draft, { id: this.id, projectName: event.name }));
   }
 }
-class ProjectCoordinator extends ProcessManager<ProjectId, typeof CoordinationStateSchema> {
+class ProjectCoordinator extends ProcessManager<ProjectId, typeof CoordinationSchema> {
   command(event: ProjectCreated): ScheduleProject {
     this.update((draft) => Object.assign(draft, { id: this.id, projectName: event.name }));
     return create(ScheduleProjectSchema, { project: this.id, status: "scheduled" });
@@ -141,12 +142,12 @@ class ProjectCoordinator extends ProcessManager<ProjectId, typeof CoordinationSt
     return create(ScheduleProjectSchema, { project: command.project, status: command.status });
   }
 }
-class Portfolio extends Projection<PortfolioId, typeof PortfolioStateSchema> {
+class Portfolio extends Projection<PortfolioId, typeof PortfolioSchema> {
   subscribe(event: ProjectCreated): void {
     this.update((draft) => Object.assign(draft, { id: this.id, name: event.name }));
   }
 }
-class ProjectProjection extends Projection<ProjectId, typeof ProjectProjectionStateSchema> {
+class ProjectProjection extends Projection<ProjectId, typeof ProjectViewSchema> {
   subscribe(event: ProjectCreated): void {
     this.update((draft) => Object.assign(draft, { id: this.id, name: event.name }));
   }
@@ -157,7 +158,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: Project,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       handlers: [
         {
           kind: "command-assignment",
@@ -188,7 +189,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ProjectPlanning,
-      stateSchema: PlanningStateSchema,
+      stateSchema: PlanningSchema,
       handlers: [
         {
           kind: "event-reaction",
@@ -202,7 +203,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ProjectStaffing,
-      stateSchema: StaffingStateSchema,
+      stateSchema: StaffingSchema,
       handlers: [
         {
           kind: "event-reaction",
@@ -216,7 +217,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ProjectCoordinator,
-      stateSchema: CoordinationStateSchema,
+      stateSchema: CoordinationSchema,
       handlers: [
         {
           kind: "command-reaction",
@@ -237,7 +238,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: Portfolio,
-      stateSchema: PortfolioStateSchema,
+      stateSchema: PortfolioSchema,
       handlers: [
         {
           kind: "event-subscription",
@@ -251,7 +252,7 @@ const generatedHandlerRegistry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ProjectProjection,
-      stateSchema: ProjectProjectionStateSchema,
+      stateSchema: ProjectViewSchema,
       handlers: [
         {
           kind: "event-subscription",
@@ -334,8 +335,8 @@ function producedMessage(
 function projectRepository(): Repository<typeof Project> {
   return new Repository({
     entityType: Project,
-    schema: ProjectStateSchema,
-    handlers: handlersFor<Project, typeof ProjectStateSchema>(Project, ProjectStateSchema),
+    schema: ProjectSchema,
+    handlers: handlersFor<Project, typeof ProjectSchema>(Project, ProjectSchema),
     events: [ProjectCreatedSchema, ProjectScheduledSchema, ProjectSchedulingRejectedSchema],
   });
 }
@@ -344,11 +345,8 @@ function planningRepository(
 ): Repository<typeof ProjectPlanning> {
   return new Repository({
     entityType: ProjectPlanning,
-    schema: PlanningStateSchema,
-    handlers: handlersFor<ProjectPlanning, typeof PlanningStateSchema>(
-      ProjectPlanning,
-      PlanningStateSchema,
-    ),
+    schema: PlanningSchema,
+    handlers: handlersFor<ProjectPlanning, typeof PlanningSchema>(ProjectPlanning, PlanningSchema),
     eventRouting,
   });
 }
@@ -357,21 +355,18 @@ function staffingRepository(
 ): Repository<typeof ProjectStaffing> {
   return new Repository({
     entityType: ProjectStaffing,
-    schema: StaffingStateSchema,
-    handlers: handlersFor<ProjectStaffing, typeof StaffingStateSchema>(
-      ProjectStaffing,
-      StaffingStateSchema,
-    ),
+    schema: StaffingSchema,
+    handlers: handlersFor<ProjectStaffing, typeof StaffingSchema>(ProjectStaffing, StaffingSchema),
     eventRouting,
   });
 }
 function coordinationRepository(): Repository<typeof ProjectCoordinator> {
   return new Repository({
     entityType: ProjectCoordinator,
-    schema: CoordinationStateSchema,
-    handlers: handlersFor<ProjectCoordinator, typeof CoordinationStateSchema>(
+    schema: CoordinationSchema,
+    handlers: handlersFor<ProjectCoordinator, typeof CoordinationSchema>(
       ProjectCoordinator,
-      CoordinationStateSchema,
+      CoordinationSchema,
     ),
   });
 }
@@ -380,18 +375,18 @@ function portfolioRepository(
 ): Repository<typeof Portfolio> {
   return new Repository({
     entityType: Portfolio,
-    schema: PortfolioStateSchema,
-    handlers: handlersFor<Portfolio, typeof PortfolioStateSchema>(Portfolio, PortfolioStateSchema),
+    schema: PortfolioSchema,
+    handlers: handlersFor<Portfolio, typeof PortfolioSchema>(Portfolio, PortfolioSchema),
     eventRouting,
   });
 }
 function projectProjectionRepository(): Repository<typeof ProjectProjection> {
   return new Repository({
     entityType: ProjectProjection,
-    schema: ProjectProjectionStateSchema,
-    handlers: handlersFor<ProjectProjection, typeof ProjectProjectionStateSchema>(
+    schema: ProjectViewSchema,
+    handlers: handlersFor<ProjectProjection, typeof ProjectViewSchema>(
       ProjectProjection,
-      ProjectProjectionStateSchema,
+      ProjectViewSchema,
     ),
   });
 }
@@ -445,27 +440,27 @@ async function awaitProjectWorkflowStates(
     ] = await Promise.all([
       boundedContext
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: [project] })
+        .queryVersioned(ProjectSchema, { ids: [project] })
         .then((rows) => rows[0]?.state),
       boundedContext
         .stand()
-        .queryVersioned(PlanningStateSchema, { ids: [planning] })
+        .queryVersioned(PlanningSchema, { ids: [planning] })
         .then((rows) => rows[0]?.state),
       boundedContext
         .stand()
-        .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+        .queryVersioned(StaffingSchema, { ids: [staffing] })
         .then((rows) => rows[0]?.state),
       boundedContext
         .stand()
-        .queryVersioned(CoordinationStateSchema, { ids: [project] })
+        .queryVersioned(CoordinationSchema, { ids: [project] })
         .then((rows) => rows[0]?.state),
       boundedContext
         .stand()
-        .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+        .queryVersioned(PortfolioSchema, { ids: [portfolio] })
         .then((rows) => rows[0]?.state),
       boundedContext
         .stand()
-        .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+        .queryVersioned(ProjectViewSchema, { ids: [project] })
         .then((rows) => rows[0]?.state),
     ]);
     if (
@@ -529,8 +524,8 @@ function expectProjectWorkflowIds(
   expect(planning.$typeName).not.toBe(staffing.$typeName);
   expect(planning.$typeName).not.toBe(portfolio.$typeName);
   expect(staffing.$typeName).not.toBe(portfolio.$typeName);
-  expect(CreateProjectSchema.typeName).not.toBe(ProjectStateSchema.typeName);
-  expect(ScheduleProjectSchema.typeName).not.toBe(ProjectStateSchema.typeName);
+  expect(CreateProjectSchema.typeName).not.toBe(ProjectSchema.typeName);
+  expect(ScheduleProjectSchema.typeName).not.toBe(ProjectSchema.typeName);
   expect(ProjectCreatedSchema.fields[0]?.localName).toBe("organization");
   expect(ProjectCreatedSchema.fields[0]?.message?.typeName).toBe(OrganizationIdSchema.typeName);
   expect(ProjectCreatedSchema.fields[1]?.localName).toBe("project");
@@ -560,7 +555,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .queryVersioned(ProjectSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -570,7 +565,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .queryVersioned(CoordinationSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -617,7 +612,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .queryVersioned(CoordinationSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ projectName: "roadmap" });
       const closing = boundedContext.close();
@@ -644,7 +639,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .queryVersioned(ProjectSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -654,7 +649,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(PlanningStateSchema, { ids: [planning] })
+          .queryVersioned(PlanningSchema, { ids: [planning] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: planning,
@@ -663,7 +658,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+          .queryVersioned(StaffingSchema, { ids: [staffing] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: staffing,
@@ -672,7 +667,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .queryVersioned(CoordinationSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -681,7 +676,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+          .queryVersioned(PortfolioSchema, { ids: [portfolio] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: portfolio,
@@ -690,7 +685,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+          .queryVersioned(ProjectViewSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: project, name: "roadmap" });
     } finally {
@@ -711,13 +706,13 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+          .queryVersioned(PortfolioSchema, { ids: [portfolio] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .queryVersioned(ProjectSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -727,7 +722,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(PlanningStateSchema, { ids: [planning] })
+          .queryVersioned(PlanningSchema, { ids: [planning] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: planning,
@@ -736,7 +731,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+          .queryVersioned(StaffingSchema, { ids: [staffing] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: staffing,
@@ -745,7 +740,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .queryVersioned(CoordinationSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
@@ -754,7 +749,7 @@ describe("project workflow Event routing", () => {
       await expect(
         boundedContext
           .stand()
-          .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+          .queryVersioned(ProjectViewSchema, { ids: [project] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: project, name: "roadmap" });
     } finally {
@@ -819,44 +814,44 @@ describe("project workflow Event routing", () => {
       const results = await blackBox.eventually(
         () =>
           Promise.all([
-            scope.send(query(ProjectStateSchema, ProjectIdSchema, project)),
-            scope.send(query(PlanningStateSchema, PlanningIdSchema, planning)),
-            scope.send(query(StaffingStateSchema, StaffingIdSchema, staffing)),
-            scope.send(query(CoordinationStateSchema, ProjectIdSchema, project)),
-            scope.send(query(PortfolioStateSchema, PortfolioIdSchema, portfolio)),
-            scope.send(query(ProjectProjectionStateSchema, ProjectIdSchema, project)),
+            scope.send(query(ProjectSchema, ProjectIdSchema, project)),
+            scope.send(query(PlanningSchema, PlanningIdSchema, planning)),
+            scope.send(query(StaffingSchema, StaffingIdSchema, staffing)),
+            scope.send(query(CoordinationSchema, ProjectIdSchema, project)),
+            scope.send(query(PortfolioSchema, PortfolioIdSchema, portfolio)),
+            scope.send(query(ProjectViewSchema, ProjectIdSchema, project)),
           ]),
         (candidate) => {
           const state = candidate[0].message[0]?.state;
           return (
             candidate.every((response) => response.message.length === 1) &&
             state !== undefined &&
-            AnyPacker.tryUnpack(state, ProjectStateSchema)?.status === "approved"
+            AnyPacker.tryUnpack(state, ProjectSchema)?.status === "approved"
           );
         },
       );
-      expect(queryState(results[0], ProjectStateSchema)).toMatchObject({
+      expect(queryState(results[0], ProjectSchema)).toMatchObject({
         id: project,
         name: "roadmap",
         status: "approved",
       });
-      expect(queryState(results[1], PlanningStateSchema)).toMatchObject({
+      expect(queryState(results[1], PlanningSchema)).toMatchObject({
         id: planning,
         projectName: "roadmap",
       });
-      expect(queryState(results[2], StaffingStateSchema)).toMatchObject({
+      expect(queryState(results[2], StaffingSchema)).toMatchObject({
         id: staffing,
         projectName: "roadmap",
       });
-      expect(queryState(results[3], CoordinationStateSchema)).toMatchObject({
+      expect(queryState(results[3], CoordinationSchema)).toMatchObject({
         id: project,
         projectName: "approved",
       });
-      expect(queryState(results[4], PortfolioStateSchema)).toMatchObject({
+      expect(queryState(results[4], PortfolioSchema)).toMatchObject({
         id: portfolio,
         name: "roadmap",
       });
-      expect(queryState(results[5], ProjectProjectionStateSchema)).toMatchObject({
+      expect(queryState(results[5], ProjectViewSchema)).toMatchObject({
         id: project,
         name: "roadmap",
       });

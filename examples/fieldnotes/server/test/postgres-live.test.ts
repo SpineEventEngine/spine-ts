@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,8 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import { Ordering, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -47,7 +48,8 @@ import { Pool } from "pg";
 import { expect, it, vi } from "vitest";
 import {
   EntityRecords,
-  standEntityStorageDescriptor,
+  entityStorageDescriptor,
+  entityRecordSpec,
 } from "../../../../packages/server/src/entity/entity-storage-descriptor.js";
 import { describeEntityMetadata } from "../../../../packages/server/src/entity/entity-metadata.js";
 import { FieldnotesHost } from "../src/fieldnotes-host.js";
@@ -628,7 +630,8 @@ it("reads more than 1000 places without a limit through the private PostgreSQL g
 });
 
 function openPlaceViewFixtureStorage(factory: PostgresStorageFactory) {
-  const columns = describeEntityMetadata(PlaceViewSchema).columns.map(
+  const metadata = describeEntityMetadata(PlaceViewSchema);
+  const columns = metadata.columns.map(
     (field) =>
       new RecordColumn(
         field.name,
@@ -636,10 +639,10 @@ function openPlaceViewFixtureStorage(factory: PostgresStorageFactory) {
         (state: PlaceView) => state[field.localName as keyof PlaceView],
       ),
   );
-  const input = standEntityStorageDescriptor(
+  const input = entityStorageDescriptor(
     { name: "Fieldnotes", multitenant: false },
-    PlaceViewSchema,
-    columns,
+    entityRecordSpec(PlaceViewSchema, columns, metadata),
+    metadata,
   );
   return (
     factory as unknown as {

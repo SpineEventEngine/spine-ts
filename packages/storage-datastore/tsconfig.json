@@ -8,5 +8,12 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../storage" }]
+  "references": [
+    {
+      "path": "../storage"
+    },
+    {
+      "path": "../base"
+    }
+  ]
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,20 +12,68 @@
  * the License.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, type Message } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import {
-  ProjectOverviewStateSchema,
-  type ProjectOverviewState,
+  ProjectOverviewSchema,
+  type ProjectOverview,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
-import { Stand, standAccess, type StandReadOptions } from "../../src/stand/stand.js";
+import { standAccess, type StandReadOptions } from "../../src/stand/stand.js";
+import { Application, BoundedContext, Projection, Repository } from "../../src/index.js";
+import { ServerEnvironment } from "../../src/server/server-environment.js";
+import { EnvironmentType } from "../../src/server/environment.js";
+import { TestTenantIndex } from "../tenant-index-fixture.js";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
+import { repositoryAccess } from "../../src/repository/repository.js";
+import { EntityRecords } from "../../src/entity/entity-storage-descriptor.js";
 
 void serverTestFixturesProtoModule;
+
+class Overview extends Projection<string, typeof ProjectOverviewSchema> {}
+
+async function fixture(multitenant = false) {
+  const storage = new InMemoryStorageFactory();
+  const environment = ServerEnvironment.newBuilder()
+    .under(EnvironmentType.Local, (configuration) => {
+      configuration.use({ storageFactory: storage });
+    })
+    .build();
+  const index = new TestTenantIndex();
+  const builder = multitenant
+    ? BoundedContext.multiTenant("TenantProjects")
+    : BoundedContext.singleTenant("Projects");
+  const repository = new Repository({ entityType: Overview, schema: ProjectOverviewSchema });
+  const application = await Application.newBuilder()
+    .setServerEnvironment(environment)
+    .setTenantIndex(index)
+    .add(builder.add(repository))
+    .build();
+  onTestFinished(() => application.close());
+  const context = application.contexts()[0];
+  if (context === undefined) throw new Error("Expected Projects Bounded Context.");
+  return {
+    stand: context.stand(),
+    index,
+    stored: async (id: string) => {
+      const rows = await repositoryAccess.findRecords(repository, {
+        predicate: { kind: "ids", ids: [id] },
+      });
+      return rows[0] === undefined
+        ? undefined
+        : (EntityRecords.unpack(ProjectOverviewSchema, rows[0].record).state as ProjectOverview);
+    },
+    seed: (
+      state: Message,
+      options: { readonly tenantId?: import("@spine-event-engine/proto").TenantId } = {},
+    ) =>
+      seedRepositoryCurrent(storage, ProjectOverviewSchema, context.name.value, state, 1n, options),
+  };
+}
 
 describe("Stand read-side boundary", () => {
   it("keeps an async policy inside the read lifetime and propagates cancellation", async () => {
@@ -37,25 +85,20 @@ describe("Stand read-side boundary", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    class Wait extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Wait extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      async filter(state: ProjectOverviewState): Promise<ProjectOverviewState> {
+      async filter(state: ProjectOverview): Promise<ProjectOverview> {
         entered();
         await gate;
         return state;
       }
     }
-    const stand = new Stand({
-      context: { name: "Projects", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(ProjectOverviewStateSchema);
+    const { stand, seed } = await fixture();
     standAccess.installReadFilters(stand, [new Wait()]);
-    await stand.update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seed(
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Private",
         priority: 1,
@@ -64,7 +107,7 @@ describe("Stand read-side boundary", () => {
     const abort = new AbortController();
     const reading = stand
       .queryVersioned(
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         { ids: ["project-1"] },
         {
           signal: abort.signal,
@@ -87,31 +130,27 @@ describe("Stand read-side boundary", () => {
 
   it("filters outward direct reads without changing retained or stored state", async () => {
     const calls: ReadSideContext[] = [];
-    class Redact extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Redact extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         calls.push(context);
         state.name = "Visible";
         return state;
       }
     }
-    const stand = new Stand({
-      context: { name: "Projects", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(ProjectOverviewStateSchema);
+    const { stand, seed, stored } = await fixture();
     standAccess.installReadFilters(stand, [new Redact()]);
-    const original = create(ProjectOverviewStateSchema, {
+    const original = create(ProjectOverviewSchema, {
       id: "project-1",
       name: "Private",
       priority: 1,
     });
-    await stand.update(ProjectOverviewStateSchema, original);
+    await seed(original);
 
     const result = await stand
-      .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+      .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] })
       .then((rows) => rows[0]?.state);
     expect(result?.name).toBe("Visible");
     expect(original.name).toBe("Private");
@@ -120,49 +159,36 @@ describe("Stand read-side boundary", () => {
       kind: "direct",
       query: { ids: ["project-1"] },
     });
-    expect(
-      (await standAccess.readCurrent(stand, ProjectOverviewStateSchema, "project-1", {}))?.state
-        .name,
-    ).toBe("Private");
+    expect((await stored("project-1"))?.name).toBe("Private");
     await stand.close();
   });
 
   it("removes direct roots without replenishing query rows or deleting stored state", async () => {
-    class RemovePrivate extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class RemovePrivate extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState): ProjectOverviewState | null {
+      filter(state: ProjectOverview): ProjectOverview | null {
         return state.name === "Private" ? null : state;
       }
     }
-    const stand = new Stand({
-      context: { name: "Projects", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(ProjectOverviewStateSchema);
+    const { stand, seed, stored } = await fixture();
     standAccess.installReadFilters(stand, [new RemovePrivate()]);
     for (const [id, name] of [
       ["project-1", "Private"],
       ["project-2", "Public"],
     ] as const) {
-      await stand.update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id, name, priority: 1 }),
-      );
+      await seed(create(ProjectOverviewSchema, { id, name, priority: 1 }));
     }
     expect(
       await stand
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] })
         .then((rows) => rows[0]?.state),
     ).toBeUndefined();
     expect(
-      (await stand.queryVersioned(ProjectOverviewStateSchema, {})).map((row) => row.state.id),
+      (await stand.queryVersioned(ProjectOverviewSchema, {})).map((row) => row.state.id),
     ).toEqual(["project-2"]);
-    expect(
-      (await standAccess.readCurrent(stand, ProjectOverviewStateSchema, "project-1", {}))?.state
-        .name,
-    ).toBe("Private");
+    expect((await stored("project-1"))?.name).toBe("Private");
     await stand.close();
   });
 
@@ -176,14 +202,11 @@ describe("Stand read-side boundary", () => {
       release = resolve;
     });
     const observed: ReadSideContext[] = [];
-    class Inspect extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Inspect extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      async filter(
-        state: ProjectOverviewState,
-        context: ReadSideContext,
-      ): Promise<ProjectOverviewState> {
+      async filter(state: ProjectOverview, context: ReadSideContext): Promise<ProjectOverview> {
         observed.push(context);
         if (observed.length === 1) {
           entered();
@@ -192,23 +215,17 @@ describe("Stand read-side boundary", () => {
         return state;
       }
     }
-    const stand = new Stand({
-      context: { name: "Projects", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(ProjectOverviewStateSchema);
+    const { stand, seed } = await fixture();
     standAccess.installReadFilters(stand, [new Inspect()]);
-    await stand.update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seed(
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Private one",
         priority: 1,
       }),
     );
-    await stand.update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seed(
+      create(ProjectOverviewSchema, {
         id: "project-2",
         name: "Private two",
         priority: 1,
@@ -216,7 +233,7 @@ describe("Stand read-side boundary", () => {
     );
     const request = {};
     const facts = { principal: { id: "reader-1" }, authorityFacts: { roles: ["reader"] } };
-    const reading = stand.queryVersioned(ProjectOverviewStateSchema, request, {
+    const reading = stand.queryVersioned(ProjectOverviewSchema, request, {
       reader: facts,
     });
     await first;
@@ -234,25 +251,21 @@ describe("Stand read-side boundary", () => {
 
   it("uses the admitted tenant snapshot rather than a mutable caller claim", async () => {
     const observed: ReadSideContext[] = [];
-    class Inspect extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Inspect extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         observed.push(context);
         return state;
       }
     }
-    const stand = new Stand({
-      context: { name: "TenantProjects", multitenant: true },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(ProjectOverviewStateSchema);
+    const { stand, seed, index } = await fixture(true);
     standAccess.installReadFilters(stand, [new Inspect()]);
     const tenant = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
-    await stand.update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await index.keep(tenant);
+    await seed(
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Private",
         priority: 1,
@@ -274,7 +287,7 @@ describe("Stand read-side boundary", () => {
     const input = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
     const claimed = create(TenantIdSchema, { kind: { case: "value", value: "tenant-b" } });
     const reading = stand
-      .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] }, {
+      .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] }, {
         tenantId: input,
         readSide: {
           operation: { kind: "query", query: { $typeName: "forged" } },

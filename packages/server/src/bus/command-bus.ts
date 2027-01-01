@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,12 +14,8 @@
 
 import { clone, create, equals } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import {
-  ValidationException,
-  Validate,
-  AnyPacker,
-  type MessageSchema,
-} from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { ValidationException, Validate } from "@spine-event-engine/validation";
 import { CommandSchema, type Command } from "@spine-event-engine/proto";
 
 import {
@@ -29,7 +25,6 @@ import {
 } from "../runtime/runtime.js";
 import type { ServerEnvironment } from "../server/server-environment.js";
 import { CommandValidationError } from "./command-errors.js";
-import { ImplicitRequiredIds } from "../entity/implicit-required-id.js";
 import { CommandDispatcherRegistry } from "./command-dispatcher-registry.js";
 import type { CommandDispatcher } from "./command-dispatcher.js";
 
@@ -364,10 +359,6 @@ export class CommandBus {
         throw new CommandValidationError(error.asMessage());
       }
       throw error;
-    }
-    const implicitId = ImplicitRequiredIds.validateCommand(schema, message);
-    if (!implicitId.valid) {
-      throw new CommandValidationError(implicitId.error);
     }
   }
 }

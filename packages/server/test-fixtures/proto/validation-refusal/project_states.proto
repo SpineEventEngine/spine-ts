@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -17,10 +17,10 @@ package example.validation_refusal;
 
 import "spine/options.proto";
 
-message ReviewProjectState {
+message ReviewProject {
   option (entity).kind = AGGREGATE;
   option (is).java_type = "example.tags.AggregateTag";
 
-  string id = 1 [(set_once) = true];
+  string id = 1;
   string name = 2 [(column) = true];
 }

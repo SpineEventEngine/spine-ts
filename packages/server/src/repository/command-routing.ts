@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import type { MessageShape } from "@bufbuild/protobuf";
-import { type MessageInterface, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageInterface, type MessageSchema } from "@spine-event-engine/base";
 import type { CommandContext } from "@spine-event-engine/proto";
 import type {
   RepositoryEntityType,
@@ -175,18 +175,23 @@ export class CommandRouting<Id, EntityType extends RepositoryEntityType = Reposi
    */
   route(
     schemaOrToken: MessageSchema | MessageInterface<object, InterfaceRouteSchemas>,
-    via: CommandRoute<Id>,
+    via: (...args: never[]) => unknown,
   ): this {
     if (typeof via !== "function")
       throw new TypeError("Command routing requires a route function.");
     const state = CommandRoutingInternals.state(this);
     if (RoutingDeclarations.isInterfaceTokenCandidate(schemaOrToken)) {
-      RoutingDeclarations.routeInterface(state, schemaOrToken, via, "Command routing");
+      RoutingDeclarations.routeInterface(
+        state,
+        schemaOrToken,
+        via as CommandRoute<Id>,
+        "Command routing",
+      );
     } else {
       RoutingDeclarations.exact(
         state,
         schemaOrToken,
-        via,
+        via as CommandRoute<Id>,
         "Command routing has a duplicate exact command route.",
       );
     }

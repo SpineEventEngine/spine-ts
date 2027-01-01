@@ -39,7 +39,9 @@ const staleDocumentationPatterns = [
   ["retired delivery started hook", /\bonStarted\b/gu],
   ["retired delivery skipped hook", /\bonSkipped\b/gu],
   ["retired delivery failure hook", /\bonFailure\b/gu],
-  ["retired delivery completed hook", /\bonCompleted\b/gu],
+  // The Event Store observer completes without arguments. The old Delivery
+  // hook received a run summary.
+  ["retired delivery completed hook", /\bonCompleted\b(?!\s*\(\s*\))/gu],
   ["retired delivery page type", /\bDeliveryPage\b/gu],
   ["retired delivery inbox-work type", /\bDeliveryInboxWork\b/gu],
 ];

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -86,6 +86,10 @@ export const SourceViewInputs: Readonly<{
  * Stable compiler input view for authored sources and staged generated output.
  */
 export interface ModelSourceView {
+  /**
+   * Fresh generated TypeScript visible to the interface compiler before Buf writes files.
+   */
+  readonly generatedFiles?: ReadonlyMap<string, string>;
   // prettier-ignore
 
   /**

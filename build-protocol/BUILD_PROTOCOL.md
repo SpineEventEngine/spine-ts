@@ -13,6 +13,23 @@ messages, logs, task records, and review decisions. The language of a chat
 does not change this rule. Translate instructions and excerpts into English
 before recording them. Check the diff for untranslated text before committing.
 
+## Spine terminology in Russian explanations
+
+In Russian chat, proposals, review questions and reports, use the English
+domain terms `command`, `event`, `domain event`, `System Event`, `rejection`,
+`query`, `subscription`, `envelope`, `producer ID`, `draft` and `model provider`.
+Use `list` and `map` for collection types in Russian text. Keep `repeated`
+when referring to the Protobuf field declaration.
+Use the established names of Spine concepts, including Entity, Aggregate,
+Projection, Process Manager, Agent, Bounded Context, Event Store and Inbox.
+Keep API identifiers unchanged. Name the concrete message or value when
+introducing a term. For example, identify the event, show where its producer
+ID appears in the envelope and distinguish it from the ID in the payload.
+Distinguish a draft reply in a domain model from a mutable draft of Entity
+state. Use ordinary language for everything else. Do not invent terminology
+or import unrelated terms from a third-party library. Reviewers check
+headings, illustrations and standalone questions as well as running text.
+
 ## Temporary files and test worktrees
 
 Each build, test, experiment and review must clean up the temporary files,
@@ -668,6 +685,25 @@ a section on time. Use the Inbox section to explain how paging uses timestamps.
 Call out the opposite problem too when a local detail reads like a framework
 guarantee. Give the author a specific correction and check the revised text.
 
+## Necessity of additional operations
+
+Never perform an extra operation anywhere in the project unless it is
+strictly necessary. Apply this rule to every layer and every kind of work,
+including reads, writes, validation, copying, serialization and network calls.
+Trace the whole path through libraries and storage adapters. Reuse an existing
+result or guarantee whenever it already meets the requirement.
+
+Before proposing additional work, demonstrate a real, supported scenario.
+Show the maintainer the input, the existing calls, what goes wrong without
+the operation, why the existing result cannot be reused, and the simplest
+correction with its cost. Ask for the maintainer's decision before adding it.
+Omit speculative scenarios and the extra work they would introduce from both
+proposals and implementations.
+
+For example, when a database can reject a duplicate ID on insertion, use that
+result. Do not query the ID first, even inside a shared storage method. During
+review, check the actual database operations as well as the caller.
+
 ## Framework behavior and example applications
 
 When an example appears to need a workaround, trace the real application call
@@ -682,6 +718,20 @@ is absolutely necessary. Explain the demonstrated need and why a framework
 correction cannot address it. If the example already meets the requirement,
 omit the workaround. For example, an extra query after every full page needs
 evidence that the supported pagination path loses records.
+
+## Self-contained documents
+
+Every document must be understandable without opening the links. A link to a
+test, an example application, an implementation or a previous discussion
+provides evidence. It cannot replace the explanation or the example. Include
+the relevant declarations, inputs, calls and observable results in the text.
+Explain what changes for the same input and use a diagram when order matters.
+
+Read each question separately before delivery. A reader who starts there must
+understand the current behavior, each option, its consequences and the reason
+for the recommendation. Move settled decisions out of the list of questions.
+Apply the [independent reading check](TEXT_REVIEW.md#3-sufficient-context)
+during each review.
 
 ## Human-facing review documents
 

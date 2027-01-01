@@ -221,8 +221,8 @@ Event to the store, then reads Events of that type in creation order.
 
 ```ts
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Ordering } from "@spine-event-engine/core";
-import { EventSchema } from "@spine-event-engine/proto";
+import { AnyPacker } from "@spine-event-engine/base";
+import { EventSchema, EventStreamQuerySchema } from "@spine-event-engine/proto";
 import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { TaskCreatedSchema } from "../generated/spine/examples/todo/task_events_pb.js";
 
@@ -244,21 +244,30 @@ try {
     }),
   );
 
-  const query = store
-    .queryBuilder()
-    .where(store.columns.type)
-    .isEqualTo(TaskCreatedSchema.typeName)
-    .orderBy(store.columns.created, Ordering.ascending)
-    .build();
+  const query = create(EventStreamQuerySchema, {
+    filter: [{ eventType: TaskCreatedSchema.typeName }],
+  });
 
-  const events = await store.read(query);
+  await store.read(query, {
+    onNext(event) {
+      console.log(event.id?.value);
+    },
+    onCompleted() {
+      console.log("Finished reading TaskCreated Events.");
+    },
+  });
 } finally {
   await store.close();
   await factory.close();
 }
 ```
 
-The query returns the envelope with ID `event-1`. `AnyPacker.pack()` writes
+The observer prints `event-1` followed by the completion message.
+Direct `append()` and `appendAll()` calls store Events without dispatching
+them. A second write with the same ID replaces that record. During normal
+signal processing the EventBus writes each Event before routing it.
+
+`AnyPacker.pack()` writes
 `p/spine.examples.todo.TaskCreated` into the Event’s `Any.type_url`. The
 `type` column stores `spine.examples.todo.TaskCreated`, so the query uses
 that full Protobuf name.

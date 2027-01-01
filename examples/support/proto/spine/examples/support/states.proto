@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -20,7 +20,7 @@ import "spine/examples/support/types.proto";
 import "spine/options.proto";
 
 // Current warehouse incident facts retained for one support ticket.
-message SupportTicketState {
+message SupportTicket {
   option (entity).kind = AGGREGATE;
 
   // Ticket identified by these incident facts.
@@ -31,8 +31,8 @@ message SupportTicketState {
 }
 
 // Current reply request and its validated result for one support ticket.
-message SupportDraftState {
-  option (entity).kind = ENTITY;
+message SupportDraft {
+  option (entity).kind = AGENT;
 
   // Ticket for which this reply was drafted.
   SupportTicketId id = 1;
@@ -48,7 +48,7 @@ message SupportDraftState {
 }
 
 // Queryable result visible to a support person.
-message SupportReviewState {
+message SupportReview {
   option (entity).kind = PROJECTION;
 
   // Ticket whose draft is shown.

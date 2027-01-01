@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,6 +15,7 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import {
   DoubleValueSchema,
+  EnumValueSchema,
   FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
@@ -23,7 +24,7 @@ import {
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ResponseSchema, StatusSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -37,10 +38,17 @@ import { expect, it } from "vitest";
 
 import { Client, eq, state } from "../src/index.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectOverviewWithMetricsStateSchema,
+  ProjectOverviewSchema,
+  ProjectOverviewWithMetricsSchema,
   ProjectStatus,
 } from "../../core/test-fixtures/generated/project_states_pb.js";
+import {
+  DecimalProjectSchema,
+  PhaseProjectSchema,
+  ProjectPhase,
+  UInt32WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+} from "../../core/test-fixtures/generated/identity_states_pb.js";
 
 function capturingTransport(topics: Topic[]): Transport {
   return {
@@ -108,22 +116,65 @@ function selectedValue(target: Target, index = 0): Any {
   return value;
 }
 
+it("packs generated wrapper, decimal, and enum IDs in Subscribe targets", async () => {
+  const topics: Topic[] = [];
+  const client = Client.usingTransport({ transport: capturingTransport(topics) });
+  const handle = await client.asGuest().createSubscription([
+    state(UInt32WrappedProjectSchema)
+      .byId(0xffff_ffff)
+      .observe(() => undefined),
+    state(UInt64WrappedProjectSchema)
+      .byId((1n << 64n) - 1n)
+      .observe(() => undefined),
+    state(DecimalProjectSchema)
+      .byId("18446744073709551615")
+      .observe(() => undefined),
+    state(PhaseProjectSchema)
+      .byId(ProjectPhase.REVIEWING)
+      .observe(() => undefined),
+  ]);
+  await handle.activate();
+  const targets = topics[0]?.target;
+  if (targets === undefined) throw new Error("Missing subscription targets.");
+  const ids = targets.map((target) => {
+    if (target.criterion.case !== "filters") throw new Error("Missing ID filter.");
+    const id = target.criterion.value.idFilter?.id[0];
+    if (id === undefined) throw new Error("Missing packed ID.");
+    return id;
+  });
+  const first = ids[0];
+  const second = ids[1];
+  const third = ids[2];
+  const fourth = ids[3];
+  if (first === undefined || second === undefined || third === undefined || fourth === undefined)
+    throw new Error("Missing packed ID.");
+  expect(AnyPacker.unpack(first, UInt32ValueSchema).value).toBe(0xffff_ffff);
+  expect(AnyPacker.unpack(second, UInt64ValueSchema).value).toBe((1n << 64n) - 1n);
+  expect(AnyPacker.unpack(third, UInt64ValueSchema).value).toBe((1n << 64n) - 1n);
+  expect(AnyPacker.unpack(fourth, EnumValueSchema)).toMatchObject({
+    name: "REVIEWING",
+    number: 2,
+  });
+  await handle.cancel();
+  await client.close();
+});
+
 it("packs enum and scalar selections using the generated field types", async () => {
   const topics: Topic[] = [];
   const client = Client.usingTransport({ transport: capturingTransport(topics) });
   const handle = await client.asGuest().createSubscription([
-    state(ProjectOverviewStateSchema)
-      .where(eq(ProjectOverviewStateSchema.field.status, ProjectStatus.CLOSED))
+    state(ProjectOverviewSchema)
+      .where(eq(ProjectOverviewSchema.field.status, ProjectStatus.CLOSED))
       .observe(() => undefined),
-    state(ProjectOverviewWithMetricsStateSchema)
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.doubleValue, 1.25))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.floatValue, 2.5))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.uint64Value, 9n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.fixed64Value, 10n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.uint32Value, 11))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.fixed32Value, 12))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.sfixed64Value, -13n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.sint64Value, -14n))
+    state(ProjectOverviewWithMetricsSchema)
+      .where(eq(ProjectOverviewWithMetricsSchema.field.doubleValue, 1.25))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.floatValue, 2.5))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.uint64Value, 9n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.fixed64Value, 10n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.uint32Value, 11))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.fixed32Value, 12))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.sfixed64Value, -13n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.sint64Value, -14n))
       .observe(() => undefined),
   ]);
   await handle.activate();
@@ -150,18 +201,18 @@ it("rejects incorrectly typed enum and scalar selections before Subscribe", asyn
   const topics: Topic[] = [];
   const client = Client.usingTransport({ transport: capturingTransport(topics) });
   for (const [field, value] of [
-    [ProjectOverviewStateSchema.field.status, "CLOSED"],
-    [ProjectOverviewStateSchema.field.status, 1.5],
-    [ProjectOverviewWithMetricsStateSchema.field.doubleValue, "1.25"],
-    [ProjectOverviewWithMetricsStateSchema.field.uint64Value, 9],
-    [ProjectOverviewWithMetricsStateSchema.field.uint32Value, 9.5],
+    [ProjectOverviewSchema.field.status, "CLOSED"],
+    [ProjectOverviewSchema.field.status, 1.5],
+    [ProjectOverviewWithMetricsSchema.field.doubleValue, "1.25"],
+    [ProjectOverviewWithMetricsSchema.field.uint64Value, 9],
+    [ProjectOverviewWithMetricsSchema.field.uint32Value, 9.5],
   ] as const) {
     await expect(
       client.asGuest().createSubscription([
         state(
-          field === ProjectOverviewStateSchema.field.status
-            ? ProjectOverviewStateSchema
-            : ProjectOverviewWithMetricsStateSchema,
+          field === ProjectOverviewSchema.field.status
+            ? ProjectOverviewSchema
+            : ProjectOverviewWithMetricsSchema,
         )
           .where(eq(field, value))
           .observe(() => undefined),

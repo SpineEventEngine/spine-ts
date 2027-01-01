@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
@@ -20,7 +20,7 @@ import {
   type Subscription,
   type SubscriptionDelivery,
 } from "@spine-event-engine/client-node";
-import { KnownTypes, AnyPacker } from "@spine-event-engine/core";
+import { KnownTypes, AnyPacker } from "@spine-event-engine/base";
 import {
   BoardMessageSchema,
   BoardMessageViewSchema,
@@ -37,7 +37,13 @@ import {
   UserIdSchema,
   type UserId,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/user_pb.js";
-import { ActorContextSchema, ErrorSchema, ValidationErrorSchema } from "@spine-event-engine/proto";
+import {
+  ActorContextSchema,
+  ErrorSchema,
+  ValidationErrorSchema,
+  EventStreamQuerySchema,
+  type Event,
+} from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
   CompositeFilterSchema,
@@ -572,14 +578,24 @@ async function expectNoView(next: Promise<IteratorResult<SubscriptionDelivery>>)
 async function waitForStoredEvents(
   eventStore: EventStore,
   count: number,
-): Promise<Awaited<ReturnType<EventStore["read"]>>> {
+): Promise<readonly Event[]> {
+  const read = async () => {
+    const events: Event[] = [];
+    await eventStore.read(create(EventStreamQuerySchema), {
+      onNext(event) {
+        events.push(event);
+      },
+      onCompleted: () => undefined,
+    });
+    return events;
+  };
   const deadline = Time.currentTimeMillis() + 500;
   while (Time.currentTimeMillis() < deadline) {
-    const events = await eventStore.read();
+    const events = await read();
     if (events.length >= count) return events;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return eventStore.read();
+  return read();
 }
 
 async function waitForAnnouncement(context: BoundedContext, id: BoardId) {

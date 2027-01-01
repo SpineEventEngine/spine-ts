@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,8 +12,8 @@
  * the License.
  */
 
-import { clone, create, fromBinary, toBinary, type MessageShape } from "@bufbuild/protobuf";
-import { Time } from "@spine-event-engine/core/time";
+import { clone, create, equals, type Message, type MessageShape } from "@bufbuild/protobuf";
+import { Time } from "@spine-event-engine/time";
 import {
   ConstraintViolationSchema,
   VersionSchema,
@@ -22,10 +22,7 @@ import {
 } from "@spine-event-engine/proto";
 
 import type { DescriptorMessageSchema } from "./entity-metadata.js";
-import {
-  type StateTransitionResult,
-  validateEntityStateTransition,
-} from "./entity-transition-validation.js";
+import { type MessageValidationResult, Validate } from "@spine-event-engine/validation";
 
 /**
  * Lifecycle flags carried by an entity transaction draft and result.
@@ -133,6 +130,12 @@ export interface EntityTransactionOptions<Schema extends DescriptorMessageSchema
   readonly previous: MessageShape<Schema> | undefined;
 
   /**
+   * Independent Entity ID supplied by the repository-bound Entity.
+   * A standalone draft has no such ID.
+   */
+  readonly entityId?: unknown;
+
+  /**
    * Initial draft state. Defaults to a clone of `previous`, or an empty state for creations.
    */
   readonly draft?: MessageShape<Schema>;
@@ -182,9 +185,9 @@ export interface EntityTransactionAcceptedCommit<Schema extends DescriptorMessag
   readonly lifecycle: EntityTransactionLifecycleFlags;
 
   /**
-   * Successful transition validation result.
+   * Successful state validation result.
    */
-  readonly validation: StateTransitionResult & { readonly valid: true };
+  readonly validation: MessageValidationResult & { readonly valid: true };
 }
 
 /**
@@ -221,9 +224,9 @@ export interface EntityTransactionRejectedCommit<Schema extends DescriptorMessag
   readonly lifecycle: EntityTransactionLifecycleFlags;
 
   /**
-   * Failed transition validation result with validator violations.
+   * Failed state validation result with validator violations.
    */
-  readonly validation: StateTransitionResult & { readonly valid: false };
+  readonly validation: MessageValidationResult & { readonly valid: false };
 }
 
 /**
@@ -339,6 +342,8 @@ export class DraftStateError extends Error {
 export class EntityTransaction<Schema extends DescriptorMessageSchema> {
   readonly #schema: Schema;
 
+  readonly #entityId: unknown;
+
   readonly #previous: MessageShape<Schema> | undefined;
 
   readonly #initialDraft: MessageShape<Schema>;
@@ -360,6 +365,7 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
    */
   constructor(options: EntityTransactionOptions<Schema>) {
     this.#schema = options.schema;
+    this.#entityId = options.entityId;
     this.#previous =
       options.previous === undefined
         ? undefined
@@ -368,7 +374,8 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
       options.schema,
       options.draft ?? options.previous ?? create(options.schema),
     );
-    this.#initialDraft = TransactionDrafts.clone(options.schema, this.#draft);
+    this.#restoreId(this.#draft);
+    this.#initialDraft = this.#previous ?? TransactionDrafts.clone(options.schema, this.#draft);
     this.#version = {
       previous: clone(VersionSchema, options.version.previous),
       draft: clone(VersionSchema, options.version.draft),
@@ -468,6 +475,8 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
         this.#draft = before;
       }
       throw error;
+    } finally {
+      this.#restoreId(this.#draft);
     }
 
     return this.currentDraft;
@@ -487,12 +496,9 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
     this.#requireActiveForStateMutation("tryUpdate");
     const candidate = TransactionDrafts.clone(this.#schema, this.#draft);
     TransactionDrafts.invoke(mutator, candidate);
+    this.#restoreId(candidate);
 
-    const validation = validateEntityStateTransition({
-      schema: this.#schema,
-      previous: this.#previous,
-      next: candidate,
-    });
+    const validation = Validate.message(this.#schema, candidate);
     if (!validation.valid) {
       return Object.freeze(
         validation.violations.map((violation) =>
@@ -576,8 +582,10 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
 
     const previous = this.previous;
     const next = this.currentDraft;
-    const validation = this.#changed(next, producedEvents)
-      ? validateEntityStateTransition({ schema: this.#schema, previous, next })
+    this.#restoreId(next);
+    const changed = this.#changed(next, producedEvents);
+    const validation = changed
+      ? Validate.message(this.#schema, next)
       : { valid: true as const, violations: [] as const, error: undefined };
 
     if (!validation.valid) {
@@ -592,15 +600,13 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
     }
 
     this.#status = "committed";
-    const committed = this.#commitVersion(next, producedEvents);
-
     return {
       status: "accepted",
       previous,
       next,
       version: {
         previous: clone(VersionSchema, this.#version.previous),
-        committed,
+        committed: this.#commitVersion(changed),
       },
       lifecycle: this.lifecycle,
       validation,
@@ -608,15 +614,32 @@ export class EntityTransaction<Schema extends DescriptorMessageSchema> {
   }
 
   /**
+   * Keeps the route ID independent of edits to the state, including edits
+   * to a nested field of a message ID.
+   *
+   * @param state State entering a handler or leaving a mutation.
+   */
+  #restoreId(state: MessageShape<Schema>): void {
+    const id = this.#entityId;
+    if (id === undefined) return;
+    const field = this.#schema.fields[0];
+    if (!field) throw new TypeError("An Entity state must declare an ID field.");
+    const value =
+      field.fieldKind === "message" && typeof id === "object" && id !== null
+        ? clone(field.message, id as Message)
+        : id;
+    Reflect.set(state, field.localName, value);
+  }
+
+  /**
    * Advances the Entity version once for a visible change or produced Events.
    *
-   * @param next Accepted state.
-   * @param producedEvents Whether the handler produced Events.
+   * @param changed Whether this transaction requires a new version.
    * @returns The committed Spine Version.
    */
-  #commitVersion(next: MessageShape<Schema>, producedEvents: boolean): Version {
+  #commitVersion(changed: boolean): Version {
     const version = this.#version.previous;
-    if (!this.#changed(next, producedEvents)) {
+    if (!changed) {
       return clone(VersionSchema, version);
     }
     return create(VersionSchema, {
@@ -732,7 +755,7 @@ class AsyncMutatorError extends TypeError {
  */
 const TransactionDrafts = Object.freeze({
   /**
-   * Copies a draft through its schema, omitting unknown wire fields.
+   * Copies a draft through its schema, preserving unknown wire fields.
    *
    * @typeParam Schema Generated schema describing the state.
    * @param schema Schema used for encoding and decoding.
@@ -743,26 +766,24 @@ const TransactionDrafts = Object.freeze({
     schema: Schema,
     state: MessageShape<Schema>,
   ): MessageShape<Schema> {
-    return fromBinary(schema, toBinary(schema, state, { writeUnknownFields: false }));
+    return clone(schema, state);
   },
 
   /**
-   * Compares the encoded known fields of two drafts.
+   * Compares the known fields of two drafts.
    *
    * @typeParam Schema Generated schema shared by both drafts.
    * @param schema Schema used to encode the drafts.
    * @param left First draft to compare.
    * @param right Second draft to compare.
-   * @returns True when both drafts encode to the same known fields.
+   * @returns True when both drafts have the same known fields.
    */
   equal<Schema extends DescriptorMessageSchema>(
     schema: Schema,
     left: MessageShape<Schema>,
     right: MessageShape<Schema>,
   ): boolean {
-    const first = toBinary(schema, left, { writeUnknownFields: false });
-    const second = toBinary(schema, right, { writeUnknownFields: false });
-    return first.length === second.length && first.every((value, index) => value === second[index]);
+    return equals(schema, left, right);
   },
 
   /**

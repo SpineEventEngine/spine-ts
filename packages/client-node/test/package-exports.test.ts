@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { EntityColumn, EntityQuery, EntityQueryBuilder } from "../dist/index.js";
 import * as clientRoot from "../dist/index.js";
 import { GeneratedEntityColumns } from "../dist/codegen/index.js";
-import { ProjectOverviewStateSchema } from "../../core/test-fixtures/entity-column-fixtures.js";
+import { ProjectOverviewSchema } from "../../core/test-fixtures/entity-column-fixtures.js";
 import {
   EntityColumn as CoreEntityColumn,
   EntityQuery as CoreEntityQuery,
@@ -99,19 +99,19 @@ describe("@spine-event-engine/client-node built exports", () => {
     expect("GeneratedEntityColumns" in clientRoot).toBe(false);
     expect(GeneratedEntityColumns.define).toBeTypeOf("function");
 
-    const definition = GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
-      title: { field: ProjectOverviewStateSchema.field.title, comparison: "ordering" },
-      priority: { field: ProjectOverviewStateSchema.field.priority, comparison: "ordering" },
-      status: { field: ProjectOverviewStateSchema.field.status, comparison: "equality" },
-      dueAt: { field: ProjectOverviewStateSchema.field.dueAt, comparison: "ordering" },
-      owner: { field: ProjectOverviewStateSchema.field.owner, comparison: "equality" },
-      fingerprint: { field: ProjectOverviewStateSchema.field.fingerprint, comparison: "ordering" },
-      active: { field: ProjectOverviewStateSchema.field.active, comparison: "equality" },
-      sequence: { field: ProjectOverviewStateSchema.field.sequence, comparison: "ordering" },
+    const definition = GeneratedEntityColumns.define(ProjectOverviewSchema, {
+      title: { field: ProjectOverviewSchema.field.title, comparison: "ordering" },
+      priority: { field: ProjectOverviewSchema.field.priority, comparison: "ordering" },
+      status: { field: ProjectOverviewSchema.field.status, comparison: "equality" },
+      whenDue: { field: ProjectOverviewSchema.field.whenDue, comparison: "ordering" },
+      owner: { field: ProjectOverviewSchema.field.owner, comparison: "equality" },
+      fingerprint: { field: ProjectOverviewSchema.field.fingerprint, comparison: "ordering" },
+      active: { field: ProjectOverviewSchema.field.active, comparison: "equality" },
+      sequence: { field: ProjectOverviewSchema.field.sequence, comparison: "ordering" },
     });
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
 
-    expect(columns.title.descriptor).toBe(ProjectOverviewStateSchema.field.title);
-    expect(EntityColumn.register(ProjectOverviewStateSchema, definition)).toBe(columns);
+    expect(columns.title.descriptor).toBe(ProjectOverviewSchema.field.title);
+    expect(EntityColumn.register(ProjectOverviewSchema, definition)).toBe(columns);
   });
 });

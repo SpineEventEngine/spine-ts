@@ -13,8 +13,10 @@ public API and operational rules, see the [coding-agent reference](REFERENCE.md)
 
 Agent repositories use this factory to retain state, complete attributes, and
 Agent history across restarts. Each registered Agent state type has its own
-history table in the selected tenant schema. Atomic Agent commits save state, attributes, and
-request history together. Saved pending calls are not automatically resubmitted after
+history table in the selected tenant schema. Agent turns write changed state,
+active attributes, and audit history in order. A failure can leave completed
+writes in place. Each audit group is atomic within its history table.
+Saved pending calls are not automatically resubmitted after
 restart; an original Inbox input still pending may redeliver and create a new
 call. Model work does not keep a database transaction open.
 
@@ -88,7 +90,7 @@ pages independently. Await `factory.close()` when the application stops; it is
 idempotent, drains admitted work and pools, and reports cleanup failures. A
 closed factory cannot create new handles or check a connection.
 
-The provider supports record CRUD, compare-and-set, immutable append, Entity
+The provider supports record CRUD, compare-and-set, history replacement by ID, Entity
 state and event history, declared-column comparisons, logical groups, sorting,
 and limits through the common storage API. Inbox cleanup issues one DELETE for the shard, using the stored delivered
 status and retention deadline. It uses

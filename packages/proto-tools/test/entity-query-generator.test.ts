@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,6 +12,9 @@
  * the License.
  */
 
+import { create, setExtension } from "@bufbuild/protobuf";
+import { MessageOptionsSchema } from "@bufbuild/protobuf/wkt";
+import { EntityOptionSchema, EntityOption_Kind, entity } from "@spine-event-engine/proto";
 import type { Schema } from "@bufbuild/protoplugin";
 import { describe, expect, it } from "vitest";
 // prettier-ignore
@@ -20,12 +23,42 @@ import {
 } from "../../server/test-fixtures/generated/entity-metadata/project_states_pb.js";
 // prettier-ignore
 import {
-  file_entity_metadata_invalid_column,
-} from "../../server/test-fixtures/generated/entity-metadata/invalid-column_pb.js";
+  file_entity_metadata_invalid_column_states,
+} from "../../server/test-fixtures/generated/entity-metadata/invalid_column_states_pb.js";
+import { file_invalid_column_states } from "../../core/test-fixtures/generated/invalid_column_states_pb.js";
 import { file_project_states } from "../../core/test-fixtures/generated/project_states_pb.js";
 import { EntityQueryGenerator } from "../src/generation/entity-query-generator.js";
 
 describe("EntityQueryGenerator", () => {
+  it("generates an Agent query from the Entity kind option", () => {
+    const state = file_entity_metadata_project_states.messages.find(
+      (message) => message.name === "Project",
+    );
+    if (state === undefined) throw new Error("Project fixture missing");
+    const options = create(MessageOptionsSchema);
+    setExtension(options, entity, create(EntityOptionSchema, { kind: EntityOption_Kind.AGENT }));
+    const agent = { ...state, proto: { ...state.proto, options } };
+    const generated: string[] = [];
+    const schema = {
+      files: [{ ...file_entity_metadata_project_states, messages: [agent] }],
+      allFiles: [file_entity_metadata_project_states],
+      generateFile: (name: string) => {
+        generated.push(name);
+        return {
+          import: (symbol: string) => symbol,
+          importSchema: (message: { readonly name: string }) => `${message.name}Schema`,
+          preamble: () => undefined,
+          export: (kind: string, symbol: string) => `export ${kind} ${symbol}`,
+          print: () => undefined,
+        };
+      },
+    } as unknown as Schema;
+
+    EntityQueryGenerator.generate(schema);
+
+    expect(generated).toEqual(["entity-metadata/project_states_query.ts"]);
+  });
+
   it("emits a ready-to-import query for each eligible Entity kind", () => {
     const generated: string[] = [];
     const printed: string[] = [];
@@ -49,22 +82,22 @@ describe("EntityQueryGenerator", () => {
 
     expect(generated).toEqual(["entity-metadata/project_states_query.ts"]);
     const source = printed.join("\n");
-    expect(source).toContain("export const ProjectOverviewStateQuery:");
-    expect(source).toContain("export const ProjectOverviewStateQueryColumns:");
-    expect(source).toContain("export const ProjectStateQuery");
-    expect(source).toContain("export const ProjectWorkflowStateQuery");
+    expect(source).toContain("export const ProjectOverviewQuery:");
+    expect(source).toContain("export const ProjectOverviewQueryColumns:");
+    expect(source).toContain("export const ProjectQuery");
+    expect(source).toContain("export const ProjectWorkflowQuery");
     expect(source).toContain("GeneratedEntityColumns.define");
     expect(source).toContain("EntityColumn.register");
     expect(source).toContain(
-      '"priority": { field: ProjectOverviewStateSchema.field["priority"], comparison: "ordering" }',
+      '"priority": { field: ProjectOverviewSchema.field["priority"], comparison: "ordering" }',
     );
     expect(source).toContain('idField: "id"');
   });
 
   it("rejects invalid marked columns in a normal application model", () => {
     const schema = {
-      files: [file_entity_metadata_invalid_column],
-      allFiles: [file_entity_metadata_invalid_column],
+      files: [file_entity_metadata_invalid_column_states],
+      allFiles: [file_entity_metadata_invalid_column_states],
       generateFile: () => {
         throw new Error("invalid model must not emit a query");
       },
@@ -75,15 +108,17 @@ describe("EntityQueryGenerator", () => {
   });
 
   it.each([
-    ["ProjectOverviewWithTagsState", /column "tags" must be singular/u],
-    ["ProjectOverviewWithLabelCatalogState", /column "labels" must be singular/u],
-    ["ProjectOverviewWithDisplayLabelState", /column "label" must be singular/u],
+    ["ProjectOverviewWithTags", /column "tags" must be singular/u],
+    ["ProjectOverviewWithLabelCatalog", /column "labels" must be singular/u],
+    ["ProjectOverviewWithDisplayLabel", /column "label" must be singular/u],
   ])("rejects the %s fixture column even with a legacy allowance", (name, error) => {
-    const message = file_project_states.messages.find((candidate) => candidate.name === name);
+    const message = file_invalid_column_states.messages.find(
+      (candidate) => candidate.name === name,
+    );
     if (message === undefined) throw new Error(`Missing fixture state ${name}`);
     const schema = {
-      files: [{ ...file_project_states, messages: [message] }],
-      allFiles: [file_project_states],
+      files: [{ ...file_invalid_column_states, messages: [message] }],
+      allFiles: [file_invalid_column_states],
       options: { fixtureInvalidColumns: true },
       generateFile: () => {
         throw new Error("Invalid query must not be emitted");
@@ -96,7 +131,7 @@ describe("EntityQueryGenerator", () => {
 
   it("rejects a reserved system column despite a legacy allowance", () => {
     const state = file_entity_metadata_project_states.messages.find(
-      (candidate) => candidate.name === "ProjectOverviewState",
+      (candidate) => candidate.name === "ProjectOverview",
     );
     if (state === undefined) throw new Error("Missing overview state fixture");
     const name = state.fields.find((field) => field.localName === "name");
@@ -118,7 +153,7 @@ describe("EntityQueryGenerator", () => {
 
   it("emits the comparison families of a valid state without hiding other invalid fixtures", () => {
     const overview = file_project_states.messages.find(
-      (candidate) => candidate.name === "ProjectOverviewState",
+      (candidate) => candidate.name === "ProjectOverview",
     );
     if (overview === undefined) throw new Error("Missing overview fixture");
     const printed: string[] = [];
@@ -127,7 +162,7 @@ describe("EntityQueryGenerator", () => {
       allFiles: [file_project_states],
       generateFile: () => ({
         import: (name: string) => name,
-        importSchema: () => "ProjectOverviewStateSchema",
+        importSchema: () => "ProjectOverviewSchema",
         preamble: () => undefined,
         export: (kind: string, name: string) => `export ${kind} ${name}`,
         print: (...parts: readonly string[]) => printed.push(parts.join("")),
@@ -136,19 +171,19 @@ describe("EntityQueryGenerator", () => {
     EntityQueryGenerator.generate(schema);
     const source = printed.join("\n");
     expect(source).toContain(
-      '"status": { field: ProjectOverviewStateSchema.field["status"], comparison: "equality" }',
+      '"status": { field: ProjectOverviewSchema.field["status"], comparison: "equality" }',
     );
     expect(source).toContain(
-      '"fingerprint": { field: ProjectOverviewStateSchema.field["fingerprint"], comparison: "ordering" }',
+      '"fingerprint": { field: ProjectOverviewSchema.field["fingerprint"], comparison: "ordering" }',
     );
     expect(source).toContain(
-      '"active": { field: ProjectOverviewStateSchema.field["active"], comparison: "equality" }',
+      '"active": { field: ProjectOverviewSchema.field["active"], comparison: "equality" }',
     );
     expect(source).toContain(
-      '"dueAt": { field: ProjectOverviewStateSchema.field["dueAt"], comparison: "ordering" }',
+      '"whenDue": { field: ProjectOverviewSchema.field["whenDue"], comparison: "ordering" }',
     );
     expect(source).toContain(
-      '"owner": { field: ProjectOverviewStateSchema.field["owner"], comparison: "equality" }',
+      '"owner": { field: ProjectOverviewSchema.field["owner"], comparison: "equality" }',
     );
   });
 
@@ -177,7 +212,7 @@ describe("EntityQueryGenerator", () => {
 
   it("rejects an Entity state with no canonical ID field", () => {
     const overview = file_project_states.messages.find(
-      (candidate) => candidate.name === "ProjectOverviewState",
+      (candidate) => candidate.name === "ProjectOverview",
     );
     if (overview === undefined) throw new Error("Missing overview fixture");
     const schema = {

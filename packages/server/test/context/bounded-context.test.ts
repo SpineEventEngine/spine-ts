@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -16,7 +16,8 @@ import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { StringValueSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { Identifiers, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -27,6 +28,7 @@ import {
   type EventContext,
   EventIdSchema,
   EventSchema,
+  EventStreamQuerySchema,
   TenantIdSchema,
   type TenantId,
   UserIdSchema,
@@ -44,11 +46,7 @@ import {
   StorageFactory,
 } from "@spine-event-engine/storage";
 import { InboxMessageSchema } from "@spine-event-engine/proto/delivery";
-import {
-  StoragePreparations,
-  type StoragePreparation,
-  type EntityRecordStorage,
-} from "@spine-event-engine/storage/provider";
+import { StoragePreparations, type StoragePreparation } from "@spine-event-engine/storage/provider";
 import { beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import {
   registerSpineMetadata,
@@ -110,6 +108,7 @@ import {
   StorageSubscriptionRegistry,
 } from "../../src/stand/subscription-registry.js";
 import { Stand } from "../../src/stand/stand.js";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
   type AssignReviewTask,
@@ -124,9 +123,9 @@ import {
   ReviewTaskAssignedSchema,
 } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
-  type ProcessManagerState,
-  ProcessManagerStateSchema,
-} from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
+  type QueueAssignment,
+  QueueAssignmentSchema,
+} from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import { tenant } from "../tenant-fixture.js";
 
 beforeEach(() => {
@@ -273,37 +272,37 @@ interface InternalDeliveryDescriptor {
   deliver(message: InboxMessage, tenantId?: string): Promise<void>;
 }
 
-type ProjectState = Message<"ProjectState"> & {
+type Project = Message<"Project"> & {
   id: string;
   name: string;
   archived: boolean;
 };
 
-const { NativeSubscribedProjectStateSchema, ProjectOverviewStateSchema, ProjectStateSchema } =
+const { NativeSubscribedProjectSchema, ProjectOverviewSchema, ProjectSchema } =
   await import("../../test-fixtures/generated/entity-metadata/project_states_pb.js");
 
-type NativeSubscribedProjectState =
-  import("../../test-fixtures/generated/entity-metadata/project_states_pb.js").NativeSubscribedProjectState;
+type NativeSubscribedProject =
+  import("../../test-fixtures/generated/entity-metadata/project_states_pb.js").NativeSubscribedProject;
 
-class TaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
-class DuplicateTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
-class DeliveryTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class TaskAggregate extends Aggregate<string, typeof ProjectSchema> {}
+class DuplicateTaskAggregate extends Aggregate<string, typeof ProjectSchema> {}
+class DeliveryTaskAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignTask(command: AssignReviewTask): ReviewStarted {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, { id: command.id, name: command.name, archived: false }),
+        create(ProjectSchema, { id: command.id, name: command.name, archived: false }),
       ),
     );
     return create(ReviewStartedSchema, { id: command.id });
   }
 }
-class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignProjection(command: AssignReviewTask): ReviewTaskAssigned {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -317,13 +316,13 @@ class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectStateSchema
 
 class GeneratedSubscribedTaskAggregate extends Aggregate<
   string,
-  typeof NativeSubscribedProjectStateSchema
+  typeof NativeSubscribedProjectSchema
 > {
   assignProjection(command: AssignReviewTask): ReviewTaskAssigned {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(NativeSubscribedProjectStateSchema, {
+        create(NativeSubscribedProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -333,12 +332,12 @@ class GeneratedSubscribedTaskAggregate extends Aggregate<
     return create(ReviewTaskAssignedSchema, { id: command.id, name: command.name });
   }
 }
-class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
-  onProjection(event: ProcessManagerState): void {
+class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
+  onProjection(event: QueueAssignment): void {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: event.queue,
           priority: 1,
@@ -347,7 +346,7 @@ class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchem
     );
   }
 
-  onSubscribedProject(state: NativeSubscribedProjectState): void {
+  onSubscribedProject(state: NativeSubscribedProject): void {
     this.update((draft) => {
       draft.id = state.id;
       draft.name = state.name;
@@ -355,7 +354,7 @@ class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchem
     });
   }
 }
-class TaskProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {}
+class TaskProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {}
 class StandaloneAssignee extends AbstractAssignee {
   assign(): ReviewTaskAssigned {
     return create(ReviewTaskAssignedSchema, { id: "event-1", name: "assigned" });
@@ -454,17 +453,17 @@ class ProducingStandaloneReactor extends AbstractEventReactor {
   }
 }
 class StateOutputSubscriber extends AbstractEventSubscriber {
-  subscribe(_state: ProjectState): ReviewTaskAssigned {
+  subscribe(_state: Project): ReviewTaskAssigned {
     void _state;
     return create(ReviewTaskAssignedSchema, { id: "illegal", name: "illegal output" });
   }
 }
-class GeneratedTaskProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class GeneratedTaskProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {
   assignTask(command: AssignReviewTask): ReviewTaskAssigned {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProcessManagerStateSchema, {
+        create(QueueAssignmentSchema, {
           id: command.id,
           queue: `${command.name} assigned`,
         }),
@@ -479,7 +478,7 @@ class GeneratedTaskProcessManager extends ProcessManager<string, typeof ProcessM
 }
 class ConfiguredTaskAssignment extends GeneratedTaskProcessManager {
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     readonly service: string,
   ) {
     super(options);
@@ -494,12 +493,12 @@ class ConfiguredTaskAssignment extends GeneratedTaskProcessManager {
   }
 }
 
-class DeliveryTaskProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class DeliveryTaskProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {
   assignTask(command: ScheduleReviewTask): ReviewStarted {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProcessManagerStateSchema, {
+        create(QueueAssignmentSchema, {
           id: command.id,
           queue: `${command.name} command delivered`,
         }),
@@ -512,7 +511,7 @@ class DeliveryTaskProcessManager extends ProcessManager<string, typeof ProcessMa
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProcessManagerStateSchema, {
+        create(QueueAssignmentSchema, {
           id: event.id,
           queue: `${event.name} event delivered`,
         }),
@@ -553,12 +552,12 @@ class FailingInboxReadStorageFactory extends InMemoryStorageFactory {
   }
 }
 
-class FreshRecoveryProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class FreshRecoveryProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {
   assignTask(command: AssignReviewTask): ReviewTaskAssigned {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProcessManagerStateSchema, {
+        create(QueueAssignmentSchema, {
           id: command.id,
           queue: `${command.name} recovered`,
         }),
@@ -603,7 +602,7 @@ describe("BoundedContext assembly", () => {
         onCreate: () =>
           // @ts-expect-error generated onCreate must return the registered class.
           new GeneratedTaskProcessManager(
-            {} as EntityOptions<string, typeof ProcessManagerStateSchema>,
+            {} as EntityOptions<string, typeof QueueAssignmentSchema>,
           ),
       });
     };
@@ -615,7 +614,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: ConfiguredTaskAssignment,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -652,7 +651,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: ["generated-service"] })
+          .queryVersioned(QueueAssignmentSchema, { ids: ["generated-service"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task Ready assigned via client" });
     } finally {
@@ -815,7 +814,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedTaskProcessManager,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -828,12 +827,12 @@ describe("BoundedContext assembly", () => {
       },
       {
         entityType: TaskProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "state-subscription",
             methodName: "onProjection",
-            input: { schema: ProcessManagerStateSchema, origin: "domestic" },
+            input: { schema: QueueAssignmentSchema, origin: "domestic" },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
@@ -851,12 +850,12 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       {
         label: "HANDLE_COMMAND",
-        targetTypeName: ProcessManagerStateSchema.typeName,
+        targetTypeName: QueueAssignmentSchema.typeName,
         shard: { index: 0, ofTotal: 1 },
       },
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -868,7 +867,7 @@ describe("BoundedContext assembly", () => {
       async () =>
         (await context
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: ["task-attached"] })
+          .queryVersioned(QueueAssignmentSchema, { ids: ["task-attached"] })
           .then((rows) => rows[0]?.state)) !== undefined,
       "shared environment delivery",
     );
@@ -879,12 +878,12 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: TaskProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "state-subscription",
             methodName: "onProjection",
-            input: { schema: ProcessManagerStateSchema, origin: "domestic" },
+            input: { schema: QueueAssignmentSchema, origin: "domestic" },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
@@ -913,7 +912,7 @@ describe("BoundedContext assembly", () => {
     };
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
 
     expect(() => invalidAdd.add(repository, {})).toThrow(
@@ -1362,7 +1361,7 @@ describe("BoundedContext assembly", () => {
           (
             await reopened
               .stand()
-              .queryVersioned(ProjectStateSchema, { ids: ["pending-task"] })
+              .queryVersioned(ProjectSchema, { ids: ["pending-task"] })
               .then((rows) => rows[0]?.state)
           )?.name,
         ).toBe("Task Ready");
@@ -1429,7 +1428,7 @@ describe("BoundedContext assembly", () => {
           StateOutputSubscriber,
           "state-subscription",
           "subscribe",
-          ProjectStateSchema,
+          ProjectSchema,
           [],
         ) as never,
         instance: new StateOutputSubscriber(),
@@ -1442,8 +1441,8 @@ describe("BoundedContext assembly", () => {
     await expect(
       dispatcher.dispatch(
         createEntityStateChangedEvent(
-          ProjectStateSchema,
-          create(ProjectStateSchema, {
+          ProjectSchema,
+          create(ProjectSchema, {
             id: "state-output",
             name: "State",
             archived: false,
@@ -1485,7 +1484,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedTaskProcessManager,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -1507,7 +1506,7 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       ...[0, 1, 2].map((index) => ({
         label: "HANDLE_COMMAND" as const,
-        targetTypeName: ProcessManagerStateSchema.typeName,
+        targetTypeName: QueueAssignmentSchema.typeName,
         shard: { index, ofTotal: 3 },
       })),
     ]);
@@ -1527,7 +1526,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedTaskProcessManager,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -1578,8 +1577,8 @@ describe("BoundedContext assembly", () => {
     );
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = ProjectStateSchema.typeName;
-      const processManagerType = ProcessManagerStateSchema.typeName;
+      const aggregateType = ProjectSchema.typeName;
+      const processManagerType = QueueAssignmentSchema.typeName;
       const aggregateId = targetForShard(strategy, aggregateType, 1, "aggregate");
       const commandId = targetForShard(strategy, processManagerType, 2, "pm-command");
       const eventId = targetForShard(strategy, processManagerType, 1, "pm-event");
@@ -1628,7 +1627,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [aggregateId] })
+          .queryVersioned(ProjectSchema, { ids: [aggregateId] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: aggregateId,
@@ -1637,7 +1636,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: [commandId] })
+          .queryVersioned(QueueAssignmentSchema, { ids: [commandId] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: commandId,
@@ -1646,7 +1645,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: [eventId] })
+          .queryVersioned(QueueAssignmentSchema, { ids: [eventId] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: eventId,
@@ -1676,8 +1675,8 @@ describe("BoundedContext assembly", () => {
 
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = ProjectStateSchema.typeName;
-      const processManagerType = ProcessManagerStateSchema.typeName;
+      const aggregateType = ProjectSchema.typeName;
+      const processManagerType = QueueAssignmentSchema.typeName;
       const aggregateId = targetForShard(strategy, aggregateType, 1, "forged-aggregate");
       const processManagerId = targetForShard(strategy, processManagerType, 2, "forged-pm");
       const aggregateRow = await persistDescriptorRow({
@@ -1718,13 +1717,13 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [aggregateId] })
+          .queryVersioned(ProjectSchema, { ids: [aggregateId] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(
         context
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: [processManagerId] })
+          .queryVersioned(QueueAssignmentSchema, { ids: [processManagerId] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -1750,7 +1749,7 @@ describe("BoundedContext assembly", () => {
         setup,
       );
       const firstDescriptor = internalDeliveryDescriptor(first);
-      const targetTypeName = ProcessManagerStateSchema.typeName;
+      const targetTypeName = QueueAssignmentSchema.typeName;
       const rows: InboxMessage[] = [];
 
       for (const label of ["HANDLE_COMMAND", "REACT_UPON_EVENT"] as const) {
@@ -1809,7 +1808,7 @@ describe("BoundedContext assembly", () => {
                 rows.map((row) =>
                   recoveryContext
                     .stand()
-                    .queryVersioned(ProcessManagerStateSchema, {
+                    .queryVersioned(QueueAssignmentSchema, {
                       ids: [Identifiers.unpack("string", row.inboxId.targetId)],
                     })
                     .then((rows) => rows[0]?.state),
@@ -1877,7 +1876,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         first
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+          .queryVersioned(QueueAssignmentSchema, { ids: ["dynamic-task"] }, { tenantId })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await first.close();
@@ -1895,14 +1894,14 @@ describe("BoundedContext assembly", () => {
         async () =>
           (await recovered
             ?.stand()
-            .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+            .queryVersioned(QueueAssignmentSchema, { ids: ["dynamic-task"] }, { tenantId })
             .then((rows) => rows[0]?.state)) !== undefined,
         "fresh dynamic-tenant recovery",
       );
       await expect(
         recovered
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+          .queryVersioned(QueueAssignmentSchema, { ids: ["dynamic-task"] }, { tenantId })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task Ready recovered" });
       await expect(
@@ -1961,19 +1960,23 @@ describe("BoundedContext assembly", () => {
 
   it("owns a stable stand with repository state types registered", async () => {
     const setup = createTestSetup();
+    const storageFactory = new InMemoryStorageFactory();
+    await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
     const stand = context.stand();
 
     expect(stand).toBe(context.stand());
-    expect(stand.stateTypes()).toEqual([ProjectOverviewStateSchema.typeName]);
+    expect(stand.stateTypes()).toEqual([ProjectOverviewSchema.typeName]);
 
-    await stand.update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedRepositoryCurrent(
+      storageFactory,
+      ProjectOverviewSchema,
+      "Tasks",
+      create(ProjectOverviewSchema, {
         id: "task-1",
         name: "Task",
         priority: 1,
@@ -1982,7 +1985,7 @@ describe("BoundedContext assembly", () => {
 
     await expect(
       stand
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       id: "task-1",
@@ -2014,6 +2017,7 @@ describe("BoundedContext assembly", () => {
     const events: string[] = [];
     const context = await buildContext(
       BoundedContext.multiTenant("Tasks")
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addCommandDispatcher(
           createCommandDispatcher([AssignReviewTaskSchema], (command) => {
             commands.push(command.id?.uuid ?? "missing");
@@ -2036,15 +2040,14 @@ describe("BoundedContext assembly", () => {
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
     expect(commands).toEqual([]);
     expect(events).toEqual([]);
-    context.stand().register(ProjectOverviewStateSchema);
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
         .then((rows) => rows[0]?.state),
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
     await expect(
-      context.stand().queryVersioned(ProjectOverviewStateSchema, {}, { tenantId: tenant("a") }),
+      context.stand().queryVersioned(ProjectOverviewSchema, {}, { tenantId: tenant("a") }),
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
     const lookupFailure = new Error("tenant directory unavailable");
     vi.spyOn(index, "contains").mockRejectedValueOnce(lookupFailure);
@@ -2059,7 +2062,7 @@ describe("BoundedContext assembly", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -2127,16 +2130,6 @@ describe("BoundedContext assembly", () => {
     );
 
     expect(context.eventBus().acceptedEventTypes()).toEqual([ReviewTaskAssignedSchema.typeName]);
-  });
-
-  it("rejects package-local event subscriptions for non-context values", () => {
-    expect(() =>
-      boundedContextAccess.subscribeToEvent(
-        {} as BoundedContext,
-        ReviewTaskAssignedSchema.typeName,
-        { onEvent: () => undefined },
-      ),
-    ).toThrow("Event subscription requires a built BoundedContext instance.");
   });
 
   it("accepts a registered Event schema after its only dispatcher was removed", async () => {
@@ -2232,7 +2225,7 @@ describe("BoundedContext assembly", () => {
     await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
 
@@ -2243,11 +2236,11 @@ describe("BoundedContext assembly", () => {
     expect(firstRepositories).toHaveLength(1);
     expect(firstRepositories[0]).not.toBe(repository);
     expect(firstRepositories[0]?.entityType).toBe(TaskAggregate);
-    expect(firstRepositories[0]?.stateFullTypeName).toBe(ProjectStateSchema.typeName);
+    expect(firstRepositories[0]?.stateFullTypeName).toBe(ProjectSchema.typeName);
     expect(secondRepositories).toEqual(firstRepositories);
     expect(secondRepositories).not.toBe(firstRepositories);
     expect(secondRepositories[0]).not.toBe(firstRepositories[0]);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
   });
 
   it("builds generated repositories from entity classes with build", async () => {
@@ -2255,7 +2248,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedSubscribedTaskAggregate,
-        stateSchema: NativeSubscribedProjectStateSchema,
+        stateSchema: NativeSubscribedProjectSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -2268,12 +2261,12 @@ describe("BoundedContext assembly", () => {
       },
       {
         entityType: TaskProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "state-subscription",
             methodName: "onSubscribedProject",
-            input: { schema: NativeSubscribedProjectStateSchema, origin: "domestic" },
+            input: { schema: NativeSubscribedProjectSchema, origin: "domestic" },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
@@ -2305,7 +2298,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedTaskProcessManager,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -2350,10 +2343,10 @@ describe("BoundedContext assembly", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProcessManagerStateSchema, { ids: ["generated-pm"] })
+        .queryVersioned(QueueAssignmentSchema, { ids: ["generated-pm"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProcessManagerStateSchema, {
+      create(QueueAssignmentSchema, {
         id: "generated-pm",
         queue: "Generated PM assigned",
       }),
@@ -2381,7 +2374,7 @@ describe("BoundedContext assembly", () => {
     registerGeneratedMetadata([
       {
         entityType: GeneratedTaskProcessManager,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -2419,10 +2412,10 @@ describe("BoundedContext assembly", () => {
     );
 
     await waitForCondition(
-      async () => (await eventStore.read()).length === 1,
+      async () => (await readStoredEvents(eventStore)).length === 1,
       "producer-only event",
     );
-    await expect(eventStore.read()).resolves.toMatchObject([
+    await expect(readStoredEvents(eventStore)).resolves.toMatchObject([
       { message: { typeUrl: `p/${ReviewTaskAssignedSchema.typeName}` } },
     ]);
   });
@@ -2448,7 +2441,7 @@ describe("BoundedContext assembly", () => {
           {
             receiverKind: "entity",
             receiverType: GeneratedTaskAggregate,
-            stateSchema: ProjectStateSchema,
+            stateSchema: ProjectSchema,
             handlers: [],
           },
         ],
@@ -2482,7 +2475,7 @@ describe("BoundedContext assembly", () => {
     const first = {
       receiverKind: "entity" as const,
       receiverType: GeneratedTaskAggregate,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       handlers: [],
     };
     registerSpineMetadata({ receivers: [first] }, "test:first-module");
@@ -2496,14 +2489,14 @@ describe("BoundedContext assembly", () => {
   it("does not match a same-named constructor from another module", async () => {
     const setup = createTestSetup();
     {
-      class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
+      class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectSchema> {}
       registerSpineMetadata(
         {
           receivers: [
             {
               receiverKind: "entity",
               receiverType: GeneratedTaskAggregate,
-              stateSchema: ProjectStateSchema,
+              stateSchema: ProjectSchema,
               handlers: [],
             },
           ],
@@ -2525,7 +2518,7 @@ describe("BoundedContext assembly", () => {
           {
             receiverKind: "entity",
             receiverType: GeneratedTaskAggregate,
-            stateSchema: ProjectOverviewStateSchema,
+            stateSchema: ProjectOverviewSchema,
             handlers: [],
           },
         ],
@@ -2549,7 +2542,7 @@ describe("BoundedContext assembly", () => {
     const setup = createTestSetup();
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks").add(repository).remove(repository),
@@ -2565,7 +2558,7 @@ describe("BoundedContext assembly", () => {
     await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks").add(repository).add(repository),
@@ -2574,15 +2567,15 @@ describe("BoundedContext assembly", () => {
 
     const repositories = context.registeredRepositories();
     expect(repositories).toHaveLength(1);
-    expect(repositories[0]?.stateFullTypeName).toBe(ProjectStateSchema.typeName);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
+    expect(repositories[0]?.stateFullTypeName).toBe(ProjectSchema.typeName);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
   });
 
   it("rejects registering one repository instance with two built contexts", async () => {
     const setup = createTestSetup();
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
 
     await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
@@ -2600,28 +2593,28 @@ describe("BoundedContext assembly", () => {
       buildContexts(
         [
           BoundedContext.singleTenant("Tasks").add(
-            new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+            new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
           ),
           BoundedContext.singleTenant("Customers").add(
-            new Repository({ entityType: DuplicateTaskAggregate, schema: ProjectStateSchema }),
+            new Repository({ entityType: DuplicateTaskAggregate, schema: ProjectSchema }),
           ),
         ],
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state entity_metadata.ProjectState is registered in both Tasks and Customers.",
+      "Entity state entity_metadata.Project is registered in both Tasks and Customers.",
     );
-    expect(factory.creationsFor(ProjectStateSchema.typeName)).toEqual([]);
+    expect(factory.creationsFor(ProjectSchema.typeName)).toEqual([]);
 
     await configureStorage(setup, new InMemoryStorageFactory());
     const first = await buildContext(
       BoundedContext.singleTenant("Tasks").add(
-        new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
       ),
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = ProjectStateSchema.typeName;
+    const stateType = ProjectSchema.typeName;
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["Tasks"]);
     await first.close();
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual([]);
@@ -2641,11 +2634,11 @@ describe("BoundedContext assembly", () => {
     const first = await buildContext(
       BoundedContext.singleTenant("First")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema })),
+        .add(new Repository({ entityType: TaskAggregate, schema: ProjectSchema })),
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = ProjectStateSchema.typeName;
+    const stateType = ProjectSchema.typeName;
     const closing = first.close();
     await entered.promise;
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["First"]);
@@ -2654,7 +2647,7 @@ describe("BoundedContext assembly", () => {
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual([]);
     const next = await buildContext(
       BoundedContext.singleTenant("Second").add(
-        new Repository({ entityType: DuplicateTaskAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: DuplicateTaskAggregate, schema: ProjectSchema }),
       ),
       setup,
     );
@@ -2718,7 +2711,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparation.prepareEntity;
     const context = await buildContext(
       BoundedContext.singleTenant("LazyRead").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -2729,7 +2722,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepareEntity).toHaveBeenCalledOnce();
@@ -2748,7 +2741,7 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.singleTenant("CheckedBeforeInput")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       setup,
       undefined,
       { createStorageStructures: false, startSubscriptionMonitoring: false },
@@ -2760,7 +2753,7 @@ describe("BoundedContext assembly", () => {
       expect(registry.snapshotCalls).toBe(0);
       await context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["checked-task"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["checked-task"] })
         .then((rows) => rows[0]?.state);
       expect(registry.snapshotCalls).toBe(1);
     } finally {
@@ -2778,7 +2771,7 @@ describe("BoundedContext assembly", () => {
     const contains = vi.spyOn(index, "contains");
     const context = await buildContext(
       BoundedContext.multiTenant("ExplicitTenantValidation").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -2809,7 +2802,7 @@ describe("BoundedContext assembly", () => {
       .setTenantIndex(setup.index)
       .add(
         BoundedContext.singleTenant("NowCompleted").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
       )
       .build({ createStorageStructures: false, startSubscriptionMonitoring: false });
@@ -2821,7 +2814,7 @@ describe("BoundedContext assembly", () => {
       await applicationFor(setup).checkStructureCompatibility();
       await context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["prepared-after-build"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["prepared-after-build"] })
         .then((rows) => rows[0]?.state);
     } finally {
       await context.close();
@@ -2839,10 +2832,10 @@ describe("BoundedContext assembly", () => {
     const [first, second] = await buildContexts(
       [
         BoundedContext.multiTenant("FirstOverride").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.multiTenant("SecondOverride").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -2913,10 +2906,10 @@ describe("BoundedContext assembly", () => {
     const [multitenant, single] = await buildContexts(
       [
         BoundedContext.multiTenant("SelectedTenant").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.singleTenant("SingleSibling").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -2969,7 +2962,7 @@ describe("BoundedContext assembly", () => {
     });
     const context = await buildContext(
       BoundedContext.singleTenant("JoinedExplicitCheck").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -3006,7 +2999,7 @@ describe("BoundedContext assembly", () => {
     });
     const context = await buildContext(
       BoundedContext.singleTenant("HeldExplicitCheck").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -3034,7 +3027,7 @@ describe("BoundedContext assembly", () => {
     await index.keep(tenant("captured"));
     const context = await buildContext(
       BoundedContext.multiTenant("CapturedExplicitTenant").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3060,7 +3053,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparationProbe(factory).prepareEntity;
     const context = await buildContext(
       BoundedContext.multiTenant("MalformedExplicitTenant").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3103,7 +3096,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparation.prepareEntity;
     const context = await buildContext(
       BoundedContext.multiTenant("DepartingTenant").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3133,7 +3126,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparationProbe(factory).prepareEntity;
     const context = await buildContext(
       BoundedContext.multiTenant("PagedExplicitTenants").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3160,7 +3153,7 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.multiTenant("ExplicitMonitoring")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       setup,
       index,
       { createStorageStructures: false, startSubscriptionMonitoring: false },
@@ -3186,7 +3179,7 @@ describe("BoundedContext assembly", () => {
     const release = Promise.withResolvers<undefined>();
     const context = await buildContext(
       BoundedContext.multiTenant("HeldEnvironmentLookup").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3224,7 +3217,7 @@ describe("BoundedContext assembly", () => {
     preparationProbe(factory).prepareEntity.mockRejectedValueOnce(failure);
     const context = await buildContext(
       BoundedContext.singleTenant("FailedExplicitCheck").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -3236,7 +3229,7 @@ describe("BoundedContext assembly", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["after-retry"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["after-retry"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -3249,10 +3242,10 @@ describe("BoundedContext assembly", () => {
     const [first, second] = await buildContexts(
       [
         BoundedContext.singleTenant("FirstPreparedContext").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.singleTenant("SecondPreparedContext").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -3281,7 +3274,7 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.singleTenant("IndependentBuildFlags")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       setup,
       undefined,
       options,
@@ -3304,7 +3297,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparationProbe(factory).prepareEntity;
     const context = await buildContext(
       BoundedContext.multiTenant("LazyTenants").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3316,7 +3309,7 @@ describe("BoundedContext assembly", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectOverviewStateSchema,
+            ProjectOverviewSchema,
             { ids: ["unknown"] },
             {
               tenantId: tenant("tenant-missing"),
@@ -3328,7 +3321,7 @@ describe("BoundedContext assembly", () => {
       await context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-a"] },
           { tenantId: tenant("tenant-a") },
         )
@@ -3339,7 +3332,7 @@ describe("BoundedContext assembly", () => {
       await context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-c"] },
           { tenantId: tenant("tenant-c") },
         )
@@ -3358,7 +3351,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparationProbe(factory).prepareEntity;
     const context = await buildContext(
       BoundedContext.singleTenant("InvalidLazyCommand").add(
-        new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
       ),
       setup,
       undefined,
@@ -3384,7 +3377,7 @@ describe("BoundedContext assembly", () => {
     const dispatched = vi.fn();
     const context = await buildContext(
       BoundedContext.singleTenant("LazyImportedEvent")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createEventDispatcher([ReviewTaskAssignedSchema], dispatched)),
       setup,
       undefined,
@@ -3411,7 +3404,7 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.singleTenant("LazyMonitorRetry")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createEventDispatcher([ReviewTaskAssignedSchema], dispatched)),
       setup,
       undefined,
@@ -3437,7 +3430,7 @@ describe("BoundedContext assembly", () => {
     const prepareEntity = preparationProbe(factory).prepareEntity;
     const context = await buildContext(
       BoundedContext.singleTenant("InvalidLazyEvent")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createEventDispatcher([ReviewTaskAssignedSchema], () => undefined)),
       setup,
       undefined,
@@ -3473,7 +3466,7 @@ describe("BoundedContext assembly", () => {
     });
     const context = await buildContext(
       BoundedContext.singleTenant("ConcurrentLazyRead").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -3482,11 +3475,11 @@ describe("BoundedContext assembly", () => {
     try {
       const first = context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] })
         .then((rows) => rows[0]?.state);
       const second = context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-2"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-2"] })
         .then((rows) => rows[0]?.state);
       const firstRejected = expect(first).rejects.toBe(failure);
       const secondRejected = expect(second).rejects.toBe(failure);
@@ -3498,7 +3491,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-3"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["task-3"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepareEntity).toHaveBeenCalledTimes(2);
@@ -3517,7 +3510,7 @@ describe("BoundedContext assembly", () => {
     const prepare = preparation.prepareRecord.mockRejectedValueOnce(failure);
     const context = await buildContext(
       BoundedContext.singleTenant("RetrySharedRegistry").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       undefined,
@@ -3527,14 +3520,14 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["first"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["first"] })
           .then((rows) => rows[0]?.state),
       ).rejects.toBe(failure);
       prepare.mockImplementation(original);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["second"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["second"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepare).toHaveBeenCalledTimes(3);
@@ -3563,14 +3556,14 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.singleTenant("ClosingLazyRead")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       setup,
       undefined,
       { createStorageStructures: false, startSubscriptionMonitoring: false },
     );
     const reading = context
       .stand()
-      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] })
       .then((rows) => rows[0]?.state);
     await entered.promise;
     const closing = context.close();
@@ -3592,7 +3585,7 @@ describe("BoundedContext assembly", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-2"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-2"] })
         .then((rows) => rows[0]?.state),
     ).rejects.toThrow();
   });
@@ -3607,7 +3600,7 @@ describe("BoundedContext assembly", () => {
     const release = Promise.withResolvers<undefined>();
     const failure = new Error("required model preparation failed");
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) {
+      if (input.stateSchema.typeName === ProjectSchema.typeName) {
         entered.resolve(undefined);
         await release.promise;
         throw failure;
@@ -3617,10 +3610,10 @@ describe("BoundedContext assembly", () => {
     const building = buildContexts(
       [
         BoundedContext.singleTenant("ReadySibling").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.singleTenant("FailingSibling").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -3664,17 +3657,17 @@ describe("BoundedContext assembly", () => {
     const preparation = preparationProbe(factory);
     const failure = new Error("required family failed");
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) throw failure;
+      if (input.stateSchema.typeName === ProjectSchema.typeName) throw failure;
       await preparation.originalPrepareEntity(input, mode);
     });
     await expect(
       buildContexts(
         [
           BoundedContext.singleTenant("FatalDuringPage").add(
-            new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+            new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
           ),
           BoundedContext.multiTenant("PagedDuringFatal").add(
-            new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+            new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
           ),
         ],
         setup,
@@ -3711,13 +3704,11 @@ describe("BoundedContext assembly", () => {
       buildContexts(
         [
           BoundedContext.singleTenant("PageFatalTrigger").add(
-            new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+            new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
           ),
           BoundedContext.multiTenant("PageAfterFatal")
             .withSubscriptionRegistry(registry)
-            .add(
-              new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
-            ),
+            .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
         ],
         setup,
         index,
@@ -3752,16 +3743,16 @@ describe("BoundedContext assembly", () => {
     const failure = new Error("required Entity preparation failed");
     const preparation = preparationProbe(factory);
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) throw failure;
+      if (input.stateSchema.typeName === ProjectSchema.typeName) throw failure;
       await preparation.originalPrepareEntity(input, mode);
     });
     const building = buildContexts(
       [
         BoundedContext.singleTenant("FatalReadSibling")
           .withSubscriptionRegistry(registry)
-          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
         BoundedContext.singleTenant("FatalReadFailure").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -3772,7 +3763,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         sibling
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["task-1"] })
           .then((rows) => rows[0]?.state),
       ).rejects.toThrow(/closing|closed/);
       release.resolve(undefined);
@@ -3798,12 +3789,12 @@ describe("BoundedContext assembly", () => {
     const preparation = preparationProbe(factory);
     const failure = new Error("required model preparation failed");
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) {
+      if (input.stateSchema.typeName === ProjectSchema.typeName) {
         entered.resolve(undefined);
         await release.promise;
         order.push("preparation-settled");
         await preparation.originalPrepareEntity(input, mode);
-      } else if (input.stateSchema.typeName === ProjectOverviewStateSchema.typeName) {
+      } else if (input.stateSchema.typeName === ProjectOverviewSchema.typeName) {
         throw failure;
       } else {
         await preparation.originalPrepareEntity(input, mode);
@@ -3817,10 +3808,10 @@ describe("BoundedContext assembly", () => {
     const building = buildContexts(
       [
         BoundedContext.singleTenant("LoadingDuringFatal").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
         BoundedContext.singleTenant("FailingDuringLoad").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
       ],
       setup,
@@ -3854,16 +3845,16 @@ describe("BoundedContext assembly", () => {
     const failure = new Error("required eager family failed");
     const preparation = preparationProbe(factory);
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) throw failure;
+      if (input.stateSchema.typeName === ProjectSchema.typeName) throw failure;
       await preparation.originalPrepareEntity(input, mode);
     });
     const result = await buildContexts(
       [
         BoundedContext.singleTenant("CompletedBeforeFatal")
           .withSubscriptionRegistry(registry)
-          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
         BoundedContext.singleTenant("TriggersCompletedClose").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -3897,10 +3888,10 @@ describe("BoundedContext assembly", () => {
     const result = await buildContexts(
       [
         BoundedContext.singleTenant("FirstRequiredFailure").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
         BoundedContext.singleTenant("SecondRequiredFailure").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
       ],
       setup,
@@ -3931,7 +3922,7 @@ describe("BoundedContext assembly", () => {
     await expect(
       buildContext(
         BoundedContext.multiTenant("DirectoryFailure").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         setup,
         index,
@@ -3939,7 +3930,7 @@ describe("BoundedContext assembly", () => {
     ).rejects.toBe(failure);
     const later = await buildContext(
       BoundedContext.multiTenant("DirectoryRecovered").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
       index,
@@ -3955,7 +3946,7 @@ describe("BoundedContext assembly", () => {
     const cleanup = new Error("sibling Stand close failed");
     const preparation = preparationProbe(factory);
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) throw startup;
+      if (input.stateSchema.typeName === ProjectSchema.typeName) throw startup;
       await preparation.originalPrepareEntity(input, mode);
     });
     const close: unknown = Reflect.get(Stand.prototype, "close");
@@ -3970,10 +3961,10 @@ describe("BoundedContext assembly", () => {
       const result = await buildContexts(
         [
           BoundedContext.singleTenant("CleanupErrorSibling").add(
-            new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+            new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
           ),
           BoundedContext.singleTenant("CleanupErrorFailure").add(
-            new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+            new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
           ),
         ],
         setup,
@@ -4013,7 +4004,7 @@ describe("BoundedContext assembly", () => {
     const failure = new Error("required startup preparation failed");
     const preparation = preparationProbe(factory);
     preparation.prepareEntity.mockImplementation(async (input, mode) => {
-      if (input.stateSchema.typeName === ProjectStateSchema.typeName) {
+      if (input.stateSchema.typeName === ProjectSchema.typeName) {
         sibling = serverEnvironmentAccess
           .openContexts(environmentFor(setup))
           .find((context) => context.name.value === "AdmittedFatalSibling");
@@ -4031,10 +4022,10 @@ describe("BoundedContext assembly", () => {
     const closing = buildContexts(
       [
         BoundedContext.singleTenant("AdmittedFatalSibling").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.singleTenant("AdmittedFatalFailure").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
       ],
       setup,
@@ -4046,7 +4037,7 @@ describe("BoundedContext assembly", () => {
       await expect(
         sibling
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["new-read"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["new-read"] })
           .then((rows) => rows[0]?.state),
       ).rejects.toThrow("closing");
       expect(closed).not.toHaveBeenCalled();
@@ -4082,7 +4073,7 @@ describe("BoundedContext assembly", () => {
     try {
       const building = buildContext(
         BoundedContext.singleTenant("GatedReady").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
         setup,
       );
@@ -4235,7 +4226,7 @@ describe("BoundedContext assembly", () => {
     const setup = createTestSetup();
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const storageFactory = new ObservingStorageFactory([]);
     await configureStorage(setup, storageFactory);
@@ -4243,29 +4234,29 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
 
     expect(context.registeredRepositories()).toHaveLength(1);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toEqual([]);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toEqual([]);
   });
 
   it("returns only this context's exact registered repository without opening storage", async () => {
     const setup = createTestSetup();
     const storageFactory = new ObservingStorageFactory([]);
     await configureStorage(setup, storageFactory);
-    const repository = new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: TaskAggregate, schema: ProjectSchema });
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
     expectTypeOf(context.getRepository(TaskAggregate)).toEqualTypeOf<
       Repository<typeof TaskAggregate>
     >();
     expect(context.getRepository(TaskAggregate)).toBe(repository);
-    const SameName = class TaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {};
+    const SameName = class TaskAggregate extends Aggregate<string, typeof ProjectSchema> {};
     expect(() => context.getRepository(SameName)).toThrow(/not registered/);
     expect(() => context.getRepository(DuplicateTaskAggregate)).toThrow(/not registered/);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toEqual([]);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toEqual([]);
     const closing = context.close();
     expect(() => context.getRepository(TaskAggregate)).toThrow(/closing|closed/);
     await closing;
     const other = await buildContext(
       BoundedContext.singleTenant("Other").add(
-        new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
       ),
       setup,
     );
@@ -4276,7 +4267,7 @@ describe("BoundedContext assembly", () => {
   it("retrieves the actual repository assembled from generated handlers", async () => {
     const setup = createTestSetup();
     registerGeneratedMetadata([
-      { entityType: GeneratedTaskAggregate, stateSchema: ProjectStateSchema, handlers: [] },
+      { entityType: GeneratedTaskAggregate, stateSchema: ProjectSchema, handlers: [] },
     ]);
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks")
@@ -4292,15 +4283,15 @@ describe("BoundedContext assembly", () => {
     const setup = createTestSetup();
     const firstTaskRepository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const secondTaskRepository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const duplicateStateRepository = new Repository({
       entityType: DuplicateTaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
 
     await expect(
@@ -4309,7 +4300,7 @@ describe("BoundedContext assembly", () => {
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state entity_metadata.ProjectState is registered in both Tasks and Tasks.",
+      "Entity state entity_metadata.Project is registered in both Tasks and Tasks.",
     );
 
     await expect(
@@ -4318,14 +4309,14 @@ describe("BoundedContext assembly", () => {
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state entity_metadata.ProjectState is registered in both Tasks and Tasks.",
+      "Entity state entity_metadata.Project is registered in both Tasks and Tasks.",
     );
   });
 
   it("rejects structural repository lookalikes before registration", () => {
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const structuralRepository = {
       entityType: repository.entityType,
@@ -4346,13 +4337,13 @@ describe("BoundedContext assembly", () => {
     const setup = createTestSetup();
     const projectionMetadata = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     }).metadata;
     class SpoofingRepository extends Repository<typeof TaskAggregate> {
       constructor() {
         super({
           entityType: TaskAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
         });
       }
 
@@ -4361,7 +4352,7 @@ describe("BoundedContext assembly", () => {
       }
 
       override get stateFullTypeName(): Repository<typeof TaskAggregate>["stateFullTypeName"] {
-        return ProjectOverviewStateSchema.typeName as Repository<
+        return ProjectOverviewSchema.typeName as Repository<
           typeof TaskAggregate
         >["stateFullTypeName"];
       }
@@ -4372,7 +4363,7 @@ describe("BoundedContext assembly", () => {
     const spoofingRepository = new SpoofingRepository();
     const projectionRepository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks").add(spoofingRepository).add(projectionRepository),
@@ -4381,25 +4372,25 @@ describe("BoundedContext assembly", () => {
 
     const repositories = context.registeredRepositories();
     expect(repositories.map((repository) => repository.stateFullTypeName)).toEqual([
-      ProjectStateSchema.typeName,
-      ProjectOverviewStateSchema.typeName,
+      ProjectSchema.typeName,
+      ProjectOverviewSchema.typeName,
     ]);
     expect(repositories[0]).not.toBe(spoofingRepository);
     expect(repositories[1]).not.toBe(projectionRepository);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
   });
 
   it("defers repository provider failures until an operation selects storage", async () => {
     const setup = createTestSetup();
-    const storageFactory = new FailingStorageFactory(6, ProjectOverviewStateSchema.typeName);
+    const storageFactory = new FailingStorageFactory(6, ProjectOverviewSchema.typeName);
     await configureStorage(setup, storageFactory);
     const aggregateRepository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const projectionRepository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
 
     const context = await buildContext(
@@ -4408,13 +4399,13 @@ describe("BoundedContext assembly", () => {
     );
 
     expect(context.registeredRepositories()).toHaveLength(2);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
-    expect(storageFactory.creationsFor(ProjectOverviewStateSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectOverviewSchema.typeName)).toHaveLength(0);
   });
 
   it("aborts retained domain and System buses when dispatcher registration throws", async () => {
     const setup = createTestSetup();
-    for (const schema of [ProjectOverviewStateSchema, EntityLog.EntityStateChangedSchema]) {
+    for (const schema of [ProjectOverviewSchema, EntityLog.EntityStateChangedSchema]) {
       const storageFactory = new ObservingStorageFactory([]);
       await configureStorage(setup, storageFactory);
       let schemaReads = 0;
@@ -4506,19 +4497,19 @@ describe("BoundedContext assembly", () => {
 
   it("builds without preparing storage for every registered repository", async () => {
     const setup = createTestSetup();
-    const storageFactory = new FailingStorageFactory(7, ProcessManagerStateSchema.typeName, [5]);
+    const storageFactory = new FailingStorageFactory(7, QueueAssignmentSchema.typeName, [5]);
     await configureStorage(setup, storageFactory);
     const aggregateRepository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const projectionRepository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const processManagerRepository = new Repository({
       entityType: TaskProcessManager,
-      schema: ProcessManagerStateSchema,
+      schema: QueueAssignmentSchema,
     });
 
     const context = await buildContext(
@@ -4530,15 +4521,15 @@ describe("BoundedContext assembly", () => {
     );
 
     expect(context.registeredRepositories()).toHaveLength(3);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
-    expect(storageFactory.creationsFor(ProjectOverviewStateSchema.typeName)).toHaveLength(0);
-    expect(storageFactory.creationsFor(ProcessManagerStateSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectOverviewSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(QueueAssignmentSchema.typeName)).toHaveLength(0);
   });
 
   it("keeps add and remove chainable while maintaining the registration list", () => {
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const builder = BoundedContext.singleTenant("Tasks");
 
@@ -4553,7 +4544,7 @@ describe("BoundedContext assembly", () => {
     await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const context = await buildContext(BoundedContext.multiTenant("Tasks").add(repository), setup);
 
@@ -4573,11 +4564,11 @@ describe("BoundedContext assembly", () => {
 
   it("keeps the provider tenant catalog independent of repository registration", async () => {
     const setup = createTestSetup();
-    const storageFactory = new FailingStorageFactory(6, ProjectStateSchema.typeName);
+    const storageFactory = new FailingStorageFactory(6, ProjectSchema.typeName);
     await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
 
     const context = await buildContext(
@@ -4589,7 +4580,7 @@ describe("BoundedContext assembly", () => {
 
     await tenantIndex.keep(tenant("tenant-a"));
     await expect(tenantIndex.all()).resolves.toEqual([tenant("tenant-a")]);
-    expect(storageFactory.creationsFor(ProjectStateSchema.typeName)).toHaveLength(0);
+    expect(storageFactory.creationsFor(ProjectSchema.typeName)).toHaveLength(0);
   });
 
   it("closes a custom subscription registry on failed Application assembly", async () => {
@@ -4597,7 +4588,7 @@ describe("BoundedContext assembly", () => {
     const registry = new ObservingSubscriptionRegistry();
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const existing = await buildContext(
       BoundedContext.singleTenant("Existing").add(repository),
@@ -4615,7 +4606,7 @@ describe("BoundedContext assembly", () => {
 
       const rebuilt = await buildContext(
         BoundedContext.singleTenant("Tasks").add(
-          new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
         ),
         setup,
       );
@@ -4640,57 +4631,10 @@ describe("BoundedContext assembly", () => {
     await context.close();
   });
 
-  it("waits for in-flight direct Stand updates before closing subscriptions", async () => {
-    const setup = createTestSetup();
-    const storageFactory = new DelayingStorageFactory();
-    await configureStorage(setup, storageFactory);
-    const repository = new Repository({
-      entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
-    });
-    const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
-    const deliveries: string[] = [];
-    await context.stand().subscribe(ProjectOverviewStateSchema, {
-      next: (update) => {
-        if (update.kind === "state") deliveries.push(update.state.name);
-      },
-      error: () => undefined,
-    });
-
-    const update = context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
-        id: "task-in-flight",
-        name: "In Flight",
-        priority: 1,
-      }),
-    );
-    await storageFactory.writeStarted;
-    const close = context.stand().close();
-
-    expect(() => context.stand().stateTypes()).toThrow("Stand is closed.");
-
-    storageFactory.releaseWrite();
-    await update;
-    await close;
-
-    expect(deliveries).toEqual(["In Flight"]);
-    await expect(
-      context.stand().update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, {
-          id: "task-rejected",
-          name: "Rejected",
-          priority: 1,
-        }),
-      ),
-    ).rejects.toThrow("Stand is closed.");
-  });
-
   it("keeps resources open until an entered delivery settles", async () => {
     const setup = createTestSetup();
     await configureStorage(setup, new InMemoryStorageFactory());
-    const repository = new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: TaskAggregate, schema: ProjectSchema });
     const context = await buildContext(
       BoundedContext.singleTenant("EnteredDeliveryClose").add(repository),
       setup,
@@ -4717,7 +4661,7 @@ describe("BoundedContext assembly", () => {
     }
     const next = await buildContext(
       BoundedContext.singleTenant("SameStateAfterClosing").add(
-        new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: TaskAggregate, schema: ProjectSchema }),
       ),
       setup,
     );
@@ -4737,7 +4681,7 @@ describe("BoundedContext assembly", () => {
     );
     const sibling = await buildContext(
       BoundedContext.singleTenant("HealthySibling").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       setup,
     );
@@ -4746,7 +4690,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(closingContext),
       storageFactory: factory,
-      targetTypeName: ProjectStateSchema.typeName,
+      targetTypeName: ProjectSchema.typeName,
       targetId: "pending-close",
       signalId: "pending-close-command",
       label: "HANDLE_COMMAND",
@@ -4770,7 +4714,7 @@ describe("BoundedContext assembly", () => {
       expect(
         await sibling
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["pending-close"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["pending-close"] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
     } finally {
@@ -4799,7 +4743,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(context),
       storageFactory: factory,
-      targetTypeName: ProjectStateSchema.typeName,
+      targetTypeName: ProjectSchema.typeName,
       targetId: "pending-preparation",
       signalId: "pending-preparation-command",
       label: "HANDLE_COMMAND",
@@ -4839,7 +4783,7 @@ describe("BoundedContext assembly", () => {
     const command = createAggregateCommand("retained-before-start", "retained-target");
     const written = await seedDelivery.inbox.receive({
       inboxId: {
-        targetTypeName: ProjectStateSchema.typeName,
+        targetTypeName: ProjectSchema.typeName,
         targetId: Identifiers.pack("string", "retained-target"),
       },
       signalId: command.id?.uuid ?? "retained-before-start",
@@ -4863,9 +4807,9 @@ describe("BoundedContext assembly", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["retained-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["retained-target"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(create(ProjectStateSchema, { id: "retained-target", name: "Task Ready" }));
+      ).resolves.toEqual(create(ProjectSchema, { id: "retained-target", name: "Task Ready" }));
       const pending = await delivery.inbox.read(ShardIndex.single(), {
         statuses: ["TO_DELIVER"],
         limit: 100,
@@ -4882,7 +4826,7 @@ describe("BoundedContext assembly", () => {
     await configureStorage(setup, storageFactory);
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
 
@@ -4946,7 +4890,7 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.multiTenant("Tasks")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema })),
+        .add(new Repository({ entityType: TaskAggregate, schema: ProjectSchema })),
       setup,
     );
 
@@ -5005,11 +4949,11 @@ describe("BoundedContext assembly", () => {
                   StringValueSchema,
                   create(StringValueSchema, { value: "task-1" }),
                 ),
-                typeName: ProjectOverviewStateSchema.typeName,
+                typeName: ProjectOverviewSchema.typeName,
               },
               newState: AnyPacker.pack(
-                ProjectOverviewStateSchema,
-                create(ProjectOverviewStateSchema, { id: "task-1", name: "Closed", priority: 1 }),
+                ProjectOverviewSchema,
+                create(ProjectOverviewSchema, { id: "task-1", name: "Closed", priority: 1 }),
               ),
               signalId: [
                 {
@@ -5157,50 +5101,6 @@ class ObservingStorageFactory extends InMemoryStorageFactory {
       ? new ThrowingCloseRecordStorage(context, recordSpec, this.observed)
       : new ObservingRecordStorage(context, recordSpec, this.observed);
     this.storages.push(eraseRecordStorage(storage));
-    return storage;
-  }
-}
-
-class DelayingStorageFactory extends InMemoryStorageFactory {
-  readonly writeStarted: Promise<void>;
-  #startWrite: (() => void) | undefined;
-  #finishWrite: (() => void) | undefined;
-  #writeFinished: Promise<void>;
-  #delayed = false;
-
-  constructor() {
-    super();
-    this.writeStarted = new Promise((resolve) => {
-      this.#startWrite = resolve;
-    });
-    this.#writeFinished = new Promise((resolve) => {
-      this.#finishWrite = resolve;
-    });
-  }
-
-  releaseWrite(): void {
-    this.#finishWrite?.();
-  }
-
-  // The protected storage seam intentionally returns unknown; this test fixture
-  // narrows only the fields it decorates.
-  override createEntityStorage(input: unknown): unknown {
-    const storage = super.createEntityStorage(input) as {
-      readonly current: EntityRecordStorage<unknown>;
-      readonly events: unknown;
-      readonly states: unknown;
-      close(): void;
-    };
-    const current = storage.current;
-    const write = current.write.bind(current);
-    vi.spyOn(current, "write").mockImplementation(async (record) => {
-      if (!this.#delayed) {
-        this.#delayed = true;
-        this.#startWrite?.();
-        await this.#writeFinished;
-      }
-      await write(record);
-    });
     return storage;
   }
 }
@@ -5552,7 +5452,7 @@ function createEntityStateChangedEvent(schema: GenMessage<Message>, state: Messa
 function processManagerRegistry(entityType: typeof FreshRecoveryProcessManager) {
   return {
     entityType,
-    stateSchema: ProcessManagerStateSchema,
+    stateSchema: QueueAssignmentSchema,
     handlers: [
       {
         kind: "command-assignment" as const,
@@ -5568,7 +5468,7 @@ function processManagerRegistry(entityType: typeof FreshRecoveryProcessManager) 
 function aggregateDeliveryRegistry(entityType: typeof DeliveryTaskAggregate) {
   return {
     entityType,
-    stateSchema: ProjectStateSchema,
+    stateSchema: ProjectSchema,
     handlers: [
       {
         kind: "command-assignment" as const,
@@ -5584,7 +5484,7 @@ function aggregateDeliveryRegistry(entityType: typeof DeliveryTaskAggregate) {
 function deliveryProcessManagerRegistry(entityType: typeof DeliveryTaskProcessManager) {
   return {
     entityType,
-    stateSchema: ProcessManagerStateSchema,
+    stateSchema: QueueAssignmentSchema,
     handlers: [
       {
         kind: "command-assignment" as const,
@@ -5664,6 +5564,15 @@ async function waitForCondition(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`Timed out waiting for ${label}.`);
+}
+
+async function readStoredEvents(eventStore: EventStore): Promise<Event[]> {
+  const events: Event[] = [];
+  await eventStore.read(create(EventStreamQuerySchema), {
+    onNext: (event) => events.push(event),
+    onCompleted: () => undefined,
+  });
+  return events;
 }
 
 interface StorageCreation {

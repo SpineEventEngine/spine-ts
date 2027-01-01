@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { createPool, type RowDataPacket } from "mysql2/promise";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -86,9 +86,8 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
         await expect(reopened.readModelRequest(agent, "missing")).resolves.toBeUndefined();
         const page = await reopened.read({ entityId: agent, view: { kind: "full" }, count: 10 });
         expect(page.entries).toHaveLength(1);
-        await expect(reopened.append(agent, modelRequest(callId, occurredAt(22n)))).rejects.toThrow(
-          /immutable|conflict/i,
-        );
+        await reopened.append(agent, modelRequest(callId, occurredAt(22n)));
+        expect((await reopened.readModelRequest(agent, callId))?.whenOccurred?.seconds).toBe(22n);
       } finally {
         reopened.close();
       }
@@ -158,7 +157,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
     const input: AgentHistoryStorageInput<string> = {
@@ -174,7 +173,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     await factory.close();
     const reopened = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -238,7 +237,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
         ],
       });
       await pool.execute(`UPDATE \`${table}\` SET when_nanos = 0 WHERE ID = ?`, [expectedId]);
-      await expect(history.append("ticket-mysql", entry)).rejects.toThrow();
+      await expect(history.append("ticket-mysql", entry)).resolves.toBeUndefined();
       history.close();
     } finally {
       await reopened.close();
@@ -247,44 +246,35 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     }
   }, 120_000);
 
-  it("rolls back an immutable audit group when its later row conflicts", async () => {
+  it("replaces a repeated audit ID and its ordering fields within one group", async () => {
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
       .build();
-    const run = randomUUID();
-    const input = {
-      ...scope,
-      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
-      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
-    };
-    const history = AgentHistoryStorageFactories.create(factory, input);
-    const first = event("batch-first", occurredAt(1_789_100_001n), false);
-    const original = conversation("batch-conflict", "dialog", occurredAt(1_789_100_002n));
-    const conflicting = response("batch-conflict", "dialog", occurredAt(1_789_100_002n));
+    const agent = `batch-${randomUUID()}`;
+    const history = AgentHistoryStorageFactories.create(factory, scope);
+    const first = conversation("same", "reply", occurredAt(2n));
+    const last = conversation("same", "reply", occurredAt(3n));
     try {
-      await history.append("ticket", original);
-      await expect(history.appendAll("ticket", [first, conflicting])).rejects.toThrow();
-      const page = await history.read({
-        entityId: "ticket",
-        view: { kind: "full" },
-        count: 4,
-        maxBytes: 10000,
-      });
-      expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
-        "batch-conflict",
-      ]);
-      await history.appendAll("ticket", [original]);
+      await history.appendAll(agent, [first, last]);
+      const page = await history.read({ entityId: agent, view: { kind: "full" }, count: 5 });
+      expect(page.entries).toHaveLength(1);
+      expect(page.entries[0] && toBinary(AgentHistoryEntrySchema, page.entries[0])).toEqual(
+        toBinary(
+          AgentHistoryEntrySchema,
+          create(AgentHistoryEntrySchema, { ...last, agent: scope.agent(agent) }),
+        ),
+      );
     } finally {
       history.close();
       await factory.close();
     }
-  }, 120_000);
+  });
 
   it("rejects a hidden or incomplete per-type index during a read-only schema check", async () => {
     const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -323,7 +313,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = "history_" + randomUUID().replaceAll("-", "");
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     const history = AgentHistoryStorageFactories.create(factory, {

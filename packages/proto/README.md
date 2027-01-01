@@ -155,3 +155,24 @@ names and `core/event.proto` omits the prefix option. Their entries include a
 separate checksum for each adapted file. The transport contract in
 `transport.proto` matches its upstream source byte for byte.
 See [source verification](proto/README.md) for how both checksums are verified.
+
+## Agent state declarations
+
+An Agent declares its Entity kind on its state message. For example, a support Agent prepares a reply for one ticket.
+
+```proto
+import "spine/options.proto";
+
+// Holds the proposed reply for a support ticket.
+message SupportDraft {
+    option (entity).kind = AGENT;
+
+    // Identifies the ticket the Agent is answering.
+    string ticket = 1;
+
+    // Contains the reply awaiting approval.
+    string reply = 2 [(column) = true];
+}
+```
+
+The value `AGENT = 5` extends the JVM definition of `EntityOption.Kind` in Spine TS. The number `4` still means `ENTITY`. An application declares a concrete kind so the generator can determine the typed schema and query columns.

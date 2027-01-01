@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,7 @@ import {
 } from "../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import type { TimeProvider } from "@spine-event-engine/core/time";
+import type { TimeProvider } from "@spine-event-engine/time";
 import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import { CommandSchema } from "@spine-event-engine/proto";
 
@@ -61,11 +61,6 @@ import {
   Stand,
   type StandReadResult,
   StandStateTypeError,
-  type StandSubscription,
-  type StandSubscribeOptions,
-  type StandObserver,
-  StandSubscriptionCapacityError,
-  type StandUpdate,
   Aggregate,
   AbstractAssignee,
   AsyncCommandHandler,
@@ -105,25 +100,27 @@ import {
   type CreateProject,
   CreateProjectSchema,
 } from "../test-fixtures/generated/entity-metadata/project_commands_pb.js";
-import { EmptyStateSchema } from "../test-fixtures/generated/entity-metadata/empty_pb.js";
-import { InvalidColumnStateSchema } from "../test-fixtures/generated/entity-metadata/invalid-column_pb.js";
-import { InvalidTagStateSchema } from "../test-fixtures/generated/entity-metadata/invalid-tag_pb.js";
+import {
+  EmptyProjectSchema,
+  ProjectSearchSchema,
+} from "../test-fixtures/generated/entity-metadata/invalid_entity_states_pb.js";
+import { InvalidColumnProjectSchema } from "../test-fixtures/generated/entity-metadata/invalid_column_states_pb.js";
+import { InvalidTagProjectSchema } from "../test-fixtures/generated/entity-metadata/invalid_tag_states_pb.js";
 import {
   type ProjectCreated,
   ProjectCreatedSchema,
 } from "../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
   file_entity_metadata_project_states,
-  ProjectOverviewStateSchema,
-  ProjectSearchStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "../test-fixtures/generated/entity-metadata/project_states_pb.js";
-import { UnknownKindStateSchema } from "../test-fixtures/generated/entity-metadata/unknown-kind_pb.js";
+import { UntypedProjectSchema } from "../test-fixtures/generated/entity-metadata/unknown_kind_states_pb.js";
 import {
-  FullVisibilityStateSchema,
-  HiddenStateSchema,
-  ProcessManagerStateSchema,
-} from "../test-fixtures/generated/entity-metadata/visibility_pb.js";
+  VisibleProjectSchema,
+  HiddenProjectSchema,
+  QueueAssignmentSchema,
+} from "../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 
 it("exports nominal standalone handler base classes", () => {
   class Assignee extends AbstractAssignee {}
@@ -138,7 +135,7 @@ it("exports nominal standalone handler base classes", () => {
   expect(new Subscriber()).toBeInstanceOf(AbstractEventSubscriber);
 });
 
-class PublicRuntimeSmokeAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class PublicRuntimeSmokeAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignCommand(command: CreateProject): void {
     void command;
   }
@@ -239,9 +236,7 @@ describe("@spine-event-engine/server", () => {
         "SpecScanner",
         "SpineServices",
         "Stand",
-        "StandConflictError",
         "StandStateTypeError",
-        "StandSubscriptionCapacityError",
         "StorageSubscriptionRegistry",
         "StateUpdateRouting",
         "ThirdPartyContext",
@@ -259,7 +254,6 @@ describe("@spine-event-engine/server", () => {
         "createEntityTransaction",
         "failSignalIntake",
         "isEntitySchema",
-        "validateEntityStateTransition",
       ].sort(),
     );
 
@@ -271,11 +265,6 @@ describe("@spine-event-engine/server", () => {
     expectTypeOf(exportsContext.stand()).toEqualTypeOf<Stand>();
     expectTypeOf(exportsContext.catchUpReadSide()).toEqualTypeOf<Promise<ReadCatchUpResult>>();
     expectTypeOf<StandReadResult>().toExtend<{ readonly state: Message }>();
-    expectTypeOf<StandSubscription>().toExtend<{ readonly closed: boolean }>();
-    expectTypeOf<StandUpdate>().toExtend<{ readonly typeName: string; readonly id: unknown }>();
-    expectTypeOf<StandUpdate["kind"]>().toEqualTypeOf<"state" | "removal">();
-    expectTypeOf<StandObserver<typeof ProjectOverviewStateSchema>["next"]>().toBeFunction();
-    expect(StandSubscriptionCapacityError).toBeTypeOf("function");
     expectTypeOf<InboxMessage>().not.toHaveProperty("claim");
     expectTypeOf<InboxPage["contents"]>().toBeFunction();
     expectTypeOf<InboxPage["next"]>().toBeFunction();
@@ -296,7 +285,6 @@ describe("@spine-event-engine/server", () => {
     expectTypeOf<ServerEnvironment["subscriptionQueueCapacity"]>().toEqualTypeOf<
       number | undefined
     >();
-    expectTypeOf<StandSubscribeOptions>().not.toHaveProperty("queueLimit");
     expectTypeOf<SpineServicesOptions>().not.toHaveProperty("queueLimit");
     expectTypeOf<{
       delivery: {
@@ -435,7 +423,7 @@ describe("@spine-event-engine/server", () => {
 
     const repository = new Repository({
       entityType: PublicRuntimeSmokeAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const application = await Application.newBuilder()
       .setServerEnvironment(ServerEnvironment.newBuilder().build())
@@ -446,7 +434,7 @@ describe("@spine-event-engine/server", () => {
     if (context === undefined) throw new Error("Expected PublicRuntimeSmoke Bounded Context.");
     const handlers = EntityHandlers.define(
       PublicRuntimeSmokeAggregate,
-      ProjectStateSchema,
+      ProjectSchema,
       (builder) => [
         builder.assign(CreateProjectSchema, "assignCommand"),
         builder.subscribe(ProjectCreatedSchema, "onAggregateChanged"),
@@ -485,48 +473,46 @@ describe("@spine-event-engine/server", () => {
     }
   });
 
-  it("extracts entity kind, default visibility, routing hints, columns, and set-once fields", () => {
-    const metadata = describeEntityMetadata(ProjectOverviewStateSchema);
+  it("extracts visibility, routing hints and columns without duplicating the kind", () => {
+    const metadata = describeEntityMetadata(ProjectOverviewSchema);
 
-    expect(metadata.fullTypeName).toBe(ProjectOverviewStateSchema.typeName);
+    expect(metadata.fullTypeName).toBe(ProjectOverviewSchema.typeName);
     expect(metadata.fileName).toBe("entity-metadata/project_states.proto");
-    expect(metadata.kind).toBe("projection");
     expect(metadata.internal).toBe(false);
     expect(metadata.idField.name).toBe("id");
     expect(metadata.idField.number).toBe(1);
     expect(metadata.firstFieldRoutingHint.strategy).toBe("first-field");
     expect(metadata.firstFieldRoutingHint.field.name).toBe("id");
     expect(metadata.columns.map((field) => field.name)).toEqual(["name", "priority", "attachment"]);
-    expect(metadata.setOnceFields.map((field) => field.name)).toEqual(["id"]);
+    expect(metadata).not.toHaveProperty("kind");
     expect(metadata).not.toHaveProperty("semanticTags");
   });
 
   it("ignores legacy Aggregate visibility and preserves descriptor order", () => {
-    const metadata = describeEntityMetadata(ProjectStateSchema);
+    const metadata = describeEntityMetadata(ProjectSchema);
 
-    expect(metadata.kind).toBe("aggregate");
     expect(metadata.internal).toBe(false);
     expect(metadata.columns.map((field) => field.name)).toEqual(["name"]);
-    expect(metadata.setOnceFields.map((field) => field.name)).toEqual(["id"]);
   });
 
   it("applies the file internal option and explicit public overrides", () => {
-    const processManagerMetadata = describeEntityMetadata(ProcessManagerStateSchema);
+    const processManagerMetadata = describeEntityMetadata(QueueAssignmentSchema);
 
-    expect(processManagerMetadata.kind).toBe("process-manager");
     expect(processManagerMetadata.internal).toBe(false);
     expect(processManagerMetadata.columns.map((field) => field.name)).toEqual(["queue"]);
-    expect(describeEntityMetadata(FullVisibilityStateSchema).internal).toBe(false);
-    expect(describeEntityMetadata(HiddenStateSchema).internal).toBe(false);
+    expect(describeEntityMetadata(VisibleProjectSchema).internal).toBe(false);
+    expect(describeEntityMetadata(HiddenProjectSchema).internal).toBe(false);
     expect(describeEntityMetadata(InternalProjectQueueSchema).internal).toBe(true);
     expect(describeEntityMetadata(PublicQueueStatsSchema).internal).toBe(false);
   });
 
-  it("includes Aggregate columns and ignores generic Entity column declarations", () => {
-    expect(describeEntityMetadata(ProjectStateSchema).columns.map((field) => field.name)).toEqual([
+  it("requires a concrete kind to describe an Entity", () => {
+    expect(describeEntityMetadata(ProjectSchema).columns.map((field) => field.name)).toEqual([
       "name",
     ]);
-    expect(describeEntityMetadata(ProjectSearchStateSchema).columns).toEqual([]);
+    expect(() => describeEntityMetadata(ProjectSearchSchema)).toThrow(
+      /requires a concrete Entity kind/,
+    );
   });
 
   it("uses generated schemas from checked-in fixture Proto sources", () => {
@@ -534,8 +520,8 @@ describe("@spine-event-engine/server", () => {
   });
 
   it("distinguishes entity schemas from non-entity schemas", () => {
-    expect(isEntitySchema(ProjectOverviewStateSchema)).toBe(true);
-    expect(isEntitySchema(ProjectSearchStateSchema)).toBe(true);
+    expect(isEntitySchema(ProjectOverviewSchema)).toBe(true);
+    expect(isEntitySchema(ProjectSearchSchema)).toBe(true);
     expect(isEntitySchema(CommandSchema)).toBe(false);
   });
 
@@ -545,15 +531,15 @@ describe("@spine-event-engine/server", () => {
   });
 
   it("throws clear errors for unsupported entity metadata combinations", () => {
-    expect(() => describeEntityMetadata(EmptyStateSchema)).toThrow(
+    expect(() => describeEntityMetadata(EmptyProjectSchema)).toThrow(
       /must declare at least one field for its ID and routing metadata/,
     );
-    expect(() => describeEntityMetadata(UnknownKindStateSchema)).toThrow(
-      /declares unsupported entity kind "KIND_UNKNOWN"/,
+    expect(() => describeEntityMetadata(UntypedProjectSchema)).toThrow(
+      /requires a concrete Entity kind, got KIND_UNKNOWN/,
     );
-    expect(() => describeEntityMetadata(InvalidColumnStateSchema)).toThrow(
-      /column field "InvalidColumnState\.tags" must be singular/,
+    expect(() => describeEntityMetadata(InvalidColumnProjectSchema)).toThrow(
+      /column field "InvalidColumnProject\.tags" must be singular/,
     );
-    expect(() => describeEntityMetadata(InvalidTagStateSchema)).not.toThrow();
+    expect(() => describeEntityMetadata(InvalidTagProjectSchema)).not.toThrow();
   });
 });

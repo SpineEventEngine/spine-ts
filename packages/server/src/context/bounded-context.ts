@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -12,15 +12,16 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { ILogLayer } from "loglayer";
 
 import { clone, create, getOption, hasOption, type Message } from "@bufbuild/protobuf";
 import type { AiRegistry } from "@spine-event-engine/ai";
 import { freezeRegistry, isAiModel, registryOptions } from "@spine-event-engine/ai/spi/runtime";
-import { type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
 import {
   EventSchema,
+  EventStreamQuerySchema,
   EventContextSchema,
   BoundedContextNameSchema,
   TenantIdSchema,
@@ -30,9 +31,7 @@ import {
 } from "@spine-event-engine/proto";
 import { SPI_type } from "@spine-event-engine/proto";
 import {
-  ColumnTypes,
   EventStore,
-  RecordColumn,
   type StorageContext,
   type StorageFactory,
   type StorageMode,
@@ -48,13 +47,7 @@ import {
 
 import { CommandBus, commandBusAccess } from "../bus/command-bus.js";
 import type { CommandDispatcher } from "../bus/command-dispatcher.js";
-import {
-  EventBus,
-  eventBusAccess,
-  isSystemEventSchema,
-  type EventSubscriber,
-  type EventSubscription,
-} from "../bus/event-bus.js";
+import { EventBus, eventBusAccess, isSystemEventSchema } from "../bus/event-bus.js";
 import type { EventDispatcher } from "../bus/event-dispatcher.js";
 import { type DeliveryEndpoint, DeliveryReadiness } from "./local-inbox-handoff.js";
 import { LocalEntityInbox } from "./entity-inbox.js";
@@ -249,7 +242,7 @@ interface RepositoryRegistration {
   readonly publishAgentSystemEvent: (event: Event) => Promise<void>;
 
   /**
-   * Stand that stores read-side state for this context.
+   * Stand that reads state through registered repositories for this Bounded Context.
    */
   readonly stand: Stand;
 
@@ -379,6 +372,13 @@ export interface CommandEndpoint {
  * Event endpoint exposed by a built bounded context for accepted-type listing and posting.
  */
 export interface EventEndpoint {
+  /**
+   * Returns the Event Store used by this Bounded Context.
+   *
+   * @returns The store managed by the EventBus.
+   */
+  eventStore(): EventStore;
+
   // prettier-ignore
 
   /**
@@ -416,7 +416,7 @@ export interface ReadCatchUpOptions {
  * Summary from one local read-side reset run.
  *
  * The catch-up boundary covers only already-stored events routed to registered
- * projection subscribers after `Stand.clear()` removes the target projection
+ * projection subscribers after the repository clears the target projection
  * rows for the selected tenant slice.
  */
 export interface ReadCatchUpResult {
@@ -518,10 +518,6 @@ const frameworkConstructionToken: FrameworkConstructionToken = Object.freeze({
 });
 const errorDetailLimit = 500;
 const internalStoragePrefix = "__spine/";
-const eventSubscribers = new WeakMap<
-  BoundedContext,
-  (typeName: string, subscriber: EventSubscriber) => EventSubscription
->();
 const contextSystemPairings = new WeakMap<BoundedContext, SystemPairingSnapshot>();
 const contextTenantIndexes = new WeakMap<BoundedContext, TenantIndexSetting>();
 const contextStorageFactories = new WeakMap<BoundedContext, StorageFactory>();
@@ -754,20 +750,6 @@ interface BoundedContextAccess {
   declaredStateSchemas(context: BoundedContext): readonly MessageSchema[];
 
   /**
-   * Subscribes to a public event type on a built context.
-   *
-   * @param context Built context to observe.
-   * @param typeName Public event type name.
-   * @param subscriber Event subscriber to register.
-   * @returns Cancellable event subscription.
-   */
-  subscribeToEvent(
-    context: BoundedContext,
-    typeName: string,
-    subscriber: EventSubscriber,
-  ): EventSubscription;
-
-  /**
    * Posts a framework System event through the context publisher.
    *
    * @param context Target bounded context.
@@ -856,7 +838,7 @@ interface BoundedContextAccess {
     onUpdate: (work: SubscriptionReadWork) => void,
     onInvalidated?: () => void,
     expected?: StandSubscriptionEntry,
-  ): Promise<import("../stand/stand.js").StandSubscription>;
+  ): Promise<import("../bus/event-bus.js").EventSubscription>;
 
   /**
    * Sets a logger on context buses and subscription runtime.
@@ -1153,10 +1135,7 @@ export class BoundedContext {
       acceptedCommandTypes: () => this.#commandBus.acceptedCommandTypes(),
       post: (command: Command) => this.#commandBus.post(command),
     });
-    this.#eventEndpoint = Object.freeze({
-      acceptedEventTypes: () => ContextParts.exposedEventTypeNames(this.#eventBus),
-      post: (event: Event) => ContextParts.postContextEvent(this, event),
-    });
+    this.#eventEndpoint = this.#createEventEndpoint();
     const delivery = this.#createDelivery(input.tenantIndex);
     this.#deliveryReadiness = delivery.deliveryReadiness;
     this.#entityInbox = delivery.entityInbox;
@@ -1164,6 +1143,17 @@ export class BoundedContext {
     this.#installReferences(input, delivery);
     serverEnvironmentAccess.addContext(this.#environment, this);
     Object.freeze(this);
+  }
+
+  /**
+   * Exposes the Event Store and routes posted Events through Bounded Context admission.
+   */
+  #createEventEndpoint(): EventEndpoint {
+    return Object.freeze({
+      eventStore: () => this.#eventBus.eventStore(),
+      acceptedEventTypes: () => ContextParts.exposedEventTypeNames(this.#eventBus),
+      post: (event: Event) => ContextParts.postContextEvent(this, event),
+    });
   }
 
   /**
@@ -1202,9 +1192,7 @@ export class BoundedContext {
         await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
       });
     }
-    standAccess.setAdmission(this.#stand, (tenantId, independent) =>
-      this.#admitTenant(tenantId, independent),
-    );
+    standAccess.setAdmission(this.#stand, (tenantId) => this.#admitTenant(tenantId));
     standAccess.setPublicAdmission(this.#stand, () => {
       if (closingContexts.has(this) && !runtimeAccess.isRunningAdmittedWork(this.#environment))
         throw new Error("Bounded Context is closing.");
@@ -1550,9 +1538,6 @@ export class BoundedContext {
     this.#standaloneRuntime = input.standaloneRuntime;
     contextEventBuses.set(this, [this.#eventBus, this.#systemEventBus]);
     contextRepositoryViews.set(this, this.#repositoryViews);
-    eventSubscribers.set(this, (typeName, subscriber) =>
-      eventBusAccess.subscribe(this.#eventBus, typeName, subscriber),
-    );
     systemEventPosters.set(this, (event) => this.#publisher.publishSystemEvent(event));
     contextSystemPairings.set(
       this,
@@ -1591,9 +1576,7 @@ export class BoundedContext {
       }
       this.#reserveStates(preparedRepositories);
       for (const preparedRepository of preparedRepositories) {
-        this.#stand.register(preparedRepository.snapshot.stateSchema, {
-          columns: ContextParts.repositoryColumns(preparedRepository.snapshot),
-        });
+        this.#stand.registerTypeSupplier(preparedRepository.repository);
         preparedRepository.commit();
         this.#registeredRepositories.push(preparedRepository.snapshot);
         this.#registerInboxTargets(preparedRepository);
@@ -1808,9 +1791,9 @@ export class BoundedContext {
   }
 
   /**
-   * Returns the Stand that stores this context's read-side state.
+   * Returns the Stand that reads state through this Bounded Context's registered repositories.
    *
-   * @returns Returns the read-side state store.
+   * @returns The Stand for repository reads.
    */
   stand(): Stand {
     return this.#stand;
@@ -1899,15 +1882,16 @@ export class BoundedContext {
    * @returns Dispatch and clear counts for the selected slice.
    */
   async #catchUpReadSideAccepted(storageContext: StorageContext): Promise<ReadCatchUpResult> {
-    const tenantOptions = ContextParts.catchUpStandOptions(storageContext);
     const projections = ContextParts.projectionDispatchers(this.#repositoryViews);
-    const clearTargets = ContextParts.projectionStateClearTargets(projections);
     const clearedStateTypes: string[] = [];
     let clearedEntityCount = 0;
     let processedEventCount = 0;
 
-    for (const target of clearTargets) {
-      clearedEntityCount += await this.#stand.clear(target.schema, tenantOptions);
+    for (const target of projections) {
+      clearedEntityCount += await repositoryAccess.clearProjection(
+        target.repository,
+        storageContext,
+      );
       clearedStateTypes.push(target.typeName);
     }
 
@@ -2347,23 +2331,6 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
   },
 
   /**
-   * Attaches a subscriber to the context domain EventBus for the requested event type.
-   */
-  subscribeToEvent(
-    context: BoundedContext,
-    typeName: string,
-    subscriber: EventSubscriber,
-  ): EventSubscription {
-    const subscribe = eventSubscribers.get(context);
-
-    if (subscribe === undefined) {
-      throw new TypeError("Event subscription requires a built BoundedContext instance.");
-    }
-
-    return subscribe(typeName, subscriber);
-  },
-
-  /**
    * Posts a framework System Event through the context System EventBus.
    */
   postSystemEvent(context: BoundedContext, event: Event): Promise<void> {
@@ -2735,7 +2702,11 @@ export class BoundedContextBuilder {
       return this;
     }
 
-    ContextParts.requireEntityClass(entry, "BoundedContextBuilder.add(repository)");
+    if (typeof entry !== "function") {
+      throw new TypeError(
+        "BoundedContextBuilder.add(repository) requires a Repository instance. Use an entity class only with build().",
+      );
+    }
     this.#entityTypes.add(entry);
     if (options !== undefined) {
       this.#generatedRepositoryOptions.set(entry, Object.freeze({ ...options }));
@@ -2971,7 +2942,6 @@ export class BoundedContextBuilder {
     if (ai !== undefined) freezeRegistry(ai);
     const { buses, dispatchers, standaloneEvent } = this.#prepareBuses(
       repositories,
-      environment,
       storageFactory,
       standalone,
       ai,
@@ -3015,7 +2985,7 @@ export class BoundedContextBuilder {
     tenantIndex: TenantIndexSetting,
     ai: AiRegistry | undefined,
   ): BoundedContext {
-    const running = this.#buildRuntime(environment, storageFactory, buses, resources, tenantIndex);
+    const running = this.#buildRuntime(storageFactory, buses, resources, tenantIndex);
     const context = this.#createContext(
       repositories,
       environment,
@@ -3041,7 +3011,6 @@ export class BoundedContextBuilder {
    * Registers domain Event routes before a Bounded Context becomes visible.
    *
    * @param repositories Repository views to route.
-   * @param environment Shared Application facilities.
    * @param storageFactory Provider for Event storage.
    * @param standalone Generated standalone handlers.
    * @param resources Partial resources retained for failed assembly cleanup.
@@ -3049,7 +3018,6 @@ export class BoundedContextBuilder {
    */
   #prepareBuses(
     repositories: readonly RepositoryView[],
-    environment: ServerEnvironment,
     storageFactory: StorageFactory,
     standalone: readonly GeneratedStandaloneHandlerGroup[],
     ai: AiRegistry | undefined,
@@ -3060,13 +3028,7 @@ export class BoundedContextBuilder {
     standaloneEvent: EventDispatcher | undefined;
   } {
     const dispatchers = this.#buildDispatchers(repositories);
-    const buses = this.#buildBuses(
-      repositories,
-      environment,
-      storageFactory,
-      dispatchers,
-      resources,
-    );
+    const buses = this.#buildBuses(repositories, storageFactory, dispatchers, resources);
     const modelHandler = this.#createModelCommandHandler(repositories, ai);
     const groups =
       modelHandler === undefined ? standalone : [...standalone, agentModelCommandHandlers()];
@@ -3227,7 +3189,6 @@ export class BoundedContextBuilder {
    */
   #buildBuses(
     repositories: readonly RepositoryView[],
-    environment: ServerEnvironment,
     storageFactory: StorageFactory,
     dispatchers: ContextBuildDispatchers,
     resources: ContextBuildResources,
@@ -3237,12 +3198,7 @@ export class BoundedContextBuilder {
       ...ContextParts.repositoryCommandDispatchers(repositories),
     ]);
     resources.commandBus = commandBus;
-    const system = this.#buildSystemBuses(
-      environment,
-      storageFactory,
-      dispatchers.system,
-      resources,
-    );
+    const system = this.#buildSystemBuses(storageFactory, dispatchers.system, resources);
     const eventStore = this.createEventStore(storageFactory);
     resources.eventStore = eventStore;
     const eventBus = new EventBus(eventStore);
@@ -3289,7 +3245,6 @@ export class BoundedContextBuilder {
    * Creates the System context store, EventBus, and Stand, then registers System event dispatchers.
    */
   #buildSystemBuses(
-    environment: ServerEnvironment,
     storageFactory: StorageFactory,
     dispatchers: readonly EventDispatcher[],
     resources: ContextBuildResources,
@@ -3308,10 +3263,6 @@ export class BoundedContextBuilder {
     for (const dispatcher of dispatchers) systemEventBus.register(dispatcher);
     const systemStand = new Stand({
       context: ContextParts.createStorageMode(systemSpec),
-      storageFactory,
-      ...(environment.subscriptionQueueCapacity === undefined
-        ? {}
-        : { subscriptionQueueCapacity: environment.subscriptionQueueCapacity }),
     });
     resources.systemStand = systemStand;
     return {
@@ -3364,13 +3315,12 @@ export class BoundedContextBuilder {
    * @returns Assembled Stand and subscription runtime.
    */
   #buildRuntime(
-    environment: ServerEnvironment,
     storageFactory: StorageFactory,
     buses: ContextBuildBuses,
     resources: ContextBuildResources,
     tenantIndex: TenantIndexSetting,
   ): ContextBuildRuntime {
-    const stand = this.#buildStand(environment, storageFactory, tenantIndex);
+    const stand = this.#buildStand(tenantIndex);
     resources.stand = stand;
     const registry =
       resources.registry ??
@@ -3380,14 +3330,9 @@ export class BoundedContextBuilder {
         subscriptionRecordGroup(this.#specSnapshot.name.value),
       );
     resources.registry = registry;
-    const runtime = new SubscriptionRuntime(
-      stand,
-      buses.systemStand,
-      buses.eventBus,
-      buses.systemEventBus,
-      registry,
-      tenantIndex,
-    );
+    standAccess.connect(buses.systemStand, buses.systemEventBus);
+    standAccess.connect(stand, buses.eventBus, buses.systemStand);
+    const runtime = new SubscriptionRuntime(stand, registry, tenantIndex);
     resources.runtime = runtime;
     return { stand, registry, runtime };
   }
@@ -3395,21 +3340,12 @@ export class BoundedContextBuilder {
   /**
    * Builds the Bounded Context Stand with captured tenant admission.
    *
-   * @param storageFactory Provider used for Entity records.
    * @param tenantIndex Captured marker or directory.
    * @returns Direct read-side Stand.
    */
-  #buildStand(
-    environment: ServerEnvironment,
-    storageFactory: StorageFactory,
-    tenantIndex: TenantIndexSetting,
-  ): Stand {
+  #buildStand(tenantIndex: TenantIndexSetting): Stand {
     const stand = new Stand({
       context: ContextParts.createStorageMode(this.#specSnapshot),
-      storageFactory,
-      ...(environment.subscriptionQueueCapacity === undefined
-        ? {}
-        : { subscriptionQueueCapacity: environment.subscriptionQueueCapacity }),
     });
     if (this.#readFilters.size > 0) standAccess.installReadFilters(stand, [...this.#readFilters]);
     standAccess.setAdmission(stand, (tenantId) =>
@@ -3652,14 +3588,6 @@ interface ProjectionDispatch {
   readonly repository: RepositoryView;
   readonly dispatcher: EventDispatcher;
   readonly eventTypeNames: ReadonlySet<string>;
-  readonly schema: DescriptorMessageSchema;
-  readonly typeName: string;
-}
-
-/**
- * Identifies a Projection state schema and type name whose rows are cleared before catch-up.
- */
-interface ProjectionStateClearTarget {
   readonly schema: DescriptorMessageSchema;
   readonly typeName: string;
 }
@@ -4392,20 +4320,6 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Rejects values that are not Entity classes.
-   *
-   * @param entityType Candidate Entity constructor.
-   * @param operation Operation name included in the error.
-   */
-  requireEntityClass(entityType: unknown, operation: string): void {
-    if (typeof entityType !== "function") {
-      throw new TypeError(
-        `${operation} requires a Repository instance. Use an entity class only with build().`,
-      );
-    }
-  },
-
-  /**
    * Loads generated handler registries into a metadata registry.
    *
    * @param registries Generated registries to ingest.
@@ -4768,7 +4682,6 @@ const ContextParts = Object.freeze({
     contextIntegrations.delete(context);
     contextStateInterests.delete(context);
     contextDeclaredStateSchemas.delete(context);
-    eventSubscribers.delete(context);
     systemEventPosters.delete(context);
   },
 
@@ -4979,21 +4892,6 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Creates storage record columns from Entity metadata.
-   *
-   * @param snapshot Registration snapshot supplying fields.
-   * @returns Record columns.
-   */
-  repositoryColumns(snapshot: RegistrationSnapshot): readonly RecordColumn<Message>[] {
-    return snapshot.metadata.columns.map(
-      (field) =>
-        new RecordColumn(field.name, ColumnTypes.fromField(field.descriptor), (record) =>
-          ContextParts.readRecordField(record, field.localName),
-        ),
-    );
-  },
-
-  /**
    * Creates an immutable repository view from a registration snapshot.
    *
    * @param snapshot Registration snapshot.
@@ -5043,32 +4941,6 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Collects unique Projection state schemas for clearing.
-   *
-   * @param projections Projection dispatch descriptors.
-   * @returns Frozen unique clear targets.
-   */
-  projectionStateClearTargets(
-    projections: readonly ProjectionDispatch[],
-  ): readonly ProjectionStateClearTarget[] {
-    const unique = new Map<string, ProjectionStateClearTarget>();
-
-    for (const projection of projections) {
-      if (!unique.has(projection.typeName)) {
-        unique.set(
-          projection.typeName,
-          Object.freeze({
-            schema: projection.schema,
-            typeName: projection.typeName,
-          }),
-        );
-      }
-    }
-
-    return Object.freeze([...unique.values()]);
-  },
-
-  /**
    * Reads stored Events in ascending creation order.
    *
    * @param context Event-store storage context.
@@ -5082,25 +4954,21 @@ const ContextParts = Object.freeze({
     const eventStore = new EventStore(context, storageFactory);
 
     try {
-      const query = eventStore.queryBuilder().orderBy(eventStore.columns.created).build();
-      return await eventStore.read(query);
+      const events: Event[] = [];
+      await eventStore.read(create(EventStreamQuerySchema), {
+        onNext: (event) => events.push(event),
+
+        /**
+         * Completes the read without additional work. The caller awaits read().
+         */
+        onCompleted() {
+          // The caller awaits the read rather than scheduling more work.
+        },
+      });
+      return events;
     } finally {
       await eventStore.close();
     }
-  },
-
-  /**
-   * Builds Stand options for the catch-up tenant scope.
-   *
-   * @param context Catch-up storage context.
-   * @returns Options with a cloned tenant ID when multitenant.
-   */
-  catchUpStandOptions(context: StorageContext): { readonly tenantId?: TenantId } {
-    if (!context.multitenant) {
-      return {};
-    }
-
-    return Object.freeze({ tenantId: clone(TenantIdSchema, context.tenantId) });
   },
 
   /**

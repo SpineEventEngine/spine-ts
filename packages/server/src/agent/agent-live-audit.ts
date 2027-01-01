@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,7 +13,7 @@
  */
 
 import { create, type MessageShape } from "@bufbuild/protobuf";
-import { type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
 import type { Event } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
@@ -31,6 +31,18 @@ import type {
   AgentOperationIdentity,
 } from "./agent-live-inputs.js";
 
+const failedHistoryWrites = new WeakSet<Error>();
+
+/**
+ * Identifies original errors raised by mandatory Agent history writes.
+ */
+export const AgentHistoryWriteErrors: Readonly<{ is(error: unknown): error is Error }> =
+  Object.freeze({
+    is(error: unknown): error is Error {
+      return error instanceof Error && failedHistoryWrites.has(error);
+    },
+  });
+
 /**
  * Saves one original Agent System Event with its conversation rows before publication.
  * @typeParam Id Typed Agent identifier.
@@ -41,10 +53,11 @@ export class AgentLiveAudit<Id> {
    * @param invocation Original typed source and recipient.
    * @param stateSchema Generated Agent state descriptor.
    * @param entityId Typed Agent identifier for history writes.
-   * @param history Retained immutable audit storage.
+   * @param history Agent history storage.
    * @param metadata Signal ID, Time, and causal context service.
    * @param onRegisterSchema Registers the System payload type before publication.
    * @param onPublish Publishes the original Event after its audit group commits.
+   * @param onPublicationFailure Reports a contained publication failure.
    */
   constructor(
     private readonly invocation: AgentLiveInvocation,
@@ -54,6 +67,7 @@ export class AgentLiveAudit<Id> {
     private readonly metadata: SignalMetadata,
     private readonly onRegisterSchema: (schema: MessageSchema) => void,
     private readonly onPublish: (event: Event) => Promise<void>,
+    private readonly onPublicationFailure?: (event: Event, error: unknown) => void,
   ) {}
 
   /**
@@ -72,7 +86,7 @@ export class AgentLiveAudit<Id> {
   }
 
   /**
-   * Commits the original System row with related conversation rows, then publishes it.
+   * Commits the original System row with related conversation rows, then schedules publication.
    * @typeParam Schema Generated System payload descriptor.
    * @param schema Generated System payload descriptor.
    * @param payload Typed payload to retain and publish.
@@ -92,9 +106,23 @@ export class AgentLiveAudit<Id> {
       payload,
     );
     const entries = [...history, this.entry(event)];
-    this.onRegisterSchema(schema);
-    await this.history.appendAll(this.entityId, entries);
-    await this.onPublish(event);
+    try {
+      await this.history.appendAll(this.entityId, entries);
+    } catch (error) {
+      const failure =
+        error instanceof Error ? error : new Error("Agent history write failed.", { cause: error });
+      failedHistoryWrites.add(failure);
+      throw failure;
+    }
+    try {
+      this.onRegisterSchema(schema);
+      void this.onPublish(event).catch((error: unknown) => {
+        this.onPublicationFailure?.(event, error);
+      });
+    } catch (error) {
+      // Publication is independent of the completed history write.
+      this.onPublicationFailure?.(event, error);
+    }
   }
 
   /**

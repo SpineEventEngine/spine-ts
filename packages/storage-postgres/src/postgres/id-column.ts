@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 
 import { PostgresDataTypes, type PostgresDdlType } from "./data-type.js";
 import type { PostgresParameter } from "./parameter.js";
@@ -122,7 +122,10 @@ const PostgresIdTypes = Object.freeze({
     if (type === "string") return PostgresDataTypes.varchar512;
     if (type === "binary32") return PostgresDataTypes.bytea;
     if (type === "int32") return PostgresDataTypes.integer;
+    if (type === "uint32") return PostgresDataTypes.bigInt;
+    if (type === "enum") return PostgresDataTypes.integer;
     if (type === "int64") return PostgresDataTypes.bigInt;
+    if (type === "uint64") return PostgresDataTypes.numeric20;
     throw new Error(`PostgreSQL storage does not support primitive ID kind "${type}".`);
   },
 
@@ -138,7 +141,10 @@ const PostgresIdTypes = Object.freeze({
     if (type === "binary32" && Buffer.isBuffer(value) && value.length === 32)
       return Uint8Array.from(value);
     if (type === "int32") return PostgresIdTypes.int32(value);
+    if (type === "uint32") return PostgresIdTypes.uint32(value);
+    if (type === "enum") return PostgresIdTypes.int32(value);
     if (type === "int64") return PostgresIdTypes.int64(value);
+    if (type === "uint64") return PostgresIdTypes.uint64(value);
     throw new Error(`PostgreSQL ${type} ID is invalid.`);
   },
 
@@ -161,8 +167,36 @@ const PostgresIdTypes = Object.freeze({
    * @returns Validated 64-bit integer.
    */
   int64(value: unknown): bigint {
+    if (typeof value === "number" && !Number.isSafeInteger(value))
+      throw new RangeError("PostgreSQL int64 ID cannot be read from an imprecise number.");
     const parsed = typeof value === "bigint" ? value : BigInt(value as string | number);
     PostgresIdTypes.validate("int64", parsed);
+    return parsed;
+  },
+
+  /**
+   * Reads a full unsigned 32-bit value.
+   *
+   * @param value Selected PostgreSQL value.
+   * @returns Validated unsigned 32-bit integer.
+   */
+  uint32(value: unknown): number {
+    const parsed = typeof value === "number" ? value : Number(value);
+    PostgresIdTypes.validate("uint32", parsed);
+    return parsed;
+  },
+
+  /**
+   * Reads a full unsigned 64-bit value.
+   *
+   * @param value Selected PostgreSQL value.
+   * @returns Validated unsigned 64-bit integer.
+   */
+  uint64(value: unknown): bigint {
+    if (typeof value === "number" && !Number.isSafeInteger(value))
+      throw new RangeError("PostgreSQL uint64 ID cannot be read from an imprecise number.");
+    const parsed = typeof value === "bigint" ? value : BigInt(value as string | number);
+    PostgresIdTypes.validate("uint64", parsed);
     return parsed;
   },
 
@@ -177,15 +211,25 @@ const PostgresIdTypes = Object.freeze({
     if (type === "string" && typeof value === "string") return value;
     if (type === "binary32" && value instanceof Uint8Array && value.length === 32) return value;
     if (
-      type === "int32" &&
+      (type === "int32" || type === "enum") &&
       typeof value === "number" &&
       Number.isInteger(value) &&
       value >= -(2 ** 31) &&
       value < 2 ** 31
     )
       return value;
+    if (
+      type === "uint32" &&
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value < 2 ** 32
+    )
+      return value;
     if (type === "int64" && typeof value === "bigint" && value >= -(1n << 63n) && value < 1n << 63n)
       return value;
+    if (type === "uint64" && typeof value === "bigint" && value >= 0n && value < 1n << 64n)
+      return value.toString();
     throw new Error(`PostgreSQL ${type} ID is invalid.`);
   },
 });

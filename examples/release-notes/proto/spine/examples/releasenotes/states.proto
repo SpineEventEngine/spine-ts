@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -20,9 +20,8 @@ import "spine/core/version.proto";
 import "spine/examples/releasenotes/types.proto";
 import "spine/options.proto";
 
-
 // Transactional draft and session-retained generation receipts.
-message ReleaseDraftState {
+message ReleaseDraft {
   option (entity).kind = AGGREGATE;
 
   // Identifies the release draft to which this domain outcome applies.
@@ -57,8 +56,8 @@ message ReleaseDraftState {
 }
 
 // Per-draft Agent progress, separate from its audited interaction history.
-message ReleaseNotesAgentState {
-  option (entity).kind = ENTITY;
+message ReleaseNotesProgress {
+  option (entity).kind = AGENT;
 
   // Identifies the release draft to which this domain outcome applies.
   ReleaseDraftId id = 1;

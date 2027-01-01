@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -31,7 +31,7 @@ import {
   type ModelRef,
 } from "@spine-event-engine/ai";
 import { Client, type SubscriptionDelivery } from "@spine-event-engine/client-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   ActorContextSchema,
   EventIdSchema,
@@ -89,7 +89,7 @@ import {
 } from "../../generated/spine/examples/releasenotes/events_pb.js";
 import { file_spine_examples_releasenotes_types as releaseTypesFile } from "../../generated/spine/examples/releasenotes/types_pb.js";
 import { ReleaseGenerationInputsConflictSchema as GenerationInputsConflictSchema } from "../../generated/spine/examples/releasenotes/rejections_pb.js";
-import { ReleaseDraftStateSchema } from "../../generated/spine/examples/releasenotes/states_pb.js";
+import { ReleaseDraftSchema } from "../../generated/spine/examples/releasenotes/states_pb.js";
 import {
   GitCommitIdSchema,
   ReleaseChangeSchema,
@@ -995,7 +995,7 @@ export class ReleaseStudio {
    * @returns The selected record when visible.
    */
   private async draftRecord(id: string) {
-    const [record] = await this.context.stand().queryVersioned(ReleaseDraftStateSchema, {
+    const [record] = await this.context.stand().queryVersioned(ReleaseDraftSchema, {
       ids: [create(ReleaseDraftIdSchema, { value: id })],
     });
     return record;

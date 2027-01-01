@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -43,7 +43,10 @@ const frameworkPackageRoots = [
   "@spine-event-engine/client-node",
   "@spine-event-engine/client-react",
   "@spine-event-engine/client-web",
+  "@spine-event-engine/base",
   "@spine-event-engine/core",
+  "@spine-event-engine/time",
+  "@spine-event-engine/validation",
   "@spine-event-engine/delivery-client",
   "@spine-event-engine/delivery-server",
   "@spine-event-engine/deployment",
@@ -256,10 +259,6 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     ["typescript", join(repositoryRoot, "node_modules/typescript")],
     ["semver", join(repositoryRoot, "packages/proto-tools/node_modules/semver")],
     [
-      "@spine-event-engine/validation",
-      join(repositoryRoot, "packages/core/node_modules/@spine-event-engine/validation"),
-    ],
-    [
       "temporal-polyfill",
       join(
         repositoryRoot,
@@ -441,6 +440,9 @@ describe("packed external model consumer", () => {
       const tarballs = join(root, "tarballs");
       mkdirSync(tarballs);
       const packages = [
+        "base",
+        "time",
+        "validation",
         "core",
         "proto",
         "proto-tools",
@@ -476,7 +478,7 @@ describe("packed external model consumer", () => {
         `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
         `import { type GetProjectOverview_Response } from "${routing}/project_queries_pb.js";`,
         `import { ProjectIdSchema } from "${routing}/project_identifiers_pb.js";`,
-        `import { ProjectOverviewStateSchema } from "${routing}/project_states_pb.js";`,
+        `import { ProjectOverviewSchema } from "${routing}/project_states_pb.js";`,
       ];
       for (const [name, entry] of [
         ["client-web", "browser.ts"],
@@ -498,7 +500,7 @@ describe("packed external model consumer", () => {
             "  // @ts-expect-error The decoded result array is readonly.",
             "  result.message[0] = paired;",
             "  // @ts-expect-error An Entity state has no App Query result association.",
-            "  void client.asGuest().query(create(ProjectOverviewStateSchema));",
+            "  void client.asGuest().query(create(ProjectOverviewSchema));",
             "}",
             "void check;",
           ].join("\n"),
@@ -533,7 +535,7 @@ describe("packed external model consumer", () => {
         join(consumer, "verify-model.mjs"),
         [
           `import { serverTestFixturesProtoModule } from "${model}/generated/proto-module.js";`,
-          'import { TypeRegistry } from "@spine-event-engine/core";',
+          'import { TypeRegistry } from "@spine-event-engine/base";',
           `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
           "const registry = TypeRegistry.from(serverTestFixturesProtoModule);",
           "if (!registry.findByFullName(GetProjectOverview.querySchema.typeName))",
@@ -769,6 +771,7 @@ describe("packed external model consumer", () => {
         "package.json",
         modelPackage("@external/chat-model", {
           "@bufbuild/protobuf": "2.12.1",
+          "@spine-event-engine/base": spineVersion,
           "@spine-event-engine/core": spineVersion,
           "@spine-event-engine/proto": spineVersion,
           "@spine-event-engine/proto-tools": spineVersion,
@@ -875,6 +878,14 @@ describe("packed external model consumer", () => {
       mkdirSync(chatTarballs);
       const chatPacked = generateBuildAndPack(chat, chatTarballs);
       assertPortableModel(chat);
+      const generatedSchema = readFileSync(
+        join(chat, "generated/external/chat/v1/message_board_pb.ts"),
+        "utf8",
+      );
+      expect(generatedSchema).toContain("export type ChatView_SegmentSchema =");
+      expect(generatedSchema).toContain("export const ChatView_SegmentSchema:");
+      expect(generatedSchema).toContain("export type ChatView_SegmentSchema$ =");
+      expect(generatedSchema).toContain("export const ChatView_SegmentSchema$:");
       const queryCompanion = join(chat, "generated/external/chat/v1/message_board_query.ts");
       expect(readFileSync(queryCompanion, "utf8")).toContain('"priority": "priority"');
       expect(readFileSync(queryCompanion, "utf8")).toContain("export const ChatView_SegmentQuery");
@@ -963,13 +974,16 @@ describe("packed external model consumer", () => {
         join(app, "src/index.ts"),
         [
           'import { create } from "@bufbuild/protobuf";',
-          'import { AnyPacker } from "@spine-event-engine/core";',
-          'import { KnownTypes } from "@spine-event-engine/core";',
-          'import { MessageInterfaces } from "@spine-event-engine/core";',
+          'import { AnyPacker } from "@spine-event-engine/base";',
+          'import { KnownTypes } from "@spine-event-engine/base";',
+          'import { MessageInterfaces } from "@spine-event-engine/base";',
           'import { CommandIdSchema } from "@spine-event-engine/proto";',
           'import { UserIdSchema } from "@external/users-model/generated/external/users/v1/user_pb.js";',
-          'import { ChatSchema } from "@external/chat-model/generated/external/chat/v1/message_board_pb.js";',
-          "import { ChatViewQuery, ChatView_SegmentQuery, ChatView_SegmentQuery_2 } " +
+          'import { EntityQuery } from "@spine-event-engine/core";',
+          'import { ActorContextSchema } from "@spine-event-engine/proto";',
+          "import { ChatSchema, ChatViewSchema } " +
+            'from "@external/chat-model/generated/external/chat/v1/message_board_pb.js";',
+          "import { ChatViewQuery, ChatViewQueryColumns, ChatView_SegmentQuery, ChatView_SegmentQuery_2 } " +
             'from "@external/chat-model/generated/external/chat/v1/message_board_query.js";',
           'import { TaskRejected } from "@external/chat-model/generated/external/chat/v1/task_rejections.js";',
           'import { ChatSignal } from "@external/chat-model/generated/interfaces/chat-signal.js";',
@@ -979,12 +993,21 @@ describe("packed external model consumer", () => {
           'const user = create(UserIdSchema, { value: "author-1" });',
           'const chat = create(ChatSchema, { author: user, text: "Hello" });',
           'const query = ChatViewQuery.create().text().is("Hello").priority().isAtLeast(1).build();',
+          "const direct = EntityQuery.select({",
+          "  schema: ChatViewSchema,",
+          "  columns: ChatViewQueryColumns,",
+          "  context: create(ActorContextSchema),",
+          "});",
+          'direct.byId("view-1");',
+          'ChatViewQuery.create().byId("view-1");',
           'const nested = ChatView_SegmentQuery.create().byId("segment-1")',
           '  .buildColumn().is("draft").eitherColumn().is("either")',
           '  .constructorColumn().is("constructor").build();',
           'const flattened = ChatView_SegmentQuery_2.create().byId("segment-2")',
           '  .text().is("Hello").build();',
           "if (false) {",
+          "  // @ts-expect-error The first field view_id requires a string in both builders.",
+          "  direct.byId(7);",
           "  // @ts-expect-error The nested first field is a string ID.",
           "  ChatView_SegmentQuery.create().byId(7);",
           "}",

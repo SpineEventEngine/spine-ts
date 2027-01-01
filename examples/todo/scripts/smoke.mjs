@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { create } from "@bufbuild/protobuf";
 import { Client, event, state } from "@spine-event-engine/client-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { UserIdSchema } from "@spine-event-engine/proto";
 
 import {

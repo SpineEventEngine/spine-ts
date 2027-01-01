@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -15,7 +15,7 @@
 import { isMessage } from "@bufbuild/protobuf";
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, KnownTypes, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes, type MessageSchema } from "@spine-event-engine/base";
 import { EventSchema, MessageIdSchema, type Event } from "@spine-event-engine/proto";
 import { AgentOperationRefSchema } from "@spine-event-engine/proto/agent";
 import { isSystemEventSchema } from "../bus/event-bus.js";

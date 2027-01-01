@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -13,14 +13,16 @@
  */
 
 import { create, ScalarType } from "@bufbuild/protobuf";
-import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
-import { Ordering, StringifierRegistry } from "@spine-event-engine/core";
+import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import { StringifierRegistry } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { InboxMessageIdSchema, InboxMessageSchema } from "@spine-event-engine/proto/delivery";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
 
 import { DatastoreRecordStorage } from "../src/datastore/record-storage.js";
+import { NativeTransactions } from "../src/datastore/transaction-rows.js";
 import { DatastoreStorageFactory } from "../src/index.js";
 
 describe("DatastoreRecordStorage", () => {
@@ -48,6 +50,42 @@ describe("DatastoreRecordStorage", () => {
       () => new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never),
     ).toThrow(/requires a property and optional id/);
     expect(client.queries).toEqual([]);
+  });
+
+  it("measures native and SDK property values identically at the entity byte boundary", () => {
+    const row = storage(new FlatDatastore()).transactionEntity(
+      create(StringValueSchema, { value: "units" }),
+    );
+    const native = {
+      bytes: { blobValue: "AQID" },
+      label: { stringValue: "é" },
+      weights: { arrayValue: { values: [{ doubleValue: 1.5 }, { integerValue: "15" }] } },
+      tags: { arrayValue: {} },
+      active: { booleanValue: true },
+      optional: { nullValue: 0 },
+      when_saved: { timestampValue: { seconds: "0" } },
+    };
+    const sdk = {
+      bytes: Uint8Array.of(1, 2, 3),
+      label: "é",
+      weights: [1.5, 15n],
+      tags: [],
+      active: true,
+      optional: null,
+      when_saved: new Date(0),
+    };
+    // Property names include their UTF-8 terminators. Both encodings have 32 value bytes.
+    const names = Object.keys(native).reduce((sum, name) => sum + name.length + 1, 0);
+    const size = NativeTransactions.entitySize(row.key, {}) + names + 32;
+    for (const data of [native, sdk]) {
+      expect(NativeTransactions.entitySize(row.key, data)).toBe(size);
+      expect(() => {
+        NativeTransactions.validateEntity({ ...row, data }, size);
+      }).not.toThrow();
+      expect(() => {
+        NativeTransactions.validateEntity({ ...row, data }, size - 1);
+      }).toThrow(/size limit/);
+    }
   });
 
   it("writes, reads, deletes, and batches flat records", async () => {
@@ -248,6 +286,56 @@ describe("DatastoreRecordStorage", () => {
       "did not advance",
     );
     expect(client.lastQuery?.startValue).toEqual(cursor);
+  });
+
+  it("rejects repeated string continuations without returning a partial page", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    client.queryResponse = [[], { moreResults: "MORE_RESULTS_AFTER_CURSOR", endCursor: "same" }];
+
+    await expect(records.queryProviderPage({ limit: 1, cursor: "same" })).rejects.toThrow(
+      "did not advance",
+    );
+    expect(client.lastQuery?.startValue).toBe("same");
+  });
+
+  it("rejects a provider page without a physical record ID", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const row = records.transactionEntity(message("found"));
+    client.queryResponse = [
+      [{ ...row.data, [client.KEY]: { path: [123] } }],
+      { moreResults: "NO_MORE_RESULTS" },
+    ];
+
+    await expect(records.queryProviderPage({ limit: 1 })).rejects.toThrow(
+      "no valid Spine record identifier",
+    );
+  });
+
+  it("rejects oversized provider delete groups before calling Datastore", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const entries = Array.from({ length: 129 }, (_, index) => ({
+      id: `record-${String(index)}`,
+      record: message(`record-${String(index)}`),
+    }));
+
+    await expect(records.deleteProviderEntries(entries)).rejects.toThrow("no more than 128");
+    expect(client.batches).toEqual([]);
+  });
+
+  it("rejects inbox mutations through an ordinary record family", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+
+    await expect(records.queryInboxEntries({})).rejects.toThrow("open inbox handle");
+    expect(() =>
+      records.markInboxDelivered("one", create(TimestampSchema, { seconds: 1n })),
+    ).toThrow("open inbox handle");
+    expect(() => records.removePendingInbox("one")).toThrow("open inbox handle");
+    expect(client.queries).toEqual([]);
+    expect(client.transactions).toBe(0);
   });
 
   it("filters and orders declared columns while keeping storage IDs as Datastore keys", async () => {
@@ -501,6 +589,34 @@ describe("DatastoreRecordStorage", () => {
     ]);
     expect(client.lastQuery?.limitValue).toBe(1);
     expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: false }]);
+  });
+
+  it.each([
+    [["alpha"], "=", ["alpha"]],
+    [["alpha", "charlie"], "IN", ["alpha", "charlie"]],
+  ] as const)("uses native %s ID selection with %s", async (ids, operator, expected) => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+    const selected = await records.queryPlan({
+      predicate: { kind: "ids", ids },
+      order: [{ column: "value", direction: "asc" }],
+    });
+
+    expect(selected.map((record) => record.value)).toEqual(expected);
+    expect(client.lastQuery?.filters).toMatchObject([{ name: "__key__", op: operator }]);
+    expect(client.queries).toHaveLength(1);
+  });
+
+  it("rejects an empty normalized ID selection without querying the provider", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+
+    await expect(records.queryPlan({ predicate: { kind: "ids", ids: [] } })).rejects.toThrow(
+      "ID predicate must not be empty",
+    );
+    expect(client.queries).toEqual([]);
   });
 
   it("rejects disjunctions and oversized ID sets before an unfiltered provider read", async () => {
@@ -805,6 +921,21 @@ describe("DatastoreRecordStorage", () => {
         "invalid query response",
       );
     }
+  });
+
+  it.each([
+    ["missing metadata", undefined],
+    ["null metadata", null],
+    ["empty continuation", { moreResults: "MORE_RESULTS_AFTER_CURSOR", endCursor: "" }],
+    ["non-string continuation", { moreResults: "MORE_RESULTS_AFTER_CURSOR", endCursor: 123 }],
+  ])("rejects %s in a native page response", async (_name, metadata) => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    client.queryResponse = [[], metadata];
+
+    await expect(records.queryProviderPage({ limit: 1 })).rejects.toThrow(
+      /invalid query response|continuation is malformed/,
+    );
   });
 });
 

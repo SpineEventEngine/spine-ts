@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -18,7 +18,7 @@ import type { SupportReplyAgentId } from "../../generated/spine/server/testing/s
 import type { SupportReplyDrafted } from "../../generated/spine/server/testing/support_agent_events_pb.js";
 // prettier-ignore
 import {
-  SupportDraftProjectionStateSchema as DraftStateSchema,
+  SupportDraftViewSchema as DraftStateSchema,
 } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 
 /**

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -17,7 +17,7 @@ import {
   MessageInterfaces,
   type MessageInterface,
   type MessageSchema,
-} from "@spine-event-engine/core";
+} from "@spine-event-engine/base";
 
 /**
  * Non-empty generated message schemas carried by a nominal interface token.
@@ -36,6 +36,11 @@ export type InterfaceRouteMessage<
   Schemas extends InterfaceRouteSchemas,
 > = MessageShape<Schemas[number]> & TInterface;
 
+/**
+ * An interface token and the route applicable to its message types.
+ *
+ * @typeParam Route Signal-specific routing function.
+ */
 interface InterfaceRoute<Route> {
   readonly token: InterfaceToken;
   readonly route: Route;
@@ -89,8 +94,21 @@ export interface RoutingDeclarationSnapshot<Route> {
   readonly defaultRoute: Route | undefined;
 }
 
+/**
+ * Creates a view that exposes only reads from a routing table.
+ *
+ * @typeParam Key Route selector.
+ * @typeParam Value Selected route.
+ * @param source Table retained by the repository.
+ * @returns A map without mutation methods.
+ */
 function readOnlyMap<Key, Value>(source: ReadonlyMap<Key, Value>): ReadonlyMap<Key, Value> {
   const facade = Object.freeze({
+    /**
+     * Returns the number of registered routes.
+     *
+     * @returns Number of map entries.
+     */
     get size() {
       return source.size;
     },
@@ -115,13 +133,30 @@ function readOnlyMap<Key, Value>(source: ReadonlyMap<Key, Value>): ReadonlyMap<K
  * @internal
  */
 export const RoutingDeclarations: Readonly<{
+  /**
+   * Creates an empty set of route declarations.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   create<Route>(): RoutingDeclarationState<Route>;
+
+  /**
+   * Registers a route for one concrete message.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   exact<Route>(
     state: RoutingDeclarationState<Route>,
     schema: MessageSchema,
     route: Route,
     duplicateMessage: string,
   ): void;
+
+  /**
+   * Registers a route for all messages of an interface.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   routeInterface<Route>(
     state: RoutingDeclarationState<Route>,
     token: unknown,
@@ -131,22 +166,56 @@ export const RoutingDeclarations: Readonly<{
   isInterfaceTokenCandidate(
     value: unknown,
   ): value is MessageInterface<object, InterfaceRouteSchemas> | { readonly schemas: unknown };
+
+  /**
+   * Registers the fallback route.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   default<Route>(state: RoutingDeclarationState<Route>, route: Route): void;
+
+  /**
+   * Creates a read-only view of the declared routes.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   snapshot<Route>(state: RoutingDeclarationState<Route>): RoutingDeclarationSnapshot<Route>;
+
+  /**
+   * Returns the route for a signal schema.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   select<Route>(
     snapshot: RoutingDeclarationSnapshot<Route>,
     schema: MessageSchema,
   ): Route | undefined;
+
+  /**
+   * Checks the routes against the registered signal types.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   validate<Route>(
     snapshot: RoutingDeclarationSnapshot<Route>,
     schemas: readonly MessageSchema[],
     signalKind: string,
   ): void;
 }> = Object.freeze({
+  /**
+   * Creates an empty set of route declarations.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   create<Route>(): RoutingDeclarationState<Route> {
     return { exact: new Map(), interfaceRoutes: new Map(), defaultRoute: undefined };
   },
 
+  /**
+   * Registers a route for one concrete message.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   exact<Route>(
     state: RoutingDeclarationState<Route>,
     schema: MessageSchema,
@@ -159,6 +228,11 @@ export const RoutingDeclarations: Readonly<{
     state.exact.set(schema, route);
   },
 
+  /**
+   * Registers a route for all messages of an interface.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   routeInterface<Route>(
     state: RoutingDeclarationState<Route>,
     token: unknown,
@@ -184,10 +258,20 @@ export const RoutingDeclarations: Readonly<{
     );
   },
 
+  /**
+   * Registers the fallback route.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   default<Route>(state: RoutingDeclarationState<Route>, route: Route): void {
     state.defaultRoute = route;
   },
 
+  /**
+   * Creates a read-only view of the declared routes.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   snapshot<Route>(state: RoutingDeclarationState<Route>): RoutingDeclarationSnapshot<Route> {
     const exact = new Map(state.exact);
     const interfaceRoutes = Object.freeze(
@@ -200,6 +284,11 @@ export const RoutingDeclarations: Readonly<{
     });
   },
 
+  /**
+   * Returns the route for a signal schema.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   select<Route>(
     snapshot: RoutingDeclarationSnapshot<Route>,
     schema: MessageSchema,
@@ -212,6 +301,11 @@ export const RoutingDeclarations: Readonly<{
     return snapshot.defaultRoute;
   },
 
+  /**
+   * Checks the routes against the registered signal types.
+   *
+   * @typeParam Route Signal-specific routing function.
+   */
   validate<Route>(
     snapshot: RoutingDeclarationSnapshot<Route>,
     schemas: readonly MessageSchema[],

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -58,13 +59,13 @@ import { AgentLiveReadRuntime } from "../../src/agent/agent-live-read-runtime.js
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { SupportReplyDraftedSchema } from "../../test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import { modelRequest } from "../../../storage/test/entity/agent-history-fixtures.js";
 
-class ReadingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class ReadingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   readRequest(callId: string) {
     return this.modelCallHistory(create(AiOperationIdSchema, { value: callId }));
   }
@@ -91,8 +92,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-exact-policy" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const entry = modelRequest("exact-policy", create(TimestampSchema, { seconds: 3n }));
@@ -107,7 +108,7 @@ describe("Agent history binding", () => {
     const scope = {
       context: "Support",
       tenant: "null",
-      repository: SupportReplyAgentStateSchema.typeName,
+      repository: SupportReplyDraftSchema.typeName,
       entity: id.ticketNumber,
     };
     AgentHistoryReads.bind(agent, {
@@ -180,8 +181,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-exact-boundary" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     await expect(agent.readRequest("exact-boundary")).rejects.toThrow(
@@ -200,7 +201,7 @@ describe("Agent history binding", () => {
     const scope = {
       context: "Support",
       tenant: "null",
-      repository: SupportReplyAgentStateSchema.typeName,
+      repository: SupportReplyDraftSchema.typeName,
       entity: id.ticketNumber,
     };
     AgentHistoryReads.bind(agent, { storage, entityId: id, scope });
@@ -229,8 +230,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-46" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     await expect(agent.readFull({ pageSize: 1 })).rejects.toThrow(
@@ -276,19 +277,19 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-47" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     AgentHistoryReads.bind(agent, {
@@ -298,7 +299,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
     });
@@ -340,8 +341,8 @@ describe("Agent history binding", () => {
     const otherId = create(SupportReplyAgentIdSchema, { ticketNumber: "T-48" });
     const otherAgent = new ReadingAgent({
       id: otherId,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id: otherId }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id: otherId }),
       version: create(VersionSchema),
     });
     AgentHistoryReads.bind(otherAgent, {
@@ -350,7 +351,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: otherId.ticketNumber,
       },
     });
@@ -388,7 +389,7 @@ describe("Agent history binding", () => {
         scope: {
           context: "Support",
           tenant: "null",
-          repository: SupportReplyAgentStateSchema.typeName,
+          repository: SupportReplyDraftSchema.typeName,
           entity: id.ticketNumber,
         },
         method: "domain",
@@ -414,14 +415,14 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-replay" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const scope = {
       context: "Support",
       tenant: "null",
-      repository: SupportReplyAgentStateSchema.typeName,
+      repository: SupportReplyDraftSchema.typeName,
       entity: id.ticketNumber,
     };
     const saved = {
@@ -482,8 +483,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "A".repeat(200_000) });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const entry = create(AgentHistoryEntrySchema, {
@@ -503,7 +504,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
       maxBytes: 300_000,
@@ -531,19 +532,19 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-ties" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     AgentHistoryReads.bind(agent, {
@@ -553,7 +554,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
     });
@@ -653,18 +654,18 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-audit" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -677,7 +678,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
     });
@@ -697,7 +698,7 @@ describe("Agent history binding", () => {
     const auditMessage = create(CommandDispatchedToHandlerSchema, {
       receiver: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-        typeName: "type.spine.server.testing/spine.server.testing.SupportReplyAgentState",
+        typeName: "type.spine.server.testing/spine.server.testing.SupportReplyDraft",
       }),
       payload: command,
       whenDispatched: time,
@@ -732,8 +733,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-limits" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const storage: AgentHistoryStorage<SupportReplyAgentId> = {
@@ -746,7 +747,7 @@ describe("Agent history binding", () => {
     const scope = {
       context: "Support",
       tenant: "null",
-      repository: SupportReplyAgentStateSchema.typeName,
+      repository: SupportReplyDraftSchema.typeName,
       entity: id.ticketNumber,
     };
     AgentHistoryReads.bind(agent, { storage, entityId: id, scope, maxBytes: 0 });
@@ -761,8 +762,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-unbounded" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const read = vi.fn(() => Promise.resolve({ entries: [], hasMore: false }));
@@ -771,7 +772,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
       storage: {
@@ -794,8 +795,8 @@ describe("Agent history binding", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-category" });
     const agent = new ReadingAgent({
       id,
-      schema: SupportReplyAgentStateSchema,
-      state: create(SupportReplyAgentStateSchema, { id }),
+      schema: SupportReplyDraftSchema,
+      state: create(SupportReplyDraftSchema, { id }),
       version: create(VersionSchema),
     });
     const wrong = create(AgentHistoryEntrySchema, {
@@ -806,7 +807,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
       storage: {
@@ -826,7 +827,7 @@ describe("Agent history binding", () => {
       scope: {
         context: "Support",
         tenant: "null",
-        repository: SupportReplyAgentStateSchema.typeName,
+        repository: SupportReplyDraftSchema.typeName,
         entity: id.ticketNumber,
       },
       storage: {

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,8 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { createHash, randomUUID } from "node:crypto";
-import { AnyPacker, Time, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import type { AiFailure, AiModel } from "@spine-event-engine/ai";
 import type {
   ModelProviderCallCompletion,
@@ -63,7 +64,7 @@ import {
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
 import type { AgentOperationIdentity, AgentLiveModel } from "./agent-live-inputs.js";
-import { AgentLiveAudit } from "./agent-live-audit.js";
+import { AgentHistoryWriteErrors, AgentLiveAudit } from "./agent-live-audit.js";
 
 type Model = AiModel<MessageSchema, MessageSchema>;
 const failureCodes: Readonly<Record<AiFailure["code"], AiFailureCode>> = Object.freeze({
@@ -100,29 +101,52 @@ export class AgentLiveAiAudit {
 
   readonly #failures = new Map<string, AiFailure>();
 
-  readonly #writes = new Set<Promise<void>>();
+  readonly #writes = new Set<Promise<unknown>>();
+
+  #failedHistoryWrite: Error | undefined;
 
   /**
    * Adds a call history write to the set of pending writes for this operation.
    *
+   * @typeParam T Result returned to the adapter after the write.
    * @param write History operation already in progress.
    * @returns The same promise so the adapter still receives persistence errors.
    */
-  track(write: Promise<void>): Promise<void> {
+  track<T>(write: Promise<T>): Promise<T> {
     this.#writes.add(write);
-    const remove = () => this.#writes.delete(write);
-    void write.then(remove, remove);
+    void write.then(
+      () => this.#writes.delete(write),
+      (error: unknown) => {
+        if (AgentHistoryWriteErrors.is(error)) this.#failedHistoryWrite ??= error;
+        this.#writes.delete(write);
+      },
+    );
     return write;
+  }
+
+  /**
+   * Returns whether a local history write is still in progress.
+   *
+   * @returns True while at least one tracked write is outstanding.
+   */
+  hasPendingWrites(): boolean {
+    return this.#writes.size > 0;
   }
 
   /**
    * Awaits local history writes when execution ends before the adapter settles.
    *
+   * A rejected control call on cancellation must still get a matching finish event.
+   * A failed mandatory history write always stops the operation.
+   *
+   * @param reported Failure already being recorded for interrupted calls.
    * @returns Completion after all started writes settle.
    */
-  async waitForWrites(): Promise<void> {
+  async waitForWrites(reported?: AiFailure): Promise<void> {
     if (!this.#writes.size) return;
     const results = await Promise.allSettled(this.#writes);
+    if (this.#failedHistoryWrite !== undefined) throw this.#failedHistoryWrite;
+    if (reported !== undefined) return;
     for (const result of results) {
       if (result.status === "rejected") throw result.reason;
     }
@@ -291,6 +315,8 @@ export class AgentLiveAiAudit {
    * @returns Completion after the logical outcome history is saved.
    */
   async outcome(result: AiBackendOutcome): Promise<void> {
+    if (this.#writes.size) await this.waitForWrites();
+    if (this.#failedHistoryWrite !== undefined) throw this.#failedHistoryWrite;
     const outcome = result.ok
       ? { case: "result" as const, value: this.acceptedResult(result) }
       : {
@@ -361,19 +387,21 @@ export class AgentLiveAiAudit {
   async toolStarted(invocation: AiToolInvocation, request: ToolRequest): Promise<void> {
     if (request.call === undefined) throw new Error("Agent tool audit requires its call ID.");
     const digest = createHash("sha256").update(request.argumentsJson).digest("hex");
-    await this.audit.save(
-      ToolStartedSchema,
-      create(ToolStartedSchema, {
-        operation: this.audit.reference(this.operation, this.selected),
-        providerCall: create(ProviderCallIdSchema, { value: invocation.ticketId }),
-        call: request.call,
-        server: request.server,
-        tool: request.tool,
-        arguments: create(AiContentDigestSchema, { value: digest }),
-        effect: request.effect,
-        whenStarted: Time.currentTime(),
-      }),
-      [this.toolConversation(request.call.value, AnyPacker.pack(ToolRequestSchema, request))],
+    await this.track(
+      this.audit.save(
+        ToolStartedSchema,
+        create(ToolStartedSchema, {
+          operation: this.audit.reference(this.operation, this.selected),
+          providerCall: create(ProviderCallIdSchema, { value: invocation.ticketId }),
+          call: request.call,
+          server: request.server,
+          tool: request.tool,
+          arguments: create(AiContentDigestSchema, { value: digest }),
+          effect: request.effect,
+          whenStarted: Time.currentTime(),
+        }),
+        [this.toolConversation(request.call.value, AnyPacker.pack(ToolRequestSchema, request))],
+      ),
     );
   }
 
@@ -386,19 +414,23 @@ export class AgentLiveAiAudit {
    */
   async toolFinished(response: ToolResponse, history: AgentHistoryEntry): Promise<void> {
     this.#unknown ||= response.outcome === AiOutcome.UNKNOWN;
-    await this.audit.save(
-      ToolFinishedSchema,
-      create(ToolFinishedSchema, {
-        operation: this.audit.reference(this.operation, this.selected),
-        call: response.call,
-        outcome: response.outcome,
-        result: create(AiContentDigestSchema, {
-          value: createHash("sha256").update(toBinary(ToolResponseSchema, response)).digest("hex"),
+    await this.track(
+      this.audit.save(
+        ToolFinishedSchema,
+        create(ToolFinishedSchema, {
+          operation: this.audit.reference(this.operation, this.selected),
+          call: response.call,
+          outcome: response.outcome,
+          result: create(AiContentDigestSchema, {
+            value: createHash("sha256")
+              .update(toBinary(ToolResponseSchema, response))
+              .digest("hex"),
+          }),
+          ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
+          whenFinished: Time.currentTime(),
         }),
-        ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
-        whenFinished: Time.currentTime(),
-      }),
-      [history],
+        [history],
+      ),
     );
   }
 

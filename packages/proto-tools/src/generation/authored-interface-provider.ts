@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -36,6 +36,12 @@ import type { ModelSourceView } from "./source-view.js";
 const nonRegularInputDiagnostic = "spine-proto: source view contains non-regular TypeScript input";
 
 const SourceSnapshotFiles = Object.freeze({
+  /**
+   * Reads a regular source file without following its final symlink.
+   *
+   * @param path The source path.
+   * @returns The captured text.
+   */
   read(path: string): string {
     let descriptor: number | undefined;
     try {
@@ -104,10 +110,46 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     });
   }
 
+  /**
+   * Builds one TypeScript Program for the captured source view.
+   *
+   * @param sourceView The authored and generated compiler inputs.
+   * @returns The cached or newly built Program.
+   */
   private program(sourceView: ModelSourceView): ts.Program {
     const cached = this.programs.get(sourceView);
     if (cached !== undefined) return cached;
     this.assertSourceView(sourceView);
+    const parsed = this.compilerOptions(sourceView);
+    const configuredFiles = new Set(parsed.fileNames.map((file) => resolve(file)));
+    const authoredFiles = sourceView.authoredFiles.filter((file) =>
+      configuredFiles.has(resolve(file)),
+    );
+    const host = this.compilerHost(sourceView, parsed.options);
+    const program = ts.createProgram({
+      options: parsed.options,
+      ...(parsed.projectReferences === undefined
+        ? {}
+        : { projectReferences: parsed.projectReferences }),
+      rootNames: [
+        ...authoredFiles,
+        ...(sourceView.generatedFiles === undefined
+          ? this.stagedFiles(sourceView.stagedGeneratedRoot)
+          : [...sourceView.generatedFiles.keys()]),
+      ],
+      host,
+    });
+    this.programs.set(sourceView, program);
+    return program;
+  }
+
+  /**
+   * Reads the model's TypeScript options without loading stale generated files.
+   *
+   * @param sourceView The authored and generated compiler inputs.
+   * @returns Parsed compiler settings and file names.
+   */
+  private compilerOptions(sourceView: ModelSourceView): ts.ParsedCommandLine {
     const configFile = join(sourceView.packageRoot, "tsconfig.json");
     if (!existsSync(configFile))
       throw new Error("spine-proto: authored interface discovery requires tsconfig.json");
@@ -124,15 +166,22 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     );
     if (parsed.errors.length > 0)
       throw new Error("spine-proto: authored interface discovery has invalid tsconfig.json");
-    const configuredFiles = new Set(parsed.fileNames.map((file) => resolve(file)));
-    const authoredFiles = sourceView.authoredFiles.filter((file) =>
-      configuredFiles.has(resolve(file)),
-    );
+    return parsed;
+  }
+
+  /**
+   * Exposes fresh generated text and captured authored inputs to TypeScript.
+   *
+   * @param sourceView The authored and generated compiler inputs.
+   * @param options The parsed TypeScript compiler settings.
+   * @returns A host that reads generated text from memory.
+   */
+  private compilerHost(sourceView: ModelSourceView, options: ts.CompilerOptions): ts.CompilerHost {
     const compilerFiles = sourceView.compilerFiles ?? sourceView.authoredFiles;
     const capturedAuthored = new Map(
       compilerFiles.map((file) => [resolve(file), SourceSnapshotFiles.read(file)] as const),
     );
-    const host = ts.createCompilerHost(parsed.options);
+    const host = ts.createCompilerHost(options);
     const redirect = (path: string) => {
       const liveRelative = relative(sourceView.liveGeneratedRoot, resolve(path));
       return liveRelative === "" || (!liveRelative.startsWith("..") && !isAbsolute(liveRelative))
@@ -141,24 +190,38 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     };
     const readFile = host.readFile.bind(host);
     const fileExists = host.fileExists.bind(host);
-    host.readFile = (path) => capturedAuthored.get(resolve(path)) ?? readFile(redirect(path));
-    host.fileExists = (path) => capturedAuthored.has(resolve(path)) || fileExists(redirect(path));
-    const program = ts.createProgram({
-      options: parsed.options,
-      ...(parsed.projectReferences === undefined
-        ? {}
-        : { projectReferences: parsed.projectReferences }),
-      rootNames: [...authoredFiles, ...this.stagedFiles(sourceView.stagedGeneratedRoot)],
-      host,
-    });
-    this.programs.set(sourceView, program);
-    return program;
+    const generated = sourceView.generatedFiles;
+    const stagedPath = (path: string) => resolve(redirect(path));
+    host.readFile = (path) =>
+      capturedAuthored.get(resolve(path)) ??
+      generated?.get(stagedPath(path)) ??
+      readFile(redirect(path));
+    host.fileExists = (path) =>
+      capturedAuthored.has(resolve(path)) ||
+      generated?.has(stagedPath(path)) === true ||
+      fileExists(redirect(path));
+    const directoryExists = host.directoryExists?.bind(host);
+    host.directoryExists = (path) =>
+      [...(generated?.keys() ?? [])].some((file) => file.startsWith(`${stagedPath(path)}/`)) ||
+      (directoryExists?.(redirect(path)) ?? false);
+    return host;
   }
 
+  /**
+   * Lists generated TypeScript already written to the stage.
+   *
+   * @param root The staged generated directory.
+   * @returns TypeScript file paths in the stage.
+   */
   private stagedFiles(root: string): readonly string[] {
     return ts.sys.readDirectory(root, [".cts", ".mts", ".ts", ".tsx"], undefined, ["**/*"]);
   }
 
+  /**
+   * Checks that compiler input paths remain inside the model module.
+   *
+   * @param sourceView The paths and source inventory to check.
+   */
   private assertSourceView(sourceView: ModelSourceView): void {
     const packageRoot = realpathSync(sourceView.packageRoot);
     const canonicalPath = (path: string) =>
@@ -197,6 +260,14 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     }
   }
 
+  /**
+   * Finds the requested top-level authored interface.
+   *
+   * @param program The captured TypeScript Program.
+   * @param discoveryRoots Authored source paths.
+   * @param name The requested interface name.
+   * @returns The unique matching declaration.
+   */
   private declaration(
     program: ts.Program,
     discoveryRoots: readonly string[],
@@ -238,6 +309,13 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     return declaration;
   }
 
+  /**
+   * Checks whether a nested interface uses the requested name.
+   *
+   * @param source The authored source file.
+   * @param name The requested interface name.
+   * @returns Whether the name appears on a nested interface.
+   */
   private nestedInterface(source: ts.SourceFile, name: string): boolean {
     let nested = false;
     const visit = (node: ts.Node): void => {
@@ -249,6 +327,13 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     return nested;
   }
 
+  /**
+   * Checks that the declaration is a named module export.
+   *
+   * @param checker The TypeScript type checker.
+   * @param declaration The authored interface declaration.
+   * @param name The requested export name.
+   */
   private assertNamedModuleExport(
     checker: ts.TypeChecker,
     declaration: ts.InterfaceDeclaration,
@@ -264,6 +349,15 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
       );
   }
 
+  /**
+   * Gets the generated TypeScript type for a Proto message.
+   *
+   * @param program The captured TypeScript Program.
+   * @param checker The TypeScript type checker.
+   * @param sourceView The staged source view.
+   * @param member The Proto message descriptor.
+   * @returns The generated message type.
+   */
   private messageType(
     program: ts.Program,
     checker: ts.TypeChecker,
@@ -296,6 +390,15 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     return checker.getDeclaredTypeOfSymbol(symbol);
   }
 
+  /**
+   * Checks that inherited interfaces are local and noncyclic.
+   *
+   * @param checker The TypeScript type checker.
+   * @param declaration The interface with parent declarations.
+   * @param name The requested interface name.
+   * @param active Symbols currently in the inheritance walk.
+   * @param localSources Authored source paths in the model module.
+   */
   private assertLocalParents(
     checker: ts.TypeChecker,
     declaration: ts.InterfaceDeclaration,
@@ -342,6 +445,14 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     }
   }
 
+  /**
+   * Calculates the emitted companion's import of an authored interface.
+   *
+   * @param sourceView The generated-root locations.
+   * @param name The interface name.
+   * @param source The authored declaration path.
+   * @returns A relative JavaScript import path.
+   */
   private importPath(sourceView: ModelSourceView, name: string, source: string): string {
     const output = join(sourceView.liveGeneratedRoot, "interfaces", `${name}.ts`);
     const extension = extname(source);

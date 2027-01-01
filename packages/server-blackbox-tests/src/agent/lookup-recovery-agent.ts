@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -27,11 +27,11 @@ import {
 } from "../../generated/spine/server/testing/support_agent_events_pb.js";
 // prettier-ignore
 import {
-  SupportLookupRecoveryStateSchema as LookupStateSchema,
+  SupportLookupRecoverySchema as LookupStateSchema,
 } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 // prettier-ignore
 import {
-  SupportDraftProjectionStateQuery as DraftProjectionQuery,
+  SupportDraftViewQuery as DraftProjectionQuery,
 } from "../../generated/spine/server/testing/support_recovery_states_query.js";
 import { SupportReplyProposalSchema } from "../../generated/spine/server/testing/support_recovery_types_pb.js";
 import type { SupportReplyAgentId } from "../../generated/spine/server/testing/support_agent_states_pb.js";

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -33,7 +33,7 @@ import { expect, it, vi } from "vitest";
 import { CreateProjectSchema } from "../generated/spine/server/testing/project_commands_pb.js";
 import { ProjectCreatedSchema } from "../generated/spine/server/testing/project_events_pb.js";
 import {
-  ProjectStateSchema,
+  ProjectSchema,
   type ProjectId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflowIds } from "../test-fixtures/project-workflow.js";
@@ -116,7 +116,7 @@ it("preserves unknown-tenant details for browser subscription activation", async
   /**
    * Provides a domain-correct Event route for the browser subscription.
    */
-  class Project extends Aggregate<ProjectId, typeof ProjectStateSchema> {}
+  class Project extends Aggregate<ProjectId, typeof ProjectSchema> {}
   const application = await Application.newBuilder()
     .setServerEnvironment(environment)
     .setTenantIndex(tenantIndex)
@@ -124,7 +124,7 @@ it("preserves unknown-tenant details for browser subscription activation", async
       BoundedContext.multiTenant("BrowserSubscriptionTenantProof").add(
         new Repository({
           entityType: Project,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
           events: [ProjectCreatedSchema],
         }),
       ),

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -22,10 +22,7 @@ message OrderSummary {
   option (entity).kind = PROJECTION;
 
   // Identifies the order in this summary.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The ordered SKU identifier.
   string value = 2;
@@ -36,10 +33,7 @@ message SalesSummary {
   option (entity).kind = PROJECTION;
 
   // Identifies the order in this sales summary.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The ordered SKU identifier.
   string value = 2;
@@ -50,10 +44,7 @@ message OrderSkuView {
   option (entity).kind = PROJECTION;
 
   // Identifies the order in this SKU listing.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The ordered SKU identifier.
   string value = 2;
@@ -64,10 +55,7 @@ message OrderAuditView {
   option (entity).kind = PROJECTION;
 
   // Identifies the order in this audit record.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The ordered SKU identifier.
   string value = 2;
@@ -78,10 +66,7 @@ message SalesFeed {
   option (entity).kind = PROJECTION;
 
   // Identifies the order in this sales feed.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The ordered SKU identifier.
   string value = 2;
@@ -92,10 +77,7 @@ message SkuCatalog {
   option (entity).kind = PROJECTION;
 
   // Identifies the SKU in this catalog.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // A name shown for the SKU.
   string value = 2;
@@ -106,10 +88,7 @@ message SkuSalesView {
   option (entity).kind = PROJECTION;
 
   // Identifies the SKU in this sales listing.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // A name shown for the SKU.
   string value = 2;
@@ -120,10 +99,7 @@ message SkuAuditView {
   option (entity).kind = PROJECTION;
 
   // Identifies the SKU in this audit record.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // A name shown for the SKU.
   string value = 2;
@@ -134,10 +110,7 @@ message InventoryView {
   option (entity).kind = PROJECTION;
 
   // Identifies the SKU in this inventory listing.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // A name shown for the SKU.
   string value = 2;
@@ -148,10 +121,7 @@ message SalesSkuIndex {
   option (entity).kind = PROJECTION;
 
   // Identifies the SKU in this sales index.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // A name shown for the SKU.
   string value = 2;
@@ -162,10 +132,7 @@ message OrderSalesManager {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies the order sales counter.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The number of recorded orders.
   int32 updates = 2;
@@ -176,10 +143,7 @@ message SkuSalesManager {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies the SKU sales counter.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // The number of recorded SKUs.
   int32 updates = 2;

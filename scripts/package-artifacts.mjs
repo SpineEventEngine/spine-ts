@@ -15,6 +15,7 @@ export const frameworkPackageNames = [
   "@spine-event-engine/ai",
   "@spine-event-engine/ai-vercel-ax",
   "@spine-event-engine/auth",
+  "@spine-event-engine/base",
   "@spine-event-engine/client-node",
   "@spine-event-engine/client-react",
   "@spine-event-engine/client-web",
@@ -32,6 +33,8 @@ export const frameworkPackageNames = [
   "@spine-event-engine/storage-postgres",
   "@spine-event-engine/storage-mysql",
   "@spine-event-engine/testing",
+  "@spine-event-engine/time",
+  "@spine-event-engine/validation",
   "@spine-event-engine/transport",
 ];
 
@@ -206,8 +209,6 @@ export function internalRuntimeDependencyProblems(manifest) {
     for (const [dependency, version] of Object.entries(manifest[group] || {})) {
       if (frameworkPackageNames.includes(dependency) && version !== manifest.version)
         problems.push(name + " " + group + " " + dependency + " must use " + manifest.version);
-      if (dependency === "@spine-event-engine/validation" && version !== "2.0.0-snapshot.7")
-        problems.push(name + " validation must use snapshot.7");
     }
   }
   return problems.sort((left, right) => left.localeCompare(right));

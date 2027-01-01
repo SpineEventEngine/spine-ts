@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -68,8 +68,14 @@ export class HistoryDatastoreClient {
       : { namespace: input.namespace, path: [...input.path] };
   }
 
-  get(key: HistoryKey): Promise<[Record<string | symbol, unknown> | undefined]> {
+  get(
+    key: HistoryKey | HistoryKey[],
+  ): Promise<[Record<string | symbol, unknown> | Record<string | symbol, unknown>[] | undefined]> {
     this.getCalls += 1;
+    if (Array.isArray(key))
+      return Promise.resolve([
+        key.map((item) => this.entity(item)).filter((row) => row !== undefined),
+      ]);
     return Promise.resolve([this.entity(key)]);
   }
 

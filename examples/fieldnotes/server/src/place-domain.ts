@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -14,7 +14,7 @@
 
 import { clone, create, equals } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { UserIdSchema, type CommandContext, type UserId } from "@spine-event-engine/proto";
 import {
   Aggregate,

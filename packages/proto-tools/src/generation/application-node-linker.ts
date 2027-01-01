@@ -1,5 +1,5 @@
 /*
- * Copyright 2026, CodeMatters. All rights reserved.
+ * Copyright 2027, CodeMatters. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  * in compliance with the License. You may obtain a copy of the License at
@@ -23,11 +23,6 @@ import { InstalledPackages } from "./installed-packages.js";
  * Ordinary npm package metadata needed while linking Node modules.
  */
 interface PackageManifest {
-  /**
-   * Published package name.
-   */
-  readonly name?: string;
-
   /**
    * Private import mappings that may bind the application catalog.
    */
@@ -55,7 +50,7 @@ export class ApplicationNodeLinker {
 
   readonly #catalogPath: string;
 
-  #coreUsers: Set<string> | undefined;
+  #catalogUsers: Set<string> | undefined;
 
   #chains: Map<string, string[]> | undefined;
 
@@ -95,7 +90,7 @@ export class ApplicationNodeLinker {
    */
   #setup(build: PluginBuild): void {
     this.#nativeImports = false;
-    this.#coreUsers = undefined;
+    this.#catalogUsers = undefined;
     this.#chains = undefined;
     const root = realpathSync(build.initialOptions.absWorkingDir ?? this.#packageRoot);
     this.#applicationRoot = realpathSync(this.#packageRoot);
@@ -110,7 +105,7 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Selects bundled Core users, direct bare imports, or a portable native path.
+   * Selects packages that use the application catalog, direct bare imports, or a portable native path.
    *
    * @param build Active esbuild operation.
    * @param request Package import to resolve.
@@ -129,7 +124,7 @@ export class ApplicationNodeLinker {
     if (resolved.external || resolved.errors.length > 0) return undefined;
     const directory = this.#packageFor(resolved.path);
     if (directory === undefined) return undefined;
-    if (this.#usesCore(directory)) return undefined;
+    if (this.#usesCatalog(directory)) return undefined;
     const requester = this.#packageFor(request.importer) ?? this.#applicationRoot;
     if (requester === undefined) throw new Error("spine-proto: cannot locate native requester");
     const chain = this.#dependencyChain(requester);
@@ -501,7 +496,7 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Reads the package name used for Core reachability.
+   * Reads private import mappings for the package.
    *
    * @param root Package directory.
    * @returns Package metadata.
@@ -511,26 +506,26 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Tests whether a package transitively uses Core.
+   * Tests whether a package transitively uses the application catalog.
    *
    * @param root Package directory to inspect.
-   * @returns Whether Core is reachable through installed dependencies.
+   * @returns Whether the catalog is reachable through installed dependencies.
    */
-  #usesCore(root: string): boolean {
-    this.#coreUsers ??= this.#coreReachability();
-    return this.#coreUsers.has(realpathSync(root));
+  #usesCatalog(root: string): boolean {
+    this.#catalogUsers ??= this.#catalogReachability();
+    return this.#catalogUsers.has(realpathSync(root));
   }
 
   /**
-   * Propagates Core use backward through the installed dependency graph.
+   * Propagates catalog use backward through the installed dependency graph.
    *
-   * @returns Every package whose dependency chain reaches Core.
+   * @returns Every package whose dependency chain reaches the catalog.
    */
-  #coreReachability(): Set<string> {
-    const { reverse, cores, chains } = this.#dependencyGraph();
+  #catalogReachability(): Set<string> {
+    const { reverse, catalogRoots, chains } = this.#dependencyGraph();
     this.#chains = chains;
-    const users = new Set(cores);
-    const pending = [...cores];
+    const users = new Set(catalogRoots);
+    const pending = [...catalogRoots];
     while (pending.length > 0) {
       const current = pending.pop();
       if (current === undefined) break;
@@ -544,17 +539,17 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Collects installed dependency edges, including cycles, and Core package roots.
+   * Collects installed dependency edges, including cycles, and packages importing the catalog.
    *
-   * @returns Reverse dependency edges, Core roots, and portable package chains.
+   * @returns Reverse dependency edges, catalog roots, and portable package chains.
    */
   #dependencyGraph(): {
     reverse: Map<string, Set<string>>;
-    cores: string[];
+    catalogRoots: string[];
     chains: Map<string, string[]>;
   } {
     const reverse = new Map<string, Set<string>>();
-    const cores: string[] = [];
+    const catalogRoots: string[] = [];
     const visited = new Set<string>();
     const root = realpathSync(this.#packageRoot);
     const chains = new Map<string, string[]>([[root, []]]);
@@ -563,11 +558,8 @@ export class ApplicationNodeLinker {
       if (visited.has(current)) continue;
       visited.add(current);
       const manifest = this.#readPackage(current);
-      if (
-        manifest.name === "@spine-event-engine/core" ||
-        manifest.imports?.["#spine-application-proto"] !== undefined
-      ) {
-        cores.push(current);
+      if (manifest.imports?.["#spine-application-proto"] !== undefined) {
+        catalogRoots.push(current);
       }
       for (const [name, dependency] of InstalledPackages.dependencies(current)) {
         const requesters = reverse.get(dependency) ?? new Set<string>();
@@ -577,6 +569,6 @@ export class ApplicationNodeLinker {
         pending.push(dependency);
       }
     }
-    return { reverse, cores, chains };
+    return { reverse, catalogRoots, chains };
   }
 }

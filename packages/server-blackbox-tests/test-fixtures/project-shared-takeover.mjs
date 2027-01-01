@@ -27,11 +27,11 @@ import { toBinary } from "@bufbuild/protobuf";
 import { EventSchema } from "@spine-event-engine/proto";
 import {
   PlanningIdSchema,
-  PlanningStateSchema,
-  PortfolioStateSchema,
-  ProjectProjectionStateSchema,
+  PlanningSchema,
+  PortfolioSchema,
+  ProjectViewSchema,
   StaffingIdSchema,
-  StaffingStateSchema,
+  StaffingSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 import { classifyCrashReplay, completeInboxRows } from "./project-process-fault-observations.mjs";
@@ -202,7 +202,7 @@ try {
   assert.equal(before.projects[0].states[selected.method], false);
   const exactPending = (observation, label) => {
     const targetTypeName = (
-      selected.method === "planning" ? PlanningStateSchema : StaffingStateSchema
+      selected.method === "planning" ? PlanningSchema : StaffingSchema
     ).typeName;
     const rows = completeInboxRows(observation, count).filter(
       (row) =>
@@ -317,10 +317,10 @@ try {
   assert.ok(Object.values(finalState.projects[0].states).every(Boolean));
   const extraReplays = [];
   for (const [method, schema] of [
-    ["planning", PlanningStateSchema],
-    ["staffing", StaffingStateSchema],
-    ["portfolio", PortfolioStateSchema],
-    ["projection", ProjectProjectionStateSchema],
+    ["planning", PlanningSchema],
+    ["staffing", StaffingSchema],
+    ["portfolio", PortfolioSchema],
+    ["projection", ProjectViewSchema],
   ]) {
     if (method === selected.method) continue;
     const replay = classifyCrashReplay({

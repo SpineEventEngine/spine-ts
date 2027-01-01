@@ -1,6 +1,6 @@
 # @spine-event-engine/server reference
 
-This reference gives coding agents the detailed server contracts. For an introduction and examples, start with the
+This reference gives application developers the detailed server contracts. For an introduction and examples, start with the
 [server README](README.md).
 
 ## Testing entry point
@@ -430,7 +430,7 @@ an operational error. Input never registers tenants implicitly.
 
 `remove(tenantId)` removes a registration. A later `keep(tenantId)` registers
 the tenant again. The server starts cancelling pending and active subscriptions
-on removal, including direct Stand subscriptions. Each Bounded Context with
+on removal. Each Bounded Context with
 subscriptions periodically checks the distinct tenant IDs in one
 `registeredAmong(ids)` call. The persistent implementation requests only those IDs in one storage operation.
 Datastore can split a large selection into multiple native
@@ -560,10 +560,26 @@ field, including generated validation rules, before it is stored or delivered.
 When default routing finds a message but the Entity ID type is primitive, a
 custom route returns the intended primitive ID.
 
+A `uint64` ID uses `bigint` by default. With `[jstype = JS_STRING]`,
+the generated field, `entity.id` and `byId()` use a decimal string such as
+`"18446744073709551615"`. Packed IDs still use `UInt64Value`. Conversion to
+a JavaScript `number` would lose precision.
+
 Without a custom route, Command routing uses the Command's declared first
 field. Event routing uses a compatible producer ID when available and otherwise
 uses the Event's declared first field. State-update routing selects the first
 state field compatible with the Entity ID.
+
+For example, an Event identifies project phase `PREPARING` in its first
+field. Its producer ID is an enum member `REVIEWING = 2`. The wire message
+`google.protobuf.EnumValue` carries only the name and number. Two different
+enums can both declare `REVIEWING = 2`. The default route therefore uses
+`PREPARING` when the first field declares the target enum.
+
+The same fallback applies when a producer ID is missing or its integer value
+cannot be represented with the target signedness. For example, `-1` in an
+`Int64Value` cannot select a `uint64` Entity. Use an explicit route when
+neither source identifies the target.
 
 ## Handler routing and operations
 
@@ -793,13 +809,13 @@ import {
   type ScheduleProject,
 } from "../generated/spine/server/testing/project_commands_pb.js";
 import {
-  CoordinationStateSchema,
+  CoordinationSchema,
   OrganizationIdSchema,
   ProjectIdSchema,
   type ProjectId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 
-class ApprovalCoordinator extends ProcessManager<ProjectId, typeof CoordinationStateSchema> {
+class ApprovalCoordinator extends ProcessManager<ProjectId, typeof CoordinationSchema> {
   @Command
   approve(command: ApproveProject, context: CommandContext): ScheduleProject {
     this.update((draft) => Object.assign(draft, { id: this.id, projectName: command.status }));
@@ -816,7 +832,7 @@ const registry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ApprovalCoordinator,
-      stateSchema: CoordinationStateSchema,
+      stateSchema: CoordinationSchema,
       handlers: [
         {
           kind: "command-substitution",
@@ -833,8 +849,8 @@ const [handlers] = new HandlerRegistryIngestor().ingest(registry);
 if (handlers === undefined) throw new Error("Generated Process Manager metadata is missing.");
 const repository = new Repository<typeof ApprovalCoordinator>({
   entityType: ApprovalCoordinator,
-  schema: CoordinationStateSchema,
-  handlers: handlers as EntityHandlersMetadata<ApprovalCoordinator, typeof CoordinationStateSchema>,
+  schema: CoordinationSchema,
+  handlers: handlers as EntityHandlersMetadata<ApprovalCoordinator, typeof CoordinationSchema>,
 });
 const application = await Application.newBuilder()
   .setServerEnvironment(ServerEnvironment.newBuilder().build())
@@ -855,7 +871,7 @@ try {
 ```
 
 The generated record declares `ApproveProjectSchema` as the input and
-`ScheduleProjectSchema` as the emitted Command schema; registry ingestion, not
+`ScheduleProjectSchema` as the posted Command schema; registry ingestion, not
 manual decorator materialization, constructs the output-bearing metadata.
 Application builds emit the record to `generated/spine-metadata.js` and import
 `generated/spine-bootstrap.js` before `build()` selects registered classes.
@@ -899,17 +915,26 @@ Generated writer output is an unversioned receiver collection and records
 command substitutions explicitly. The ingestor rejects retired versioned
 registry shapes with an instruction to regenerate.
 
-### Stand subscription registry
+## Stand subscription registry
 
 Each built context also has one `StandSubscriptionRegistry`. By default the
 builder creates a storage-backed registry from the resolved context
-`StorageFactory` (the factory configured in its Application environment). Its physical `StorageGroup` derives from the logical Bounded Context name, so two contexts using one factory keep distinct definitions. An injected `StorageSubscriptionRegistry` takes an explicit group as its third constructor argument and prepares its captured factory and context. It stores one `spine.client.SubscriptionRecord` under each
-explicit `SubscriptionId`. A complete custom implementation can instead be
+`StorageFactory` (the factory configured in its Application environment).
+Its physical `StorageGroup` derives from the Bounded Context name, so two
+Bounded Contexts using one factory keep distinct definitions.
+
+An injected `StorageSubscriptionRegistry` takes an explicit group as its third
+constructor argument and prepares its captured factory and storage context.
+It stores one `spine.client.SubscriptionRecord` under each explicit
+`SubscriptionId`. A complete custom implementation can instead be
 supplied with `withSubscriptionRegistry(registry)`; responsibility transfers to
 the builder on the first build attempt.
 
-`SubscriptionService` streams are live notifications. Each subscriber receives its admitted filtered updates in order, but there is no replay, exactly-once, or cluster-wide completeness guarantee. A standalone Server defaults to the
-persistent registry. In a group of managed server replicas, the framework starts
+`SubscriptionService` streams are live notifications. Each subscriber receives
+its admitted filtered updates in order, but there is no replay, exactly-once,
+or cluster-wide completeness guarantee.
+
+A standalone Server defaults to the persistent registry. In a group of managed server replicas, the framework starts
 and closes each child Server and accepts only every context's actual
 `InMemorySubscriptionRegistry`; a persistent or custom registry is rejected
 and the assembled child is closed before READY. Durable logical bindings remain
@@ -948,21 +973,22 @@ Attaching such a context to a production `ServerEnvironment` emits one
 context-name-only warning without failing startup; Local environments do not
 warn.
 
-Creation writes the pending record only when that ID is absent. Activation
-replaces that pending record only when it remains unchanged. Cancellation and
-expiry cleanup delete the observed record only when it remains unchanged. Each
-node reconciles its local snapshot immediately after context assembly and then
-every ten seconds. Physical deletion detaches the local observer after its next
-completed cycle. This is best-effort per-node convergence, not a
-cluster-completeness, replay, ordering, gap-repair, or exactly-once guarantee.
+Creation writes a pending record under the supplied ID, replacing an existing
+record with that ID. Activation replaces that pending record only when it remains
+unchanged. Cancellation and expiry cleanup delete the observed record only when
+it remains unchanged. Each node reconciles its local snapshot after context
+assembly and then every ten seconds. Physical deletion detaches the local
+observer after its next completed cycle. This is best-effort per-node
+convergence, not a cluster-completeness, replay, ordering, gap-repair, or
+exactly-once guarantee.
 
 The registry accepts only a generated `SubscriptionId` for activate, get, and
-delete. `create(subscription, reader?)` returns `{ kind: "created", entry }` or
-`{ kind: "existing", entry }`; the latter requires byte-equivalent canonical
-content and the same reader binding. A different definition or binding with the
-same ID throws `StandConflictError`. `activate(id, reader?)` returns `activated`,
-`active`, `missing`, `expired`, or `denied`. `delete(id, reader?)` returns `deleted`,
-`missing`, or `denied`. Blank IDs or topics and malformed durable records fail closed.
+delete. `create(subscription, reader?)` writes a pending definition and returns
+`{ kind: "created", entry }`. If the ID already exists, the write replaces its
+definition, resets its phase to pending, and sets its reader binding from this
+call. `activate(id, reader?)` returns `activated`, `active`, `missing`, `expired`,
+or `denied`. `delete(id, reader?)` returns `deleted`, `missing`, or `denied`.
+Blank IDs or topics and malformed durable records fail closed.
 
 Service requests always supply the admitted principal ID or an explicit anonymous
 binding. When supplied, the registry checks the binding again after every failed
@@ -970,13 +996,15 @@ compare-and-set, before changing a reread record. The omitted argument is for
 trusted internal lifecycle work; it is not a way to admit an unauthenticated RPC.
 Reader identity is stored atomically with the subscription definition and phase.
 Attributes, authority facts, and credentials are not part of the stored identity.
-A missing legacy binding is not anonymous and cannot be claimed by a caller;
+A missing reader binding is not anonymous and cannot be claimed by a caller;
 the client must create a new subscription.
 
-Entries and nested subscriptions returned by create, activate, get, and
-snapshot are clone-safe views. Protobuf byte arrays remain mutable runtime
-views but are cloned so they never alias caller storage. A snapshot includes every
-registered subscription. Use the subscription ID to find an entry because
+Entries and nested subscriptions returned by activate, get, and snapshot are
+clone-safe views. The in-memory registry also returns a copy from `create()`.
+The storage registry's `create()` result instead holds the caller's subscription
+object. Clone-safe views copy Protobuf byte arrays so they never alias caller
+storage. A snapshot includes every registered subscription. Use the subscription
+ID to find an entry because
 the registry does not guarantee a particular order.
 
 A durable provider must implement atomic compare-and-set for
@@ -985,9 +1013,11 @@ configuration and Datastore custom record storage registered for
 `SubscriptionRecord` are used by the registry. The registry uses one
 record-storage handle, while the context closes the registry.
 
+## Entity decorators and versions
+
 `Entity` is the state base class. `Aggregate`, `Projection`,
 `ProcessManager`, and `Agent` identify the four entity families. Agent state
-declares canonical Proto kind `ENTITY` and uses the same Spine `Version`.
+declares Proto kind `AGENT` and uses the same Spine `Version`.
 Handler decorators are
 `@Assign`, `@Command`, `@React`, and `@Subscribe`. A command-accepting
 handler uses `@Throws(GeneratedRejection)` to declare its possible domain
@@ -1034,13 +1064,15 @@ state. Other input messages and primitive values fail handler generation.
 
 Every Entity exposes the generated Spine `Version` message, starting at number
 zero. A dispatch that produces Events or changes state or lifecycle advances it
-once; no-op and rejected dispatches do not. Repositories restore and persist the
-full Version, including its timestamp, across current state, history, and Stand.
+once; no-op and rejected dispatches do not. Each saved version is validated,
+including an Event-only turn whose state fields did not change. Repositories
+restore and persist the full Version, including its timestamp, in current
+state and history. Stand reads return that Version from repositories.
 
 ## Agent execution
 
 Agents extend `Agent<Id, typeof StateSchema>`. The state declares Proto kind
-`ENTITY`; IDs, state, Version, validation and routing use the normal Entity
+`AGENT`; IDs, state, Version, validation and routing use the normal Entity
 contracts. Agents accept `@Assign`, `@React` and `@Command`, including declared
 rejections as inputs. They reject `@Subscribe` and Entity-state Apply handlers.
 The Agent runs only after an accepted signal. A model response or timer cannot
@@ -1051,7 +1083,7 @@ start a new autonomous Entity loop.
 Register a factory-created `AiRegistry`, enable `persistSystemEvents()`, and
 configure `ai.models` for each Agent repository. Use
 an empty `models` array when that Agent has no model calls. Readiness requires
-indexed Agent history and atomic live Agent commits from the selected provider.
+indexed Agent history and separate active Agent record persistence from the selected provider.
 The [Support Bounded Context](../../examples/support/src/index.ts) uses generated
 registration with these options.
 
@@ -1109,7 +1141,7 @@ See [adapter configuration](../ai-vercel-ax/README.md).
 ### Acceptance and completion
 
 An Agent input follows ordinary Inbox delivery. The Agent handler runs and its
-state, attributes, and history commit before the Inbox message is acknowledged.
+required state, attribute, and history writes finish before the Inbox message is acknowledged.
 While the handler or save is pending, the row remains `TO_DELIVER`. A handler can
 still call and await `this.ai.invoke()` directly. Connection and use authorization
 run when that invocation begins. Direct calls finish before the Agent commits;
@@ -1119,15 +1151,39 @@ An Agent may instead return a `CallModel` from an `@Command` handler using
 `this.modelCommands.create(definition, { conversation, input })`. Construction
 contacts no provider.
 
-1. The Agent commit adds the call metadata to `pendingModelCalls` and saves the
+1. The Agent save adds the call metadata to `pendingModelCalls` and saves the
    complete prepared Command and its triggering envelope in indexed history.
-2. After the commit succeeds, the framework posts the original Command unchanged.
-   If the commit fails, the input stays pending and the framework posts nothing.
+2. After every required write succeeds, the framework posts the original Command
+   unchanged. A failed write posts no Command. The failed Inbox reception goes
+   to `DeliveryMonitor`; its default action marks the input delivered.
 3. The registered `AsyncCommandHandler` invokes the pinned `ModelRef`. It emits
    `ModelCallSucceeded` on success or the `ModelCallFailed` rejection on failure.
 
 The provider may still be running after the original Agent Inbox message
 becomes `DELIVERED`.
+
+```mermaid
+sequenceDiagram
+    participant Inbox
+    participant Agent
+    participant Storage
+    participant Monitor as DeliveryMonitor
+    participant Bus as CommandBus
+    participant Provider
+    Inbox->>Agent: Deliver input
+    Agent->>Storage: Save state, attributes, and history in order
+    alt Every required write succeeds
+        Storage-->>Agent: Saved
+        Agent->>Bus: Post CallModel
+        Bus->>Provider: Start asynchronous model call
+        Agent-->>Inbox: Complete reception
+    else A required write fails
+        Storage-->>Agent: Write error
+        Agent->>Monitor: Report failed reception
+        Monitor-->>Inbox: Choose acknowledgment or repeat
+        Note over Bus,Provider: No CallModel is posted
+    end
+```
 
 `modelCommands.create()` needs a definition registered in `.add(AgentClass,
 { ai: { models: [definition] } })`. The Agent and registration import that same
@@ -1142,9 +1198,14 @@ handler creates no pending call or remote work.
 
 `this.pendingModelCalls` gives an Agent handler detached copies of calls pending
 at its start. The matching outcome remains visible during that handler. The
-Agent removes it only when the matching handler commits successfully. A failed
-handler, missing application handler, or unmatched `@Where` leaves it pending
-and reports the outcome.
+call stays pending if the handler throws, no handler exists or `@Where`
+excludes the outcome.
+
+After the handler returns successfully, the repository saves the current
+state and removes the call from the active Agent record before it writes the
+handled outcome to history. If that last write fails, `DeliveryMonitor`
+receives the error. The call is already absent from the pending calls and
+the history has no entry for the handled outcome.
 
 The protected `modelCallHistory(callId)` reads the prepared `CallModel` and
 its triggering Command or Event envelope by typed call ID. Application code
@@ -1153,11 +1214,23 @@ and out-of-order replies. The framework does not reject an older reply. Explicit
 `modelCommands.abandon(callId)` saves an abandonment record; it does not cancel
 remote work or suppress a late reply.
 
-State, complete Agent attributes, and corresponding history save atomically.
-Current state remains in the common `EntityRecord`; Agent attributes store its
-typed identity, preferences, and outstanding calls. Persistent providers load
-state and attributes together in one native current-data read. A request history
-entry retains exact Command identity, actor metadata, and causation.
+Current state, complete Agent attributes, and corresponding history save in
+separate ordered writes. Current state remains in the common `EntityRecord`;
+Agent attributes store its typed identity, preferences, and outstanding calls.
+A later write failure leaves earlier successful writes in place. During Inbox
+delivery, the failed reception reaches `DeliveryMonitor`, whose default marks
+the input delivered. Persistent providers may load state and attributes
+together without promising an atomic snapshot. A request history entry retains
+exact Command identity, actor metadata, and causation.
+
+The saved pending call identifies an intended operation; it is not an Inbox row
+or evidence that the provider started. A failed Inbox reception follows the
+monitor decision above. After `CallModel` has been posted, a failed provider
+request emits `ModelCallFailed`. A local read or outcome-history write failure
+is reported through the asynchronous `SignalPublisher`; it does not emit a
+provider-failure rejection or ask `DeliveryMonitor` to repeat the original
+Inbox reception. An outcome write failure does not automatically call the
+provider again.
 
 There is no durable outgoing queue. Restarting the server does not resubmit
 a saved call. If the original input is still `TO_DELIVER`, ordinary Inbox
@@ -1199,7 +1272,7 @@ several provider calls.
 <!-- docs-snippet-path: examples/support/src/index.ts -->
 
 ```ts
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   CallToModelProviderFinishedSchema,
   type AgentHistoryCursor,
@@ -1333,11 +1406,12 @@ Annotated packed messages use generated Proto modules registered in the process.
 `spine.core.CommandValidationError`, numeric `INVALID_COMMAND` code, and a
 packed `spine.validation.ValidationError`. Unsupported Commands use the same
 enum type and numeric `UNSUPPORTED_COMMAND` code.
-Technical validator failures use a sanitized `COMMAND_POST_ERROR` Ack without
-constraint details; they are distinct from invalid Command input.
-Entity transition validation failures that escape service processing map to
+A throwing custom validator is logged and contributes no input violations;
+other validators still run. Technical admission failures use a sanitized
+`COMMAND_POST_ERROR` Ack without constraint details. Entity state validation
+failures that escape service processing map to
 `COMMAND_STATE_TRANSITION_VALIDATION_FAILED` with the same detail type. Managed
-reception of ordinary Entity work sends post-handler transition rejection to `DeliveryMonitor`;
+reception of ordinary Entity work sends post-handler validation failure to `DeliveryMonitor`;
 its default action acknowledges the failed input without storing invalid state.
 Framework-created runtime command and event metadata uses fresh Node secure
 UUIDs; fixed IDs are retained only from existing source envelopes through the
@@ -1356,10 +1430,23 @@ System Context `EventBus`, so they never enter the domain EventStore.
 Each EventBus validates the Event envelope and domain payload before admission,
 storage, or delivery.
 `persistSystemEvents()` enables the paired System Context's separate storage.
-Bounded Contexts with Agents must enable it. For other Bounded Contexts it is optional; without
-it, the bus validates, dispatches and notifies without appending. Schemas may come from an external dispatcher or
-a registered internal repository producer. A producer-only schema is not
-thereby an external dispatch route.
+Bounded Contexts with Agents must enable it. For other Bounded Contexts it is
+optional; without it, the System bus validates, dispatches and notifies without
+appending. Schemas may come from an external dispatcher or a registered internal
+repository producer. A producer-only schema is not thereby an external dispatch
+route.
+
+Applications can access the domain store with
+`boundedContext.eventBus().eventStore()`. Its `append(event)` and
+`appendAll(events)` methods store without dispatching. `read(query, observer)`
+selects Events by `EventStreamQuery` time bounds, filters, and optional limit.
+It calls `observer.onCompleted()` only after a successful read. A later append
+with the same Event ID replaces the stored record.
+
+The limit selects stored records before the observer's producer filter. For
+example, if Event A arrives before Event B, a limit of one with a producer
+filter matching only B can yield no Events: storage selects A first. Use a
+later time bound or a larger caller-selected limit to inspect later records.
 
 ## Services, reads, and lifecycle
 
@@ -1462,19 +1549,19 @@ import {
   type ReadSideContext,
 } from "@spine-event-engine/server";
 import {
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 
 /**
  * Replaces a project name in all ordinary Entity Query results.
  */
-class PublicProjectName extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+class PublicProjectName extends ReadSideFilter<typeof ProjectOverviewSchema> {
   /**
    * Registers the filter for project overview state.
    */
   constructor() {
-    super(ProjectOverviewStateSchema);
+    super(ProjectOverviewSchema);
   }
 
   /**
@@ -1484,7 +1571,7 @@ class PublicProjectName extends ReadSideFilter<typeof ProjectOverviewStateSchema
    * @param context Describes the read operation and verified reader.
    * @returns The project overview with its name replaced for ordinary Entity Queries.
    */
-  filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+  filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
     if (context.operation.kind === "query") state.name = "Public project";
     return state;
   }
@@ -1525,7 +1612,7 @@ import {
   type Server,
   type ServerQueryExecutionContext,
 } from "@spine-event-engine/server";
-import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
+import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import { ProjectIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import {
   type ProjectCreated as ProjectionEvent,
@@ -1541,7 +1628,7 @@ import { GetProjectOverview } from "../../test-fixtures/generated/repository-rou
 /**
  * Runs a typed App Query from an active Process Manager handler.
  */
-class ScopedAppQueryManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class ScopedAppQueryManager extends ProcessManager<string, typeof QueueAssignmentSchema> {
   /**
    * Captures the scoped query callback supplied during repository construction.
    *
@@ -1549,7 +1636,7 @@ class ScopedAppQueryManager extends ProcessManager<string, typeof ProcessManager
    * @param ask Executes a generated App Query with trusted handler context.
    */
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     private readonly ask: (
       query: GetProjectOverview_Query,
       context: ServerQueryExecutionContext,
@@ -1583,12 +1670,13 @@ class ScopedAppQueryManager extends ProcessManager<string, typeof ProcessManager
  * Injects the Server's typed App Query route into new Process Manager instances.
  */
 export const scopedOnCreate =
-  (server: Server) => (options: EntityOptions<string, typeof ProcessManagerStateSchema>) =>
+  (server: Server) => (options: EntityOptions<string, typeof QueueAssignmentSchema>) =>
     new ScopedAppQueryManager(options, (q, context) => server.query(q, context));
 ```
 
-`Stand` registers entity state for point/list reads, updates current state, and
-offers in-process subscriptions. The local read-side reset helper
+The Bounded Context registers repositories with Stand for point and list reads.
+Repository persistence
+and subscription routing supply state updates. The local read-side reset helper
 `catchUpReadSide(options?)` clears every registered Projection state and dispatches
 the whole stored Event history through matching Projection subscribers.
 It reads Events in ascending order of the Event Store's `created` column.
@@ -1622,62 +1710,24 @@ unknown fields cannot match. This avoids silently ignoring fields while keeping
 the same equality semantics as Spine JVM for supported filters. The same rule
 applies to direct and stored subscription definitions.
 
-Active subscription streams and queues are process-local. `Stand` serves
-authoritative queries from current state and Entity subscriptions observe
-committed `EntityStateChanged` messages on the paired System Context EventBus,
-so a direct Stand write alone does not produce a subscription update. Consumer
-callback failures are isolated from post-commit observation and other
-consumers. Native subscription updates enter the delivery queue before asynchronous
-read policies run. When a configured queue overflows, only that stream closes.
-For a surviving Event, policy replaces only its domain payload and retains the original envelope.
-Await `stand.subscribe(schema, { next, error }, options)` to check admission and attach the observer. An unknown tenant rejects the call before attachment. A direct subscription applies only its
-producing Bounded Context's read policies, independently for each local
-subscriber. `next` receives either `{ kind: "state", state, previousState? }`
-or `{ kind: "removal", noLongerMatching: true }`; both retain the original type
-name, Entity ID, version, and tenant metadata. A removed prior state is omitted
-from a surviving current state. `error` receives one terminal local policy,
-callback, or capacity fault. There is no raw callback overload. Options accept
-trusted `reader` facts, `actorContext` metadata, tenant, and cancellation;
-`ServerEnvironmentSettings.subscriptionQueueCapacity` sets the waiting count
-for direct and server-served subscriptions. Configure it before constructing
-the Stand or Bounded Context. By default, the number of waiting updates is unlimited.
-Zero allows the active update with no waiting updates. Filter calls
-and `next` completion are sequential per subscriber. Overflow closes only that
-subscriber, clears waiting updates, invalidates the active result, and reports
-`StandSubscriptionCapacityError`; committed writes and other subscribers
-continue. Unsubscribe, cancellation, and Stand close invalidate outstanding
-results without waiting for a nonsettling policy. A producer does not await
-asynchronous policy or observer completion, although CPU-heavy synchronous
-policy work still runs on the producer's Node event loop.
-Direct subscribers do not cross a Server output-filter boundary. The package
-does not guarantee cluster-complete observations, subscription replay,
-event-gap repair, or exactly-once effects.
+The client chooses a `Topic`. Stand selects the EventBus for each target when
+the subscription becomes active. For example, a subscription to `TaskCreated`
+receives the domain Event from the Bounded Context. A subscription to the
+`Task` Entity receives state updates from System Events such as
+`EntityStateChanged`. Both use the same Subscription Service and read policies.
+Stand queries read current states through the registered repositories.
+For a runnable `state(TaskListSchema).byId(listId).observe(...)` example, see
+[the To-Do guide](../../examples/todo/USER_GUIDE.md#subscribe-to-command-outcomes).
 
-This typed local observer handles visible states, removals, and terminal faults.
-Configure `subscriptionQueueCapacity: 250` in the environment builder’s `under()` callback
-before creating the Stand to allow 250 waiting updates beyond the active one:
+An update can move an Entity outside a subscription filter. For example,
+after a Task is marked complete, the subscriber watching incomplete Tasks
+receives a removal for that Task. It can remove the Task from its local view
+without issuing another query.
 
-<!-- docs-snippet-path: packages/server/test/stand/stand-direct-subscription.test.ts -->
-
-```ts
-import { type Stand, type StandSubscription } from "@spine-event-engine/server";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-
-export async function observeProjects(
-  stand: Stand,
-  onState: (name: string) => void,
-  onRemoval: (id: unknown) => void,
-  onError: (error: Error) => void,
-): Promise<StandSubscription> {
-  return stand.subscribe(ProjectOverviewStateSchema, {
-    next(update) {
-      if (update.kind === "state") onState(update.state.name);
-      else onRemoval(update.id);
-    },
-    error: onError,
-  });
-}
-```
+Active streams and queues are process-local. By default, the number of waiting
+updates is unlimited. Configure `ServerEnvironmentSettings.subscriptionQueueCapacity`
+before startup to bound that queue. Zero allows the active update with no
+waiting updates. When the queue overflows, only that stream closes.
 
 ### Native and managed hosting
 
